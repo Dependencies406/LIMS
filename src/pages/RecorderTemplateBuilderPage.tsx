@@ -37,6 +37,18 @@ import {
 import { FORCE_UNITS, forceUnitToNewtons } from '../services/forceUnits';
 import { STANDARD_VARIABLE_NAMES, type StandardWarning } from '../services/referenceStandardVariables';
 import { buildRowFormulaVariables, buildSummaryFormulaVariables } from '../services/formulaVariableList';
+import { pdfTemplateService } from '../services/pdfTemplateService';
+import {
+  applyRenameToPdfLayout,
+  findPdfLayoutImpacts,
+  planTemplateRename,
+  validateRename,
+  type PdfLayoutImpact,
+  type TemplateIdRename,
+  type TemplateRenamePlan,
+} from '../services/templateIdRename';
+import type { PdfTemplate } from '../modules/pdf-template-builder/types';
+import { Modal, ModalFooter, Button } from '../components/common';
 import { FormulaHelpModal, type HelpLanguage, type HelpTab } from '../components/FormulaHelpModal';
 import { FormulaVariableDisclosure } from '../components/FormulaVariableDisclosure';
 import { useToast } from '../hooks/useToast';
@@ -60,6 +72,17 @@ import { buildIssueBadgeMap, type IssueBadgeMap } from '../services/recorderTemp
 import { insertAtCursor } from '../utils/formulaCaretInsert';
 import { FormulaSuggestPopup } from '../components/FormulaSuggestPopup';
 import type { FormulaAuthoringContext } from '../services/formulaSuggestions';
+
+/** Which ID the Rename dialog is open on. The new value lives in its own state. */
+type RenameTarget = Omit<TemplateIdRename, 'newId'>;
+
+const RENAME_KIND_LABEL: Record<TemplateIdRename['kind'], string> = {
+  section: 'section ID',
+  column: 'column ID',
+  summaryField: 'summary field ID',
+  reportBlock: 'report block ID',
+  reportBlockColumn: 'report block column ID',
+};
 
 type EditableTemplate = Pick<
   RecorderTemplate,
@@ -513,6 +536,28 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
   const [helpLanguage, setHelpLanguage] = useState<HelpLanguage>('en');
   const openHelp = (tab: HelpTab) => { setHelpTab(tab); setShowHelp(true); };
 
+  // ── Phase 39 / ADR-020: renaming an ID ────────────────────────────────
+  //
+  // Every ID box below used to rewrite its ID on each keystroke, with nothing
+  // following the change: renaming UUCRES to RES passed through R, RE, RES and
+  // left every formula saying READ_UUCRES broken, discoverable only at Verify.
+  // An ID that already has a value is now read-only, and changing it is an
+  // explicit, previewed action instead.
+  //
+  // `editingIdKey` is what keeps a BRAND NEW column/section/field typable: its
+  // id is still '' so its box renders free-text, and the first keystroke marks
+  // it as the one being typed into, so it stays free-text until it loses
+  // focus. Nothing else can unlock a box — a read-only box has no onChange to
+  // set this.
+  const [editingIdKey, setEditingIdKey] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
+  const [renameNewId, setRenameNewId] = useState('');
+  const [renameLayouts, setRenameLayouts] = useState<PdfTemplate[]>([]);
+  const [renameLayoutsLoading, setRenameLayoutsLoading] = useState(false);
+  const [renameLayoutsError, setRenameLayoutsError] = useState<string | null>(null);
+  const [renameTickedLayouts, setRenameTickedLayouts] = useState<Set<string>>(new Set());
+  const [renaming, setRenaming] = useState(false);
+
   // Phase 25 Task 2b/2c: every published version of this template, plus
   // which LIVE records pin each one — the in-app replacement for hand-
   // deleting `recorderTemplateVersions` documents in the Firebase Console.
@@ -616,6 +661,110 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
     setIssues(found);
     setConversionWarnings(warnings);
     if (found.length === 0 && warnings.length === 0) success('No issues found — this template is publishable.');
+  };
+
+  /**
+   * The Rename dialog's live preview, recomputed as the author types.
+   *
+   * Everything here is PURE and in-memory (`templateIdRename.ts`): it neither
+   * writes anything nor reads any record. `findPdfLayoutImpacts` only reads
+   * the layouts already fetched into `renameLayouts`.
+   */
+  const renamePreview = useMemo(() => {
+    if (!draft || !renameTarget) return null;
+    const rename: TemplateIdRename = { ...renameTarget, newId: renameNewId };
+    const validation = validateRename(draft, rename);
+    if (!validation.ok) return { validation, plan: null as TemplateRenamePlan | null, impacts: [] as PdfLayoutImpact[] };
+    const plan = planTemplateRename(draft, rename);
+    return { validation, plan, impacts: findPdfLayoutImpacts(renameLayouts, plan.resolved) };
+  }, [draft, renameTarget, renameNewId, renameLayouts]);
+
+  const openRename = (target: RenameTarget) => {
+    setRenameTarget(target);
+    setRenameNewId('');
+    // UNTICKED by default: one layout may serve more than one equipment type,
+    // so updating it for this template can break it for another (ADR-020 D4).
+    setRenameTickedLayouts(new Set());
+    setRenameLayouts([]);
+    setRenameLayoutsError(null);
+    setRenameLayoutsLoading(true);
+    pdfTemplateService
+      .getAllTemplates()
+      .then(setRenameLayouts)
+      .catch((e: any) => setRenameLayoutsError(e?.message || 'Could not load certificate layouts.'))
+      .finally(() => setRenameLayoutsLoading(false));
+  };
+
+  /** Cancel changes nothing at all — the draft is only ever touched on confirm. */
+  const closeRename = () => {
+    if (renaming) return;
+    setRenameTarget(null);
+    setRenameNewId('');
+    setRenameTickedLayouts(new Set());
+    setRenameLayouts([]);
+    setRenameLayoutsError(null);
+  };
+
+  /**
+   * Applies the rename to the DRAFT, in memory, exactly as any other edit is —
+   * saving remains the author's existing Save action, and there is no new
+   * template write path here.
+   *
+   * The only thing written immediately is a ticked certificate layout, which
+   * lives in a different collection with no draft of its own. No
+   * CalibrationRecord and no published RecorderTemplateVersion is touched:
+   * records pin to `(templateId, version)` and reproduce from the snapshot
+   * that produced them (ADR-005).
+   */
+  const handleRenameConfirm = async () => {
+    if (!draft || !original || !renamePreview?.plan) return;
+    const { plan } = renamePreview;
+    setRenaming(true);
+
+    const failures: string[] = [];
+    let written = 0;
+    for (const impact of renamePreview.impacts) {
+      if (!renameTickedLayouts.has(impact.layoutId)) continue;
+      const layout = renameLayouts.find((l) => l.id === impact.layoutId);
+      if (!layout) continue;
+      try {
+        await pdfTemplateService.updateTemplate(impact.layoutId, applyRenameToPdfLayout(layout, plan.resolved));
+        written += 1;
+      } catch (e: any) {
+        // Named, never swallowed — and the rest of the rename still applies.
+        failures.push(`${impact.layoutName}: ${e?.message || 'write failed'}`);
+      }
+    }
+
+    const nextDraft: EditableTemplate = {
+      ...draft,
+      sections: plan.sections,
+      summaryFields: plan.summaryFields,
+      reportBlocks: plan.reportBlocks,
+    };
+    setDraft(nextDraft);
+
+    // Refresh the issue list from the RENAMED template, but only once the
+    // author has actually run Verify — otherwise the panel would appear on its
+    // own. `draft` has not re-rendered yet, so the template is rebuilt here.
+    if (issues !== null) {
+      const renamed: RecorderTemplate = { ...original, ...nextDraft };
+      setIssues(recorderTemplateService.verifyTemplate(renamed));
+      setConversionWarnings(recorderTemplateService.findMissingConversionFactorWarnings(renamed));
+    }
+
+    setRenaming(false);
+    setRenameTarget(null);
+    setRenameLayouts([]);
+    setRenameTickedLayouts(new Set());
+
+    const layoutNote = written > 0 ? `, and ${written} certificate layout${written === 1 ? '' : 's'}` : '';
+    if (failures.length > 0) {
+      showError(`Renamed in this template${layoutNote}, but these layouts did not save: ${failures.join('; ')}`);
+    } else {
+      success(`Renamed to ${renameNewId}${layoutNote}. Save to keep the change.`);
+    }
+    setRenameNewId('');
   };
 
   // ── Navigator focus (remembered for the session — not reset by ordinary
@@ -877,6 +1026,67 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
   }
 
   const readOnly = !canEdit;
+
+  /**
+   * One ID box (Phase 39 / ADR-020). Free text while the ID is still empty or
+   * is the one currently being typed into; read-only with a Rename button
+   * beside it once it has a value, because by then a formula may already refer
+   * to it and free typing would break that formula silently.
+   *
+   * Called as a plain function rather than rendered as a component, so it
+   * cannot introduce a remount (and with it a lost caret) on every keystroke.
+   */
+  function renderIdInput(args: {
+    fieldKey: string;
+    value: string;
+    placeholder: string;
+    widthClass: string;
+    title: string;
+    onChange: (next: string) => void;
+    rename: RenameTarget;
+  }) {
+    const unlocked = !args.value || editingIdKey === args.fieldKey;
+    if (unlocked) {
+      return (
+        <input
+          type="text"
+          placeholder={args.placeholder}
+          value={args.value}
+          disabled={readOnly}
+          onChange={(e) => { setEditingIdKey(args.fieldKey); args.onChange(e.target.value.toUpperCase()); }}
+          onBlur={() => setEditingIdKey(null)}
+          className={`input font-mono text-xs ${args.widthClass}`}
+          title={args.title}
+        />
+      );
+    }
+    return (
+      <div className="flex items-center gap-1">
+        <input
+          type="text"
+          // Kept on the locked box too. A placeholder is invisible on an input
+          // that has a value, so this changes nothing on screen — it keeps the
+          // box findable by the same handle it always had.
+          placeholder={args.placeholder}
+          value={args.value}
+          readOnly
+          disabled={readOnly}
+          className={`input font-mono text-xs ${args.widthClass} bg-gray-50 text-gray-600 cursor-default`}
+          title={`${args.title}\n\nFormulas may already refer to this ID, so it is not free text. Use Rename to change it and update every reference.`}
+        />
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => openRename(args.rename)}
+            className="text-[10px] font-medium text-primary-600 hover:text-primary-700 whitespace-nowrap px-1"
+            title="Change this ID and update every formula that refers to it"
+          >
+            Rename
+          </button>
+        )}
+      </div>
+    );
+  }
 
   // ── Sections & columns ────────────────────────────────────────────────
   const updateSections = (sections: RecordSection[]) => setDraft({ ...draft, sections });
@@ -1174,10 +1384,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                         Section ID <span className="text-red-500">*</span>
                         <span className="ml-1 font-normal text-gray-400">(used in formulas)</span>
                       </label>
-                      <input type="text" placeholder="e.g. CAL" value={section.id} disabled={readOnly}
-                        onChange={(e) => updateSection(sIdx, { id: e.target.value.toUpperCase() })}
-                        className="input font-mono text-xs w-28"
-                        title="Short uppercase code. Formulas refer to this section's columns as SECTIONID_COLUMNID, e.g. CAL_IND." />
+                      {renderIdInput({
+                        fieldKey: `sec:${sIdx}`,
+                        value: section.id,
+                        placeholder: 'e.g. CAL',
+                        widthClass: 'w-28',
+                        title: "Short uppercase code. Formulas refer to this section's columns as SECTIONID_COLUMNID, e.g. CAL_IND.",
+                        onChange: (next) => updateSection(sIdx, { id: next }),
+                        rename: { kind: 'section', oldId: section.id },
+                      })}
                     </div>
                     <div className="flex-1 min-w-[140px]">
                       <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
@@ -1255,10 +1470,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                             <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
                               Column ID <span className="text-red-500">*</span>
                             </label>
-                            <input type="text" placeholder="e.g. IND" value={column.id} disabled={readOnly}
-                              onChange={(e) => updateColumn(sIdx, cIdx, { id: e.target.value.toUpperCase() })}
-                              className="input font-mono text-xs w-20"
-                              title={`Short uppercase code. Referred to in formulas as ${section.id || 'SECTION'}_${column.id || 'ID'}.`} />
+                            {renderIdInput({
+                              fieldKey: `col:${sIdx}:${cIdx}`,
+                              value: column.id,
+                              placeholder: 'e.g. IND',
+                              widthClass: 'w-20',
+                              title: `Short uppercase code. Referred to in formulas as ${section.id || 'SECTION'}_${column.id || 'ID'}.`,
+                              onChange: (next) => updateColumn(sIdx, cIdx, { id: next }),
+                              rename: { kind: 'column', parentId: section.id, oldId: column.id },
+                            })}
                           </div>
                           <div className="flex-1 min-w-[120px]">
                             <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
@@ -1611,10 +1831,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                       Block ID <span className="text-red-500">*</span>
                       <span className="ml-1 font-normal text-gray-400">(used in formulas)</span>
                     </label>
-                    <input type="text" placeholder="e.g. BUD" value={block.id} disabled={readOnly}
-                      onChange={(e) => updateBlock(bIdx, { id: e.target.value.toUpperCase() })}
-                      className="input font-mono text-xs w-28"
-                      title="Short uppercase code. This block's columns are referred to as BLOCKID_COLUMNID, e.g. BUD_VAL." />
+                    {renderIdInput({
+                      fieldKey: `blk:${bIdx}`,
+                      value: block.id,
+                      placeholder: 'e.g. BUD',
+                      widthClass: 'w-28',
+                      title: "Short uppercase code. This block's columns are referred to as BLOCKID_COLUMNID, e.g. BUD_VAL.",
+                      onChange: (next) => updateBlock(bIdx, { id: next }),
+                      rename: { kind: 'reportBlock', oldId: block.id },
+                    })}
                   </div>
                   <div className="flex-1 min-w-[140px]">
                     <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
@@ -1680,9 +1905,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                             <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
                               Column ID <span className="text-red-500">*</span>
                             </label>
-                            <input type="text" placeholder="e.g. VAL" value={column.id} disabled={readOnly}
-                              onChange={(e) => updateBlockColumn(bIdx, cIdx, { id: e.target.value.toUpperCase() })}
-                              className="input font-mono text-xs w-20" />
+                            {renderIdInput({
+                              fieldKey: `blkcol:${bIdx}:${cIdx}`,
+                              value: column.id,
+                              placeholder: 'e.g. VAL',
+                              widthClass: 'w-20',
+                              title: `Short uppercase code. Referred to in formulas as ${block.id || 'BLOCK'}_${column.id || 'ID'}.`,
+                              onChange: (next) => updateBlockColumn(bIdx, cIdx, { id: next }),
+                              rename: { kind: 'reportBlockColumn', parentId: block.id, oldId: column.id },
+                            })}
                           </div>
                           <div className="flex-1 min-w-[100px]">
                             <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Display label</label>
@@ -1937,10 +2168,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                           <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
                             Field ID <span className="text-red-500">*</span>
                           </label>
-                          <input type="text" placeholder="e.g. MAXDEV" value={field.id} disabled={readOnly}
-                            onChange={(e) => updateSummaryField(idx, { id: e.target.value.toUpperCase() })}
-                            className="input font-mono text-xs w-24"
-                            title="Referenced elsewhere as SUMMARY_<id>, and bindable into the PDF." />
+                          {renderIdInput({
+                            fieldKey: `sum:${idx}`,
+                            value: field.id,
+                            placeholder: 'e.g. MAXDEV',
+                            widthClass: 'w-24',
+                            title: 'Referenced elsewhere as SUMMARY_<id>, and bindable into the PDF.',
+                            onChange: (next) => updateSummaryField(idx, { id: next }),
+                            rename: { kind: 'summaryField', oldId: field.id },
+                          })}
                         </div>
                         <div className="flex-1 min-w-[120px]">
                           <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Display label</label>
@@ -2142,6 +2378,136 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
         onLanguageChange={setHelpLanguage}
         initialTab={helpTab}
       />
+
+      <Modal
+        isOpen={renameTarget !== null}
+        onClose={closeRename}
+        title={`Rename ${RENAME_KIND_LABEL[renameTarget?.kind ?? 'column']}`}
+        size="large"
+      >
+        {renameTarget && (
+          <div className="space-y-4">
+            <div className="flex items-end gap-3 flex-wrap">
+              <div>
+                <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Current ID</label>
+                <div className="input font-mono text-xs w-32 bg-gray-50 text-gray-600">{renameTarget.oldId}</div>
+              </div>
+              <div className="text-gray-400 pb-2">&rarr;</div>
+              <div>
+                <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
+                  New ID <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameNewId}
+                  onChange={(e) => setRenameNewId(e.target.value.toUpperCase())}
+                  className="input font-mono text-xs w-32"
+                  placeholder="e.g. RES"
+                />
+              </div>
+            </div>
+
+            {renameNewId !== '' && renamePreview && !renamePreview.validation.ok && (
+              <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                {renamePreview.validation.message}
+              </p>
+            )}
+
+            {renamePreview?.plan && (
+              <div className="space-y-1.5">
+                <h3 className="text-xs font-semibold text-gray-900">
+                  {renamePreview.plan.changes.length} place
+                  {renamePreview.plan.changes.length === 1 ? '' : 's'} in this template will change
+                </h3>
+                <ul className="space-y-1 max-h-64 overflow-y-auto pr-1">
+                  {renamePreview.plan.changes.map((change, i) => (
+                    <li
+                      key={i}
+                      className={`rounded-lg border px-3 py-2 ${
+                        change.error ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white'
+                      }`}
+                    >
+                      <p className="text-[10px] font-medium text-gray-500">{change.where}</p>
+                      <p className="font-mono text-[11px] text-gray-400 line-through break-all">{change.before}</p>
+                      <p className="font-mono text-[11px] text-gray-800 break-all">{change.after}</p>
+                      {change.error && (
+                        <p className="text-[10px] text-amber-800 mt-0.5">
+                          Left unchanged — this formula could not be read ({change.error}). Fix it by hand after renaming.
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {renamePreview?.plan && (
+              <div className="space-y-1.5">
+                <h3 className="text-xs font-semibold text-gray-900">Certificate layouts</h3>
+                <p className="text-[10px] text-gray-500">
+                  A layout may print more than one equipment type, so each is updated only if you tick it.
+                  Untouched layouts keep the old key and simply stop printing that column.
+                </p>
+                {renameLayoutsLoading && <p className="text-xs text-gray-400">Looking through certificate layouts…</p>}
+                {renameLayoutsError && (
+                  <p className="text-xs text-red-600">{renameLayoutsError} — the rename can still go ahead without them.</p>
+                )}
+                {!renameLayoutsLoading && !renameLayoutsError && renamePreview.impacts.length === 0 && (
+                  <p className="text-xs text-gray-400">No certificate layout prints this.</p>
+                )}
+                {renamePreview.impacts.map((impact) => (
+                  <label
+                    key={impact.layoutId}
+                    className="flex items-start gap-2 rounded-lg border border-gray-200 px-3 py-2 cursor-pointer hover:bg-gray-50"
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={renameTickedLayouts.has(impact.layoutId)}
+                      onChange={(e) => {
+                        const next = new Set(renameTickedLayouts);
+                        if (e.target.checked) next.add(impact.layoutId);
+                        else next.delete(impact.layoutId);
+                        setRenameTickedLayouts(next);
+                      }}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium text-gray-800">{impact.layoutName}</span>
+                      {impact.changes.map((change, i) => (
+                        <span key={i} className="block font-mono text-[10px] text-gray-500 break-all">
+                          {change.pageNumber === null ? 'page 1' : `page ${change.pageNumber}`} · {change.field}:{' '}
+                          {change.before.join(', ')} → {change.after.join(', ')}
+                        </span>
+                      ))}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <p className="text-[10px] text-gray-400">
+              Calibration records already recorded are not touched: each pins the published template version that
+              produced it, and reproduces from that snapshot (ADR-005).
+            </p>
+
+            <ModalFooter>
+              <Button variant="secondary" size="sm" onClick={closeRename} disabled={renaming}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleRenameConfirm}
+                loading={renaming}
+                disabled={!renamePreview?.plan || renaming}
+              >
+                Rename
+              </Button>
+            </ModalFooter>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

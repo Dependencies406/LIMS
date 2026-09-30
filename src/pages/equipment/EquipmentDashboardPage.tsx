@@ -2,6 +2,9 @@ import React, { useState, useMemo, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useEquipment } from '../../hooks/useEquipment';
 import { equipmentControlService as equipmentService } from '../../services/equipmentControlService';
+import { conversionEquationService } from '../../services/conversionEquationService';
+import { equipmentConstantService } from '../../services/equipmentConstantService';
+import { buildEquipmentRegisterCsv, toCsvText } from '../../services/equipmentRegisterCsv';
 import type { EquipmentRecord, EquipmentStatus } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../hooks/useToast';
@@ -112,22 +115,38 @@ export const EquipmentDashboardPage: React.FC = () => {
     }
   }
 
-  function exportCSV() {
-    const headers = ['ID', 'Name', 'Capacity', 'Category', 'Serial No.', 'Location', 'Custodian', 'Status', 'Last Cal.', 'Next Cal.'];
-    const rows = sorted.map((e) => [
-      e.id, e.name, e.capacity || '', e.category, e.serialNumber, e.location,
-      e.custodianName || e.custodian,
-      equipmentService.getStatusLabel(e.status),
-      e.lastCalibrationDate || '', e.nextCalibrationDate || '',
-    ]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `LAB-FM-QP-05-003_Register_${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const [exporting, setExporting] = useState(false);
+
+  async function exportCSV() {
+    setExporting(true);
+    try {
+      const perEquipment = await Promise.all(
+        sorted.map(async (e) => {
+          const [equations, constants] = await Promise.all([
+            conversionEquationService.getAll(e.id),
+            equipmentConstantService.getAll(e.id),
+          ]);
+          return { equipment: e, equations, constants };
+        })
+      );
+
+      const csv = toCsvText(
+        buildEquipmentRegisterCsv(perEquipment, (status) => equipmentService.getStatusLabel(status)),
+      );
+
+      const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `LAB-FM-QP-05-003_Register_${new Date().toISOString().split('T')[0]}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showError('Failed to export equipment CSV');
+      console.error(err);
+    } finally {
+      setExporting(false);
+    }
   }
 
   async function printRegister() {
@@ -244,9 +263,10 @@ export const EquipmentDashboardPage: React.FC = () => {
             </select>
             <button
               onClick={exportCSV}
-              className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-sm font-medium rounded-lg hover:bg-gray-50 whitespace-nowrap"
+              disabled={exporting}
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-sm font-medium rounded-lg hover:bg-gray-50 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Export CSV
+              {exporting ? 'Exporting…' : 'Export CSV'}
             </button>
             {isAdmin && (
               <button

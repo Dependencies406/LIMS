@@ -17,15 +17,16 @@
  */
 
 import type { EquipmentConstant, EquipmentConstantInput } from '../types';
+import { compareConstantKeys } from './equipmentConstantKeys';
 import {
   db,
   collection,
   doc,
   addDoc,
+  updateDoc,
   deleteDoc,
-  query,
-  orderBy,
   onSnapshot,
+  getDocs,
   serverTimestamp,
 } from './firebase';
 
@@ -66,29 +67,52 @@ function constantsCol(equipmentId: string) {
   return collection(db, 'equipmentControl', equipmentId, 'constants');
 }
 
+/**
+ * Ordered by key (k1, k2, … k10), CLIENT-SIDE and deliberately so.
+ *
+ * These reads used to carry `orderBy('createdAt', 'asc')`. Firestore omits a
+ * document that lacks the ordered field, so any constant written without a
+ * `createdAt` — by a script, an import, a restore, or a future code path that
+ * forgets it — was invisible here, with no error and no empty state to hint
+ * at it. Sorting after the fetch cannot drop anything.
+ *
+ * For constants added through the UI this is the same order as before, since
+ * `nextKey` assigns k{max+1} in creation order.
+ */
+function sortConstants(constants: EquipmentConstant[]): EquipmentConstant[] {
+  return [...constants].sort((a, b) => compareConstantKeys(a.key, b.key));
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 export const equipmentConstantService = {
 
   /**
    * Real-time listener — returns an unsubscribe function.
-   * Results are ordered by createdAt ascending so C1 is always first.
+   * Results are ordered by key (see sortConstants), so k1 is always first.
    */
   subscribe(
     equipmentId: string,
     callback: (constants: EquipmentConstant[]) => void,
     onError?: (err: Error) => void,
   ): () => void {
-    const q = query(constantsCol(equipmentId), orderBy('createdAt', 'asc'));
     return onSnapshot(
-      q,
+      constantsCol(equipmentId),
       (snap) => {
         const constants = snap.docs.map((d) =>
           mapConstant(d.id, d.data() as Record<string, unknown>)
         );
-        callback(constants);
+        callback(sortConstants(constants));
       },
       (err) => onError?.(err),
+    );
+  },
+
+  /** Fetch all constants for an equipment record (one-shot). */
+  async getAll(equipmentId: string): Promise<EquipmentConstant[]> {
+    const snap = await getDocs(constantsCol(equipmentId));
+    return sortConstants(
+      snap.docs.map((d) => mapConstant(d.id, d.data() as Record<string, unknown>)),
     );
   },
 
@@ -104,6 +128,27 @@ export const equipmentConstantService = {
       updatedAt: serverTimestamp(),
     });
     return ref.id;
+  },
+
+  /**
+   * Update an existing constant.
+   *
+   * `key` is deliberately not updatable: it is the constant's identity, the
+   * digit formulas reach it by as `STD_K{n}` (ADR-021 D1). Renaming it here
+   * would silently move a value from one formula name to another.
+   *
+   * Editing a value does not alter an issued record: a committed record
+   * replays from the constants frozen onto its snapshot (ADR-021 D6).
+   */
+  async update(
+    equipmentId: string,
+    constantId: string,
+    data: Partial<Omit<EquipmentConstantInput, 'key' | 'createdBy'>>,
+  ): Promise<void> {
+    await updateDoc(doc(constantsCol(equipmentId), constantId), {
+      ...data,
+      updatedAt: serverTimestamp(),
+    });
   },
 
   /** Delete a constant by document ID. */

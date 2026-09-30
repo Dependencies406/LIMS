@@ -21,7 +21,7 @@ import { matchUserFromAssignedStaffValue } from '../services/userService';
 import { jobService } from '../services/jobService';
 import { customerService } from '../services/customerService';
 import { getNextCustomerId, incrementCustomerIdSequence } from '../services/customerIdService';
-import { IconButton, PlusIcon, DuplicateIcon } from './common';
+import { IconButton, PlusIcon, DuplicateIcon, ExcelIcon, CheckIcon } from './common';
 import { JobAttachmentsPanel } from './JobAttachmentsPanel';
 
 interface JobModalProps {
@@ -677,6 +677,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       ['Manufacturer', eq.manufacturer || ''],
       ['Model', eq.model || ''],
       ['Serial Number', eq.serialNumber || ''],
+      ['Asset tag / ID tag', eq.assetTag || ''],
       ['Calibration Point', eq.calibrationPoint || ''],
       ['Calibration Date', formatDateForExcel(eq.calibrationDate)],
       ['Resolution', String((eq as any).resolution ?? '')],
@@ -2574,33 +2575,27 @@ export const JobModal: React.FC<JobModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleCopyExcelForItem(index)}
-                      title="Copy Job + Equipment info to paste into Excel"
+                      title="Copy this item's job and equipment details as text, so you can paste them into Excel or a document"
                       className={`shrink-0 p-1.5 rounded-lg border transition-colors ${
                         excelCopiedRow === index
-                          ? 'border-primary-300 bg-primary-50 text-primary-600'
-                          : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50 hover:text-gray-700'
+                          ? 'border-[#217346] bg-[#217346] text-white'
+                          : 'border-[#bfe0cd] bg-[#e6f4ea] text-[#217346] hover:bg-[#d4ecdd] hover:border-[#217346]'
                       }`}
                     >
                       {excelCopiedRow === index
-                        ? <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7"/></svg>
-                        : <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
+                        ? <CheckIcon className="w-4 h-4" />
+                        : <ExcelIcon className="w-4 h-4" />
                       }
                     </button>
-                    {currentJob?.id && eq.id ? (
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/jobs/${currentJob.id}/items/${eq.id}/record`)}
-                        title="Open calibration recording sheet for this item"
-                        className="shrink-0 p-1.5 rounded-lg border border-gray-200 bg-white text-gray-500 hover:text-primary-600 hover:bg-primary-50 hover:border-primary-200 transition-colors"
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M9 12h6m-6 4h6m-9 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                        </svg>
-                      </button>
-                    ) : null}
+                    {/* Recording sheet feature paused (freeze bug, docs/BUG_REPORT_RECORD_LOAD_FREEZE.md) —
+                        button hidden until development resumes. */}
                     <button
                       type="button"
-                      onClick={() => duplicateEquipment(index)}
+                      onClick={() => {
+                        const ok = window.confirm(`Duplicate Item ${index + 1}?`);
+                        if (!ok) return;
+                        duplicateEquipment(index);
+                      }}
                       title="Duplicate this item (without certificate number)"
                       className="shrink-0 p-1.5 rounded-lg border border-gray-200 bg-white text-gray-500 hover:text-blue-600 hover:bg-blue-50 hover:border-blue-200 transition-colors"
                     >
@@ -3147,14 +3142,21 @@ export const JobModal: React.FC<JobModalProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleCopyExcelForItem(index)}
-                            className={`shrink-0 rounded border px-1.5 py-0.5 text-xs font-medium ${excelCopiedRow === index ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'}`}
-                            title="Copy to Excel"
+                            className={`shrink-0 rounded border p-1 ${excelCopiedRow === index ? 'border-[#217346] bg-[#217346] text-white' : 'border-[#bfe0cd] bg-[#e6f4ea] text-[#217346] hover:bg-[#d4ecdd] hover:border-[#217346]'}`}
+                            title="Copy this item's job and equipment details as text, so you can paste them into Excel or a document"
                           >
-                            {excelCopiedRow === index ? '✓' : 'XLS'}
+                            {excelCopiedRow === index
+                              ? <CheckIcon className="w-3.5 h-3.5" />
+                              : <ExcelIcon className="w-3.5 h-3.5" />
+                            }
                           </button>
                           <button
                             type="button"
-                            onClick={() => duplicateEquipment(index)}
+                            onClick={() => {
+                              const ok = window.confirm(`Duplicate Item ${index + 1}?`);
+                              if (!ok) return;
+                              duplicateEquipment(index);
+                            }}
                             className="shrink-0 rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs font-medium text-blue-600 hover:bg-blue-50"
                             title="Duplicate item"
                           >

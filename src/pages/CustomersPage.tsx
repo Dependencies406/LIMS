@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { Customer } from '../types';
 import { db, collection, onSnapshot, query, orderBy } from '../services/firebase';
 import { firestoreToDate } from '../utils/dateUtils';
@@ -9,11 +10,33 @@ import { useViewPreference } from '../hooks/useViewPreference';
 import { CustomerListView } from '../components/customers/CustomerListView';
 import { CustomerCardView } from '../components/customers/CustomerCardView';
 import { CustomerGridView } from '../components/customers/CustomerGridView';
+import { CustomerCalibrationDashboard } from '../components/customers/CustomerCalibrationDashboard';
 import { exportService } from '../services/exportService';
+import { useJobs } from '../hooks/useJobs';
+import {
+  buildEquipmentRows,
+  summarizeByCustomer,
+  type CustomerEquipmentSummary,
+} from '../services/customerEquipmentHistory';
 
 export const CustomersPage: React.FC = () => {
   const { success, error: showError } = useToast();
-  
+  const navigate = useNavigate();
+  const { jobs, loading: jobsLoading, error: jobsError } = useJobs();
+  const equipmentRows = useMemo(() => buildEquipmentRows(jobs, new Date()), [jobs]);
+  const countsByCustomer = useMemo(
+    () =>
+      new Map<string, CustomerEquipmentSummary>(
+        summarizeByCustomer(equipmentRows).map((s) => [s.customerCode, s])
+      ),
+    [equipmentRows]
+  );
+  // On a jobs load error, pass no counts at all rather than misleading zeros.
+  const calibrationProps = {
+    calibrationCounts: jobsError ? undefined : countsByCustomer,
+    calibrationLoading: jobsLoading,
+  };
+
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -56,6 +79,10 @@ export const CustomersPage: React.FC = () => {
   const handleEditCustomer = (customer: Customer) => {
     setSelectedCustomer(customer);
     setShowCustomerModal(true);
+  };
+
+  const handleOpenCustomer = (customer: Customer) => {
+    navigate(`/customers/${encodeURIComponent(customer.customerCode)}`);
   };
 
   const handleExportCustomers = () => {
@@ -161,6 +188,14 @@ export const CustomersPage: React.FC = () => {
           </div>
 
           <div className="flex gap-2">
+            {/* Follow-up Button */}
+            <button
+              onClick={() => navigate('/customers/follow-up')}
+              className="btn btn-secondary whitespace-nowrap"
+            >
+              Follow-up
+            </button>
+
             {/* Export Button */}
             <button
               onClick={handleExportCustomers}
@@ -177,27 +212,41 @@ export const CustomersPage: React.FC = () => {
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
           <div className="card p-4">
-            <div className="text-sm text-gray-600">Total Customers</div>
-            <div className="text-2xl font-bold text-gray-900">{customers.length}</div>
-          </div>
-          <div className="card p-4">
-            <div className="text-sm text-gray-600">Active Customers</div>
-            <div className="text-2xl font-bold text-green-600">
-              {customers.filter(c => c.isActive !== false).length}
+            <div className="text-sm font-medium text-gray-700 mb-3">Customers</div>
+            <div className="flex gap-8">
+              <div>
+                <div className="text-xs text-gray-500">Total</div>
+                <div className="text-xl font-semibold text-gray-900">{customers.length}</div>
+              </div>
+              <div>
+                <div className="text-xs text-gray-500">Active</div>
+                <div className="text-xl font-semibold text-green-600">
+                  {customers.filter(c => c.isActive !== false).length}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-gray-500">New this month</div>
+                <div className="text-xl font-semibold text-blue-600">
+                  {customers.filter(c => {
+                    const monthAgo = new Date();
+                    monthAgo.setMonth(monthAgo.getMonth() - 1);
+                    return c.createdAt >= monthAgo;
+                  }).length}
+                </div>
+              </div>
             </div>
           </div>
-          <div className="card p-4">
-            <div className="text-sm text-gray-600">New This Month</div>
-            <div className="text-2xl font-bold text-blue-600">
-              {customers.filter(c => {
-                const monthAgo = new Date();
-                monthAgo.setMonth(monthAgo.getMonth() - 1);
-                return c.createdAt >= monthAgo;
-              }).length}
-            </div>
-          </div>
+
+          {/* Recalibration counts (derived live from jobs; ignores the search box) */}
+          {jobsLoading ? (
+            <div className="card p-4 text-gray-500">Loading calibration overview...</div>
+          ) : jobsError ? (
+            <div className="card p-4 text-red-600">Calibration overview unavailable: {jobsError}</div>
+          ) : (
+            <CustomerCalibrationDashboard rows={equipmentRows} />
+          )}
         </div>
 
         {/* Customers List */}
@@ -214,22 +263,25 @@ export const CustomersPage: React.FC = () => {
             {customersView === 'list' && (
               <CustomerListView
                 customers={filteredCustomers}
-                onCustomerClick={handleEditCustomer}
+                onCustomerClick={handleOpenCustomer}
                 onEdit={handleEditCustomer}
+                {...calibrationProps}
               />
             )}
             {customersView === 'card' && (
               <CustomerCardView
                 customers={filteredCustomers}
-                onCustomerClick={handleEditCustomer}
+                onCustomerClick={handleOpenCustomer}
                 onEdit={handleEditCustomer}
+                {...calibrationProps}
               />
             )}
             {customersView === 'grid' && (
               <CustomerGridView
                 customers={filteredCustomers}
-                onCustomerClick={handleEditCustomer}
+                onCustomerClick={handleOpenCustomer}
                 onEdit={handleEditCustomer}
+                {...calibrationProps}
               />
             )}
           </>

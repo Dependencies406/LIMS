@@ -97,9 +97,44 @@ function contextNoun(context: FormulaContextKind): string {
 export const STANDARD_VARIABLES = [
   'STD_C0', 'STD_C1', 'STD_C2', 'STD_C3', 'STD_C4', 'STD_C5',
   'STD_TO_N',
-  'STD_UCAL', 'STD_UA', 'STD_UB', 'STD_UC',
+  'STD_UCAL',
   'STD_RESOLUTION',
 ];
+
+/**
+ * `STD_K{n}` — a named constant of the equipment behind the row's standard
+ * (ADR-021). Open-ended, so it is checked by SHAPE here and by EXISTENCE at
+ * record entry, where the equipment is finally known.
+ *
+ * Authoring time genuinely cannot do better: a template says which columns
+ * exist, never which device a technician will select for a given row, and two
+ * rows of one record routinely use different ones. Rejecting `STD_K9` here
+ * would mean rejecting it for every equipment because one lacks a k9.
+ *
+ * `n` starts at 1 and carries no leading zero, matching
+ * `equipmentConstantService.nextKey`, which returns `k{max+1}` and never pads.
+ */
+const STANDARD_CONSTANT_PATTERN = /^STD_K([1-9]\d*)$/;
+
+/**
+ * Names that RESOLVE but may no longer be WRITTEN (ADR-021).
+ *
+ * A `RecorderTemplateVersion` published before ADR-021 still says `STD_UA`,
+ * and ADR-005 pins an issued record to that version — so the evaluator must
+ * keep resolving these three or every reprint of an older certificate breaks.
+ * Only the OFFER retires. This list is therefore not a spelling mistake to
+ * suggest a correction for; it is a rename that already happened, and the
+ * message says so.
+ *
+ * Duplicated from `referenceStandardVariables.RETIRED_STANDARD_VARIABLE_NAMES`
+ * for the same module-isolation reason as `STANDARD_VARIABLES` above, and kept
+ * honest by the same kind of cross-boundary test.
+ */
+export const RETIRED_STANDARD_VARIABLES: Record<string, string> = {
+  STD_UA: 'STD_K1',
+  STD_UB: 'STD_K2',
+  STD_UC: 'STD_K3',
+};
 
 /**
  * Every valid `REPORT_*` name (ADR-014 D5). Record-scoped, so unlike
@@ -321,7 +356,35 @@ function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): Val
     // STD_* is row-scoped (ADR-013 D4): it resolves from the standard selected
     // in the current row, so it has no meaning in a summary field.
     if (name.startsWith('STD_')) {
-      if (!STANDARD_VARIABLES.includes(name)) {
+      const replacement = RETIRED_STANDARD_VARIABLES[name];
+      if (replacement) {
+        // Deliberately NOT phrased as an unknown name or a typo: the author
+        // wrote something that used to be correct, and the fix is a rename,
+        // not a correction. `suggest` is not called — its "Did you mean" would
+        // frame a retirement as a spelling mistake.
+        issues.push({
+          message:
+            `'${name}' has been replaced by '${replacement}', which reads the same value from the ` +
+            `equipment's own constants instead of the conversion equation. Use '${replacement}'. ` +
+            `Records already issued keep computing with '${name}' and are unaffected.`,
+          ...position,
+        });
+        return;
+      }
+
+      // Shape only — existence is checked at record entry, where the row's
+      // equipment is known. See STANDARD_CONSTANT_PATTERN.
+      const isConstant = STANDARD_CONSTANT_PATTERN.test(name);
+      if (!isConstant && name.startsWith('STD_K')) {
+        issues.push({
+          message:
+            `'${name}' is not a valid equipment constant. Write STD_K followed by the constant's ` +
+            `own number, counting from 1 — STD_K1, STD_K2, STD_K3 and so on.`,
+          ...position,
+        });
+        return;
+      }
+      if (!isConstant && !STANDARD_VARIABLES.includes(name)) {
         issues.push({
           message: `'${name}' is not a valid reference standard value.${suggest(name, STANDARD_VARIABLES)}`,
           ...position,

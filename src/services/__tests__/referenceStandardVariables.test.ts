@@ -6,6 +6,7 @@ import {
   checkForceInRange,
   checkStandardDueDate,
   STANDARD_VARIABLE_NAMES,
+  RETIRED_STANDARD_VARIABLE_NAMES,
   MAX_COEFFICIENT_INDEX,
   type StandardVariableSource,
 } from '../referenceStandardVariables';
@@ -236,9 +237,32 @@ describe('buildStandardVariables — the coefficient zero-default (ADR-013 D4)',
     expect(buildStandardVariables(standard({ outputUnit: 'N' })).STD_TO_N).toBe(1);
   });
 
-  it('builds exactly the variable set the validator accepts', () => {
+  it('builds exactly the variable set the validator accepts, PLUS the retired names (ADR-021)', () => {
+    // AMENDED BY ADR-021. This used to assert plain equality between the
+    // built map and STANDARD_VARIABLE_NAMES. That equality was the
+    // "offerable == resolvable" invariant, and ADR-021 abolishes it on
+    // purpose: STD_UA/UB/UC left the offerable list but must keep RESOLVING,
+    // or every certificate reprinted from a template version published before
+    // ADR-021 breaks.
+    //
+    // Narrowed rather than loosened — the assertion is now that the built map
+    // is EXACTLY the offerable names plus EXACTLY the retired ones, so an
+    // unintended addition or removal on either side still fails here.
     const vars = buildStandardVariables(standard());
-    expect(Object.keys(vars).sort()).toEqual([...STANDARD_VARIABLE_NAMES].sort());
+    const retired = Object.keys(RETIRED_STANDARD_VARIABLE_NAMES);
+    expect(Object.keys(vars).sort()).toEqual([...STANDARD_VARIABLE_NAMES, ...retired].sort());
+  });
+
+  it('the retired names are resolvable but NOT offerable — the two lists are disjoint', () => {
+    for (const retired of Object.keys(RETIRED_STANDARD_VARIABLE_NAMES)) {
+      expect(STANDARD_VARIABLE_NAMES).not.toContain(retired);
+      expect(Object.prototype.hasOwnProperty.call(buildStandardVariables(standard()), retired)).toBe(true);
+    }
+  });
+
+  it('no STD_K* appears for a standard with no equipment constants — absent, not zero', () => {
+    const vars = buildStandardVariables(standard());
+    expect(Object.keys(vars).filter((name) => name.startsWith('STD_K'))).toEqual([]);
   });
 });
 

@@ -13,18 +13,31 @@
  * disappear as naming drifted.
  */
 
-import type { ConversionEquation, EquipmentRecord } from '../types';
+import type {
+  ConversionEquation,
+  EquipmentRecord,
+  RecordRow,
+  RecorderTemplate,
+} from '../types';
 import { conversionEquationService } from './conversionEquationService';
 import { equipmentControlService } from './equipmentControlService';
 import { forceUnitToNewtons } from './forceUnits';
+import { findStandardColumnKey } from './recorderTemplateMockup';
 import {
   checkForceInRange,
+  checkRequiredConstants,
   checkStandardDueDate,
+  collectConsumedConstantIndices,
   equationToStandardSource,
   makeStandardKey,
+  type EquipmentConstantValues,
   type StandardVariableSource,
   type StandardWarning,
 } from './referenceStandardVariables';
+// ADR-021: the ONE reader of `equipmentControl/{id}/constants`, shared with
+// the commit path so the picker and a committed snapshot can never disagree
+// about what an equipment's constants are.
+import { loadEquipmentConstants } from './standardResolutionService';
 
 export interface StandardOption {
   /** The composite value stored in the cell — `equipmentId::equationId`. */
@@ -33,7 +46,14 @@ export interface StandardOption {
   label: string;
   equipment: EquipmentRecord;
   equation: ConversionEquation;
+  /**
+   * The equipment's named constants, keyed `k{n}` — what `STD_K*` resolves
+   * from while DRAFTING (ADR-021). Empty for an equipment nobody has entered
+   * constants for; `STD_K*` then does not resolve, which is correct.
+   */
+  constants: EquipmentConstantValues;
 }
+
 
 /** Flattened "equipment — range" label for one pair. */
 export function standardOptionLabel(
@@ -99,12 +119,17 @@ export async function loadStandardOptions(): Promise<StandardOption[]> {
   const options: StandardOption[] = [];
   for (const equipment of usable) {
     const equations = await conversionEquationService.getAll(equipment.id);
+    // Read once per EQUIPMENT, not once per equation: constants belong to the
+    // device (ADR-021 D1), so every range of a multi-range transducer shares
+    // exactly one set of them.
+    const constants = equations.length > 0 ? await loadEquipmentConstants(equipment.id) : {};
     for (const equation of equations) {
       options.push({
         key: makeStandardKey(equipment.id, equation.id),
         label: standardOptionLabel(equipment, equation),
         equipment,
         equation,
+        constants,
       });
     }
   }
@@ -122,7 +147,7 @@ export function optionsToStandardsById(
 ): Record<string, StandardVariableSource> {
   const out: Record<string, StandardVariableSource> = {};
   for (const option of options) {
-    out[option.key] = equationToStandardSource(option.equation);
+    out[option.key] = equationToStandardSource(option.equation, option.constants);
   }
   return out;
 }
@@ -205,4 +230,71 @@ function parseIsoDate(iso: string | undefined): Date | undefined {
   if (!iso) return undefined;
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+// ── Missing equipment constants, at record entry (ADR-021) ─────────────────
+
+export interface RowStandardError {
+  /** Zero-based, so a caller renders `Row {rowIndex + 1}` like the warnings above. */
+  rowIndex: number;
+  warning: StandardWarning;
+}
+
+/**
+ * The rows whose formulas ask their selected equipment for a constant it does
+ * not have.
+ *
+ * ── WHY HERE AND NOT AT TEMPLATE-EDITING TIME ──────────────────────────────
+ * A template is bound to an equipment TYPE; the reference standard is chosen
+ * per ROW, and two rows of one record routinely use different devices. So the
+ * template can only be checked for the SHAPE of the name (validator.ts), and
+ * this — existence — is the first moment the equipment is actually known.
+ *
+ * The consumed `STD_K{n}` names are collected from the template's ROW formulas
+ * only. Summary and report-block formulas cannot reference `STD_*` at all
+ * (ADR-013 D4, ADR-017 D4), so scanning them would be looking where the
+ * language forbids the name to be.
+ *
+ * Uses the SAME `StandardOption[]` the picker uses, so the error and the
+ * selection can never disagree about which equipment a key means — the same
+ * reasoning that made `checkOptionWarnings` take an option rather than a key.
+ */
+export function findMissingConstantErrors(
+  template: RecorderTemplate,
+  rows: RecordRow[],
+  options: StandardOption[],
+): RowStandardError[] {
+  if (options.length === 0 || rows.length === 0) return [];
+
+  const standardColumnKey = findStandardColumnKey(template);
+  if (!standardColumnKey) return [];
+
+  // Collected ONCE for the whole template, not per row: the formulas do not
+  // change between rows, only the equipment does.
+  const consumed = collectConsumedConstantIndices(
+    template.sections.flatMap((section) =>
+      section.columns
+        .filter((column) => column.type === 'formula' && !!column.expression)
+        .map((column) => column.expression as string),
+    ),
+  );
+  if (consumed.length === 0) return [];
+
+  const optionByKey = new Map(options.map((option) => [option.key, option]));
+  const errors: RowStandardError[] = [];
+
+  rows.forEach((row, rowIndex) => {
+    const key = row[standardColumnKey];
+    if (typeof key !== 'string' || !key) return;
+    const option = optionByKey.get(key);
+    if (!option) return;
+
+    const warning = checkRequiredConstants(
+      { displayName: option.label, constants: option.constants },
+      consumed,
+    );
+    if (warning) errors.push({ rowIndex, warning });
+  });
+
+  return errors;
 }

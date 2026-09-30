@@ -11,6 +11,8 @@ import { Layout } from './components/Layout';
 import { JobsPage } from './pages/JobsPage';
 import JobDetailPage from './pages/JobDetailPage';
 import { CustomersPage } from './pages/CustomersPage';
+import { CustomerDetailPage } from './pages/CustomerDetailPage';
+import { CustomerFollowUpPage } from './pages/CustomerFollowUpPage';
 import { PendingJobsPage } from './pages/PendingJobsPage';
 import { StaffPage } from './pages/StaffPage';
 import { StaffPerformanceDashboard } from './pages/StaffPerformanceDashboard';
@@ -109,6 +111,8 @@ const AppContent: React.FC = () => {
 
           {/* Customers */}
           <Route path="customers" element={<CustomersPage />} />
+          <Route path="customers/follow-up" element={<CustomerFollowUpPage />} />
+          <Route path="customers/:customerCode" element={<CustomerDetailPage />} />
 
 
           {/* Staff (combined Training Records + Performance) */}

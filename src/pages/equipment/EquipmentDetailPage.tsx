@@ -2268,6 +2268,7 @@ function ConstantsTab({
   const [constants, setConstants] = useState<EquipmentConstant[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<EquipmentConstant | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [form, setForm] = useState({ rawValue: '', unit: '', description: '', notes: '' });
@@ -2286,7 +2287,24 @@ function ConstantsTab({
     setForm({ rawValue: '', unit: '', description: '', notes: '' });
   }
 
-  async function handleAdd() {
+  function startEdit(c: EquipmentConstant) {
+    setAdding(false);
+    setEditing(c);
+    setForm({
+      rawValue: c.rawValue,
+      unit: c.unit || '',
+      description: c.description || '',
+      notes: c.notes || '',
+    });
+  }
+
+  function closeForm() {
+    setAdding(false);
+    setEditing(null);
+    resetForm();
+  }
+
+  async function handleSave() {
     const raw = form.rawValue.trim();
     if (!raw) { showError('Enter a value for the constant.'); return; }
     const n = Number(raw.replace(/,/g, ''));
@@ -2294,21 +2312,40 @@ function ConstantsTab({
 
     setSaving(true);
     try {
-      const key = equipmentConstantService.nextKey(constants);
-      await equipmentConstantService.add(equipmentId, {
-        key,
-        value: n,
-        rawValue: raw,
-        ...(form.unit.trim()        ? { unit:        form.unit.trim()        } : {}),
-        ...(form.description.trim() ? { description: form.description.trim() } : {}),
-        ...(form.notes.trim()       ? { notes:       form.notes.trim()       } : {}),
-        createdBy: currentUser,
-      });
-      success(`${key} added`);
-      resetForm();
-      setAdding(false);
+      if (editing) {
+        // A field the payload OMITS (because the input is now blank) is left
+        // untouched by updateDoc — the OLD value would silently survive.
+        // Explicitly delete any optional field that WAS set but is blank now.
+        const clears: Record<string, ReturnType<typeof deleteField>> = {};
+        if (editing.unit        !== undefined && !form.unit.trim())        clears.unit        = deleteField();
+        if (editing.description !== undefined && !form.description.trim()) clears.description = deleteField();
+        if (editing.notes       !== undefined && !form.notes.trim())       clears.notes       = deleteField();
+
+        await equipmentConstantService.update(equipmentId, editing.id, {
+          value: n,
+          rawValue: raw,
+          ...(form.unit.trim()        ? { unit:        form.unit.trim()        } : {}),
+          ...(form.description.trim() ? { description: form.description.trim() } : {}),
+          ...(form.notes.trim()       ? { notes:       form.notes.trim()       } : {}),
+          ...clears,
+        } as Partial<EquipmentConstant>);
+        success(`${editing.key} updated`);
+      } else {
+        const key = equipmentConstantService.nextKey(constants);
+        await equipmentConstantService.add(equipmentId, {
+          key,
+          value: n,
+          rawValue: raw,
+          ...(form.unit.trim()        ? { unit:        form.unit.trim()        } : {}),
+          ...(form.description.trim() ? { description: form.description.trim() } : {}),
+          ...(form.notes.trim()       ? { notes:       form.notes.trim()       } : {}),
+          createdBy: currentUser,
+        });
+        success(`${key} added`);
+      }
+      closeForm();
     } catch (err: unknown) {
-      showError((err as Error).message || 'Failed to add constant');
+      showError((err as Error).message || (editing ? 'Failed to update constant' : 'Failed to add constant'));
     } finally {
       setSaving(false);
     }
@@ -2349,7 +2386,7 @@ function ConstantsTab({
             conversion equations and calibration calculations.
           </p>
         </div>
-        {isAdmin && !adding && (
+        {isAdmin && !adding && !editing && (
           <button
             onClick={() => setAdding(true)}
             className="btn btn-primary text-sm flex items-center gap-1.5"
@@ -2362,10 +2399,10 @@ function ConstantsTab({
         )}
       </div>
 
-      {/* ── Inline add form ──────────────────────────────────────────────── */}
-      {adding && (
+      {/* ── Inline add / edit form ──────────────────────────────────────────────── */}
+      {(adding || editing) && (
         <SectionCard>
-          <SectionHeader title={`New Constant — ${nextKey}`} />
+          <SectionHeader title={editing ? `Edit Constant — ${editing.key}` : `New Constant — ${nextKey}`} />
           <div className="p-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
@@ -2375,8 +2412,12 @@ function ConstantsTab({
                   Constant Key
                 </label>
                 <div className="flex items-center h-9 border border-gray-200 bg-gray-50 rounded-lg px-3">
-                  <span className="font-mono text-sm font-bold text-primary-700">{nextKey}</span>
-                  <span className="ml-2 text-xs text-gray-400">(auto-assigned)</span>
+                  <span className="font-mono text-sm font-bold text-primary-700">
+                    {editing ? editing.key : nextKey}
+                  </span>
+                  <span className="ml-2 text-xs text-gray-400">
+                    {editing ? '(not changeable)' : '(auto-assigned)'}
+                  </span>
                 </div>
               </div>
 
@@ -2438,19 +2479,26 @@ function ConstantsTab({
             </div>
           </div>
 
+          {editing && (
+            <p className="mx-5 mb-4 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              Records already issued keep the value frozen onto their snapshot — this edit
+              applies to records committed from now on.
+            </p>
+          )}
+
           <div className="flex gap-2 justify-end px-5 pb-5">
             <button
-              onClick={() => { setAdding(false); resetForm(); }}
+              onClick={closeForm}
               className="px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg hover:bg-gray-50 transition-colors"
             >
               Cancel
             </button>
             <button
-              onClick={handleAdd}
+              onClick={handleSave}
               disabled={saving}
               className="px-5 py-2 bg-primary-600 text-white text-sm font-semibold rounded-lg hover:bg-primary-700 disabled:opacity-40 transition-colors"
             >
-              {saving ? 'Saving…' : `Add ${nextKey}`}
+              {saving ? 'Saving…' : editing ? `Save ${editing.key}` : `Add ${nextKey}`}
             </button>
           </div>
         </SectionCard>
@@ -2519,6 +2567,21 @@ function ConstantsTab({
                     Added {new Date(c.createdAt).toLocaleDateString('en-GB')} · {c.createdBy}
                   </p>
                 </div>
+
+                {/* Edit */}
+                {isAdmin && (
+                  <button
+                    onClick={() => startEdit(c)}
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50
+                               transition-colors flex-shrink-0 mt-0.5"
+                    title={`Edit ${c.key}`}
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                        d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                    </svg>
+                  </button>
+                )}
 
                 {/* Delete */}
                 {isAdmin && (

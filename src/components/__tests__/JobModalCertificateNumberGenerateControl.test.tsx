@@ -117,6 +117,8 @@ vi.mock('../common', () => ({
   IconButton: (props: any) => <button type="button" {...props} />,
   PlusIcon: () => null,
   DuplicateIcon: () => null,
+  ExcelIcon: () => null,
+  CheckIcon: () => null,
 }));
 
 import { JobModal } from '../JobModal';

@@ -46,7 +46,7 @@ import { RecordSignOffModal } from '../modules/recorder/components/RecordSignOff
 import { CreateRevisionDialog } from '../modules/recorder/components/CreateRevisionDialog';
 import { VoidRecordModal } from '../modules/recorder/components/VoidRecordModal';
 import { TemplateBasedRecordPdfGenerator } from '../components/TemplateBasedRecordPdfGenerator';
-import { loadStandardOptions, optionsToStandardsById, type StandardOption } from '../services/referenceStandardOptions';
+import { findMissingConstantErrors, loadStandardOptions, optionsToStandardsById, type StandardOption } from '../services/referenceStandardOptions';
 import {
   templateReferencesReportUnit,
   findColumnUnitReportUnitMismatches,
@@ -275,6 +275,16 @@ export default function RecordEntryPage() {
   const conversionFailures = React.useMemo(
     () => (state ? findConversionFailures(state.template, liveRecalc.rowResults, state.record.columnUnits ?? {}, conversionRules) : []),
     [state?.template, liveRecalc.rowResults, state?.record.columnUnits, conversionRules],
+  );
+
+  // ADR-021: rows whose formulas ask their selected equipment for a constant
+  // it does not have. Recomputed from `rows` (not from recalculation results)
+  // because it depends only on which equipment each row names — the formulas
+  // themselves are fixed by the pinned template version. Empty for a
+  // committed record, whose `standardOptions` is deliberately not loaded.
+  const missingConstantErrors = React.useMemo(
+    () => (state ? findMissingConstantErrors(state.template, rows, standardOptions) : []),
+    [state?.template, rows, standardOptions],
   );
 
   // Read-only display source (ADR-014 D6): a committed record's `standard`
@@ -950,6 +960,28 @@ export default function RecordEntryPage() {
               </p>
             )),
           )}
+        </div>
+      )}
+
+      {/*
+        ADR-021: a formula on this row asks its selected equipment for a
+        constant that equipment does not have.
+
+        RED, not amber, and deliberately so. Every warning above is advisory —
+        choosing a standard is the metrologist's judgement (ADR-013 D3/D6), so
+        an out-of-range point or a past-due device warns and lets them
+        proceed. This is not a judgement call: the number cannot be computed
+        at all, and the cell already reads as an error. What this adds is the
+        DIAGNOSIS — which equipment, and how many constants it actually has —
+        which the per-cell message cannot give.
+      */}
+      {missingConstantErrors.length > 0 && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-lg space-y-1.5">
+          {missingConstantErrors.map(({ rowIndex, warning }) => (
+            <p key={`${rowIndex}-${warning.message}`} className="text-xs text-red-800">
+              <span className="font-semibold">Row {rowIndex + 1}:</span> {warning.message}
+            </p>
+          ))}
         </div>
       )}
 

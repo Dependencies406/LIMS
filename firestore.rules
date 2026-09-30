@@ -786,11 +786,6 @@ service cloud.firestore {
 
     // Staff logs collection - staff can read their own logs, admins can read all
     match /staffLogs/{staffId}/actions/{actionId} {
-      function getUserRole() {
-        let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
-        return userDoc != null && userDoc.data != null ? userDoc.data.role : null;
-      }
-
       function callerRole() {
         return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
       }

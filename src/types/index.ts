@@ -807,6 +807,20 @@ export interface ReferenceStandardSnapshot {
   uA?: number;
   uB?: number;
   uC?: number;
+  /**
+   * The parent EQUIPMENT's named constants at the moment of capture, keyed
+   * `k1`, `k2`, … — what `STD_K{n}` resolves from when this record replays
+   * (ADR-021). Frozen for the same reason the coefficients are: editing a
+   * constant on the equipment must never alter an issued certificate.
+   *
+   * ABSENT on every snapshot written before ADR-021, and absent on one whose
+   * equipment has no constants. That absence is load-bearing — it is what
+   * makes an older record replay byte-identically, resolving `STD_UA`/`UB`/`UC`
+   * from the `uA`/`uB`/`uC` above and no `STD_K*` at all. A missing constant
+   * must never read as 0 (ADR-013 D4), so this is never defaulted to `{}`
+   * with zeros, and a key is written only for a constant that exists.
+   */
+  constants?: Record<string, number>;
   serialNumber?: string;
   calibrationDate?: Date;
   dueDate?: Date;

@@ -21,11 +21,59 @@
 import type { ConversionEquation, EquipmentRecord } from '../types';
 import { conversionEquationService } from './conversionEquationService';
 import { equipmentControlService } from './equipmentControlService';
-import { parseStandardKey } from './referenceStandardVariables';
+import { collection, db, getDocs, orderBy, query } from './firebase';
+import {
+  parseStandardKey,
+  toConstantValues,
+  type EquipmentConstantValues,
+} from './referenceStandardVariables';
 
 export interface ResolvedStandard {
-  equipment: EquipmentRecord;
+  /**
+   * ADR-021: carries the equipment's own constants, so `toStandardSnapshot`
+   * can freeze them onto a committed record without the commit path needing
+   * to know they exist. They belong to the DEVICE, so this is where they
+   * ride — on the equipment, not beside it.
+   */
+  equipment: EquipmentRecord & { constants: EquipmentConstantValues };
   equation: ConversionEquation;
+}
+
+/**
+ * One equipment's named constants (`equipmentControl/{id}/constants`), read
+ * once (ADR-021).
+ *
+ * `equipmentConstantService` exposes only a realtime `subscribe()` and no
+ * one-shot getter, so the read is done here against that service's own path
+ * and ordering. `toConstantValues` applies the same normalisation that
+ * service's private `normalizeKey` does at read time, so a legacy `c1`
+ * document reaches formulas as `STD_K1` either way.
+ *
+ * A failed read yields NO constants rather than throwing. This runs inside
+ * `commitRecord`'s pre-transaction fetch: making an unreadable constants
+ * subcollection abort a commit would be a worse failure than committing a
+ * snapshot without them, and the absence is not silent — `STD_K*` on that
+ * record then errors visibly instead of quietly producing a number.
+ */
+export async function loadEquipmentConstants(
+  equipmentId: string,
+): Promise<EquipmentConstantValues> {
+  try {
+    const snapshot = await getDocs(
+      query(
+        collection(db, 'equipmentControl', equipmentId, 'constants'),
+        orderBy('createdAt', 'asc'),
+      ),
+    );
+    return toConstantValues(
+      snapshot.docs.map((d) => {
+        const data = d.data() as { key?: string; value?: unknown };
+        return { key: data.key ?? '', value: Number(data.value) };
+      }),
+    );
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -45,6 +93,10 @@ export async function resolveStandardsByKeys(
   const equipmentCache = new Map<string, EquipmentRecord | null>();
   // equipmentId -> its equations, fetched at most once.
   const equationsCache = new Map<string, ConversionEquation[]>();
+  // equipmentId -> its constants, fetched at most once (ADR-021). Cached on
+  // the same key as the equipment, because constants belong to the DEVICE:
+  // every calibrated range of a multi-range transducer shares one set.
+  const constantsCache = new Map<string, EquipmentConstantValues>();
 
   for (const key of unique) {
     const parsed = parseStandardKey(key);
@@ -63,7 +115,11 @@ export async function resolveStandardsByKeys(
     const equation = equationsCache.get(equipmentId)!.find((e) => e.id === equationId);
     if (!equation) continue;
 
-    out[key] = { equipment, equation };
+    if (!constantsCache.has(equipmentId)) {
+      constantsCache.set(equipmentId, await loadEquipmentConstants(equipmentId));
+    }
+
+    out[key] = { equipment: { ...equipment, constants: constantsCache.get(equipmentId)! }, equation };
   }
 
   return out;

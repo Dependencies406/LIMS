@@ -11,7 +11,8 @@
     "report:equipment-type-names": "tsx scripts/reportEquipmentTypeNames.ts",
     "report:certificate-configs": "tsx scripts/reportCertificateNumberConfigs.ts",
     "report:record-permission-rollout": "tsx scripts/reportRecordPermissionRolloutReadiness.ts",
-    "backfill:equipment-ids": "tsx scripts/backfillEquipmentIds.ts"
+    "backfill:equipment-ids": "tsx scripts/backfillEquipmentIds.ts",
+    "migrate:std-constants": "tsx scripts/migrateStandardUncertaintyToConstants.ts"
   },
   "dependencies": {
     "@handsontable/react": "^12.2.0",

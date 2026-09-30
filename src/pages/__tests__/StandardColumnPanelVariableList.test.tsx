@@ -51,7 +51,20 @@ describe('VariableNameList — the mechanism the standard column panel uses', ()
     }
   });
 
-  it('covers all twelve current STD_* names — confirms the source list itself has not silently shrunk', () => {
-    expect(STANDARD_VARIABLE_NAMES.length).toBe(12);
+  it('covers all nine current STD_* names — confirms the source list itself has not silently shrunk', () => {
+    // AMENDED BY ADR-021, which is the one shrink this tripwire was meant to
+    // catch and question rather than prevent. The count went 12 -> 9 because
+    // STD_UA, STD_UB and STD_UC were retired in favour of the equipment's own
+    // constants (STD_K{n}). They are still RESOLVED by the evaluator so that
+    // certificates issued under an older template version reprint unchanged;
+    // what they are no longer is OFFERABLE, and this list is the offer.
+    //
+    // STD_K{n} is deliberately not counted here: it is open-ended (an
+    // equipment has as many constants as the laboratory entered), so it is
+    // validated by shape rather than by membership of this list.
+    expect(STANDARD_VARIABLE_NAMES.length).toBe(9);
+    for (const retired of ['STD_UA', 'STD_UB', 'STD_UC']) {
+      expect(STANDARD_VARIABLE_NAMES).not.toContain(retired);
+    }
   });
 });

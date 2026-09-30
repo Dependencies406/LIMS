@@ -223,11 +223,18 @@ describe('test 12 — every control from the inventory still exists', () => {
 });
 
 describe('test 12 — the controls are still WIRED, not just rendered', () => {
+  // This probe was the section ID box until Phase 39A. It is now the section
+  // LABEL box, and must stay there: under ADR-020 D1 an ID box that holds a
+  // value is deliberately READ-ONLY, because a formula variable name is built
+  // from that ID and free typing rewrote it on every keystroke with nothing
+  // following the change. Changing an ID now goes through the Rename dialog,
+  // covered by renameIdControl.test.tsx. The label box proves exactly what
+  // this test was written to prove — a Sections-tab edit still reaches state.
   it('a Sections-tab edit still updates state', async () => {
     await openBuilder();
-    const sectionId = screen.getByPlaceholderText('e.g. CAL') as HTMLInputElement;
-    fireEvent.change(sectionId, { target: { value: 'NEW' } });
-    expect((screen.getByPlaceholderText('e.g. CAL') as HTMLInputElement).value).toBe('NEW');
+    const sectionLabel = screen.getByPlaceholderText('e.g. Measurements') as HTMLInputElement;
+    fireEvent.change(sectionLabel, { target: { value: 'NEW' } });
+    expect((screen.getByPlaceholderText('e.g. Measurements') as HTMLInputElement).value).toBe('NEW');
   });
 
   it('a Settings-tab edit still updates state', async () => {

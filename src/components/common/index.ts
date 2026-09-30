@@ -27,7 +27,7 @@ export type { StatFilterOption, StatFilterDropdownProps } from './StatFilterDrop
 
 export {
   PrinterIcon, DownloadIcon, UploadIcon, ExportIcon, EyeIcon, FileTextIcon, ImageIcon,
-  PlusIcon, PencilIcon, TrashIcon, DuplicateIcon, SaveIcon,
+  PlusIcon, PencilIcon, TrashIcon, DuplicateIcon, SaveIcon, ExcelIcon,
   XIcon, CheckIcon, SearchIcon, ChevronDownIcon, RefreshIcon, FilterIcon, BackupIcon, SettingsIcon,
   AlertTriangleIcon,
   HashIcon, BuildingIcon, UsersIcon, MailIcon, BarChartIcon, InfoIcon, ShieldIcon,

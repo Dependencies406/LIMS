@@ -20,6 +20,9 @@ export const ExportIcon     = icon(<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2
 export const EyeIcon        = icon(<><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></>);
 export const FileTextIcon   = icon(<><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></>);
 export const ImageIcon      = icon(<><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></>);
+// An Excel-file glyph (document + bold X) — so "copy for Excel" reads as its destination,
+// not as a generic clipboard action that's easily confused with DuplicateIcon.
+export const ExcelIcon      = icon(<><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><path strokeWidth={2.5} d="M7.5 12.5l5 5m0-5l-5 5"/></>);
 
 // ── CRUD ─────────────────────────────────────────────────────────
 export const PlusIcon       = icon(<><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></>);

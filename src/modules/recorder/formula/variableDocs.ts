@@ -119,36 +119,47 @@ const STD_UNCERTAINTY_DOCS: Record<string, VariableDoc> = {
     unit: '%',
     scope: 'row',
   },
-  STD_UA: {
-    summary: {
-      en: 'Uncertainty contributor A for this standard, from its calibration data (LCDB).',
-      th: 'องค์ประกอบความไม่แน่นอน A ของมาตรฐานนี้ จากข้อมูลการสอบเทียบ (LCDB)',
-    },
-    unit: '%',
-    scope: 'row',
+};
+
+// ── STD_K{n} — the equipment's own constants (ADR-021) ──────────────────────
+//
+// Documented as a PATTERN, not as named entries, for the same reason ENV_* is:
+// there is no fixed list. An equipment has as many constants as the laboratory
+// entered for it, so the name list cannot enumerate them and `STD_DOCS` (which
+// is checked key-for-key against `STANDARD_VARIABLE_NAMES`) must not try.
+//
+// STD_UA / STD_UB / STD_UC used to live in `STD_UNCERTAINTY_DOCS` above and
+// were removed here by ADR-021. They are still RESOLVED by the evaluator, so
+// certificates issued under an older template version reprint unchanged — but
+// they are no longer documented, listed or autocompleted, because no author
+// should write them again.
+
+export interface VariablePatternDoc {
+  /** The name pattern, e.g. "STD_K{n}". English only — it is a variable-name pattern. */
+  pattern: string;
+  summary: Bilingual;
+  scope: 'row' | 'record';
+  example?: { formula: string; note?: Bilingual };
+  warning?: Bilingual;
+}
+
+export const STD_CONSTANT_PATTERN_DOC: VariablePatternDoc = {
+  pattern: 'STD_K{n}',
+  summary: {
+    en: 'Constant k{n} of the equipment behind the standard chosen in THIS row — the same k1, k2, k3 … shown on that equipment\'s Constants tab.',
+    th: 'ค่าคงที่ k{n} ของเครื่องมือที่อยู่เบื้องหลังมาตรฐานที่เลือกไว้ในแถวนี้ — คือ k1, k2, k3 … ชุดเดียวกับที่แสดงอยู่ในแท็บ Constants ของเครื่องมือนั้น',
   },
-  STD_UB: {
-    summary: {
-      en: 'Uncertainty contributor B for this standard, from its calibration data (LCDB).',
-      th: 'องค์ประกอบความไม่แน่นอน B ของมาตรฐานนี้ จากข้อมูลการสอบเทียบ (LCDB)',
+  scope: 'row',
+  example: {
+    formula: 'RSS(STD_K1, STD_K2, STD_K3)',
+    note: {
+      en: 'Combining uncertainty contributors with root-sum-square, the standard way to combine independent components. On this laboratory\'s load cells k1, k2 and k3 hold the contributors that used to be typed onto the conversion equation as A, B and C.',
+      th: 'รวมองค์ประกอบความไม่แน่นอนด้วยรากที่สองของผลรวมกำลังสอง (root-sum-square) ซึ่งเป็นวิธีมาตรฐานในการรวมองค์ประกอบที่เป็นอิสระต่อกัน สำหรับโหลดเซลล์ของห้องปฏิบัติการนี้ k1, k2 และ k3 คือองค์ประกอบที่เดิมเคยกรอกไว้ในสมการแปลงหน่วยในชื่อ A, B และ C',
     },
-    unit: '%',
-    scope: 'row',
   },
-  STD_UC: {
-    summary: {
-      en: 'Uncertainty contributor C for this standard, from its calibration data (LCDB).',
-      th: 'องค์ประกอบความไม่แน่นอน C ของมาตรฐานนี้ จากข้อมูลการสอบเทียบ (LCDB)',
-    },
-    unit: '%',
-    scope: 'row',
-    example: {
-      formula: 'RSS(STD_UA, STD_UB, STD_UC)',
-      note: {
-        en: 'Combining the three contributors with root-sum-square, the standard way to combine independent uncertainty components.',
-        th: 'รวมองค์ประกอบทั้งสามด้วยรากที่สองของผลรวมกำลังสอง (root-sum-square) ซึ่งเป็นวิธีมาตรฐานในการรวมองค์ประกอบความไม่แน่นอนที่เป็นอิสระต่อกัน',
-      },
-    },
+  warning: {
+    en: 'A constant the selected equipment does not have is an ERROR, never 0 — unlike the STD_C* coefficient slots. An absent uncertainty component that quietly read as zero would understate the uncertainty on an issued certificate. Numbering follows the equipment\'s own keys, gaps included: if it has k1, k2 and k7, then STD_K7 works and STD_K3 does not exist. Because a template cannot know which equipment a row will use, a name like STD_K9 is accepted while you are editing and only reported when a row actually selects an equipment that has no k9.',
+    th: 'หากเครื่องมือที่เลือกไว้ไม่มีค่าคงที่ตัวนั้น จะถือเป็นข้อผิดพลาด (error) ไม่ใช่ค่า 0 ซึ่งต่างจากช่องสัมประสิทธิ์ STD_C* เพราะองค์ประกอบความไม่แน่นอนที่หายไปแล้วถูกอ่านเป็นศูนย์เงียบๆ จะทำให้ค่าความไม่แน่นอนในใบรับรองที่ออกไปต่ำกว่าความเป็นจริง การนับเลขจะยึดตามคีย์ของเครื่องมือเอง รวมถึงช่องที่ขาดหายไปด้วย เช่น ถ้าเครื่องมือมี k1, k2 และ k7 แล้ว STD_K7 จะใช้ได้ ส่วน STD_K3 จะไม่มีอยู่จริง และเนื่องจากเทมเพลตไม่อาจรู้ล่วงหน้าว่าแถวหนึ่งๆ จะเลือกเครื่องมือตัวใด ชื่ออย่าง STD_K9 จึงผ่านได้ในขณะแก้ไขเทมเพลต และจะถูกรายงานก็ต่อเมื่อมีแถวที่เลือกเครื่องมือซึ่งไม่มี k9 จริงๆ',
   },
 };
 

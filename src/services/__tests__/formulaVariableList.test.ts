@@ -127,13 +127,37 @@ describe('buildRowFormulaVariables — Reference standard group only when the te
     expect(groups.find((g) => g.label === 'Reference standard')).toBeUndefined();
   });
 
-  it('is present, with every STANDARD_VARIABLE_NAMES entry, when hasStandardColumn is true', () => {
+  it('is present, with every STANDARD_VARIABLE_NAMES entry plus the equipment constants, when hasStandardColumn is true', () => {
+    // AMENDED BY ADR-021. This used to assert plain equality with
+    // STANDARD_VARIABLE_NAMES. The group now also offers the equipment's
+    // constants as STD_K{n}, which have no fixed list to be part of that one.
+    //
+    // Narrowed rather than loosened: the assertion is that the group is
+    // EXACTLY the fixed names plus names that are ALL well-formed STD_K{n},
+    // so a stray or malformed entry still fails here, as does a fixed name
+    // going missing.
     const template = fixtureTemplate();
     const groups = buildRowFormulaVariables(template, 'CAL', 'ERR', true);
     const stdGroup = groups.find((g) => g.label === 'Reference standard')!;
     expect(stdGroup).toBeDefined();
-    const names = stdGroup.entries.map((e) => e.name).sort();
-    expect(names).toEqual([...STANDARD_VARIABLE_NAMES].sort());
+
+    const names = stdGroup.entries.map((e) => e.name);
+    const constants = names.filter((n) => n.startsWith('STD_K'));
+    const fixed = names.filter((n) => !n.startsWith('STD_K'));
+
+    expect(fixed.sort()).toEqual([...STANDARD_VARIABLE_NAMES].sort());
+    expect(constants.length).toBeGreaterThan(0);
+    for (const name of constants) expect(name).toMatch(/^STD_K[1-9]\d*$/);
+  });
+
+  it('never offers the retired STD_UA/STD_UB/STD_UC (ADR-021)', () => {
+    const groups = buildRowFormulaVariables(fixtureTemplate(), 'CAL', 'ERR', true);
+    const everyName = groups.flatMap((g) => g.entries.map((e) => e.name));
+    expect(everyName).not.toContain('STD_UA');
+    expect(everyName).not.toContain('STD_UB');
+    expect(everyName).not.toContain('STD_UC');
+    // STD_UCAL was NOT retired — only the three contributors were.
+    expect(everyName).toContain('STD_UCAL');
   });
 
   it('REPORT_TO_N is available regardless of hasStandardColumn', () => {

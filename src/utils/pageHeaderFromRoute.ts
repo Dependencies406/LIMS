@@ -28,9 +28,12 @@ export function getNavSectionFromRoute(pathname: string): NavSectionDisplay {
     return { label: 'Lab Equipment', iconKey: 'equipment' };
   }
 
+  if (pathname === '/customers' || pathname.startsWith('/customers/')) {
+    return { label: 'Customers', iconKey: 'customers' };
+  }
+
   switch (pathname) {
-    case '/customers':    return { label: 'Customers',        iconKey: 'customers'   };
-    case '/staff':        return { label: 'Staff',            iconKey: 'staff'       };
+    case '/staff':       return { label: 'Staff',            iconKey: 'staff'       };
     case '/pending-jobs': return { label: 'Pending Requests', iconKey: 'pending'     };
     case '/documents':    return { label: 'Documents',        iconKey: 'documents'   };
     case '/recycle-bin':  return { label: 'Recycle Bin',      iconKey: 'recycle-bin' };
