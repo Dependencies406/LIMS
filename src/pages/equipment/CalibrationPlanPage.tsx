@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useEquipment } from '../../hooks/useEquipment';
 import { equipmentControlService as equipmentService } from '../../services/equipmentControlService';
+import { daysUntilDue } from '../../services/equipmentStatus';
 
 function formatDate(d?: string): string {
   if (!d) return '—';
@@ -9,11 +10,7 @@ function formatDate(d?: string): string {
 }
 
 function daysUntil(dateStr?: string): number | null {
-  if (!dateStr) return null;
-  const due = new Date(dateStr);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return Math.ceil((due.getTime() - today.getTime()) / 86400000);
+  return daysUntilDue(dateStr, new Date());
 }
 
 export const CalibrationPlanPage: React.FC = () => {

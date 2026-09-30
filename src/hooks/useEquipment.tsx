@@ -110,6 +110,20 @@ export function useEquipmentDetail(id: string | undefined) {
     return eventId;
   }
 
+  async function updateCalibrationEvent(
+    eventId: string,
+    updates: Partial<Omit<CalibrationEvent, 'id' | 'createdAt' | 'createdBy' | 'equipmentId'>>
+  ): Promise<void> {
+    if (!id) throw new Error('No equipment ID');
+    await equipmentService.updateCalibrationEvent(id, eventId, updates);
+    const [eq, events] = await Promise.all([
+      equipmentService.getEquipmentById(id),
+      equipmentService.getCalibrationEvents(id),
+    ]);
+    setEquipment(eq);
+    setCalibrationEvents(events);
+  }
+
   async function uploadDocument(
     docType: EquipmentDocument['docType'],
     file: File,
@@ -167,6 +181,7 @@ export function useEquipmentDetail(id: string | undefined) {
     error,
     addUsageLog,
     addCalibrationEvent,
+    updateCalibrationEvent,
     uploadDocument,
     refreshDocuments,
     deleteDocument,

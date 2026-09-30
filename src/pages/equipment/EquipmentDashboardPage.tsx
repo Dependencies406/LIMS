@@ -248,6 +248,7 @@ export const EquipmentDashboardPage: React.FC = () => {
               <option value="overdue">Overdue</option>
               <option value="calibration">In Calibration</option>
               <option value="out_of_service">Out of Service</option>
+              <option value="halted">Halted</option>
               <option value="pending">Pending Approval</option>
               <option value="retired">Retired</option>
             </select>

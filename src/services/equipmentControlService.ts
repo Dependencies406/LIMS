@@ -26,6 +26,7 @@ import {
   getDownloadURL,
   deleteObject,
 } from './firebase';
+import { deriveEquipmentStatus, statusAfterCalibrationEvent } from './equipmentStatus';
 
 // ─── Helper ─────────────────────────────────────────────────────────────────
 
@@ -37,6 +38,8 @@ function toDate(v: unknown): Date {
 }
 
 function mapEquipment(id: string, data: Record<string, unknown>): EquipmentRecord {
+  const requiresCalibration = Boolean(data.requiresCalibration);
+  const nextCalibrationDate = data.nextCalibrationDate as string | undefined;
   return {
     id,
     name: data.name as string,
@@ -45,11 +48,18 @@ function mapEquipment(id: string, data: Record<string, unknown>): EquipmentRecor
     model: data.model as string,
     serialNumber: data.serialNumber as string,
     location: data.location as string,
-    status: (data.status as EquipmentStatus) || 'pending',
+    // Derived at read time (Phase 45A): the stored value only matters for statuses a
+    // person or event sets; active/due_soon/overdue always follow the due date.
+    status: deriveEquipmentStatus(
+      (data.status as EquipmentStatus) || 'pending',
+      requiresCalibration,
+      nextCalibrationDate,
+      new Date()
+    ),
     custodian: data.custodian as string,
     custodianName: data.custodianName as string | undefined,
     authorizedUsers: (data.authorizedUsers as string[]) || [],
-    requiresCalibration: Boolean(data.requiresCalibration),
+    requiresCalibration,
     calibrationInterval: data.calibrationInterval as number | undefined,
     calibrationProcedure: data.calibrationProcedure as string | undefined,
     externalProvider: Boolean(data.externalProvider),
@@ -61,7 +71,7 @@ function mapEquipment(id: string, data: Record<string, unknown>): EquipmentRecor
     usagePeriodEnd: data.usagePeriodEnd as string | undefined,
     registrationDate: (data.registrationDate as string) || '',
     lastCalibrationDate: data.lastCalibrationDate as string | undefined,
-    nextCalibrationDate: data.nextCalibrationDate as string | undefined,
+    nextCalibrationDate,
     notes: data.notes as string | undefined,
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
@@ -92,6 +102,26 @@ function mapUsageLog(id: string, data: Record<string, unknown>): UsageLog {
     linkedCustomerName: data.linkedCustomerName as string | undefined,
     createdAt: toDate(data.createdAt),
   };
+}
+
+/**
+ * Move the equipment according to a calibration event's outcome (Phase 45A rules in
+ * equipmentStatus.ts). Writes only the fields the rules return, plus updatedAt;
+ * writes nothing when they return {} or the equipment does not exist.
+ */
+async function applyCalibrationOutcome(
+  equipmentId: string,
+  event: Pick<CalibrationEvent, 'result' | 'calibrationDate' | 'receivedDate'>
+): Promise<void> {
+  const snap = await getDoc(doc(db, 'equipmentControl', equipmentId));
+  if (!snap.exists()) return;
+  const eq = mapEquipment(snap.id, snap.data() as Record<string, unknown>);
+  const update = statusAfterCalibrationEvent(eq, event);
+  if (Object.keys(update).length === 0) return;
+  await updateDoc(doc(db, 'equipmentControl', equipmentId), {
+    ...update,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 // ─── Category prefixes ───────────────────────────────────────────────────────
@@ -378,23 +408,7 @@ export const equipmentControlService = {
       payload
     );
 
-    // Use calibrationDate (preferred) or receivedDate to compute the next due date
-    const basisDate = event.calibrationDate || event.receivedDate;
-    if (basisDate) {
-      const eq = await this.getEquipmentById(equipmentId);
-      if (eq?.calibrationInterval) {
-        const basis = new Date(basisDate);
-        basis.setMonth(basis.getMonth() + eq.calibrationInterval);
-        const nextDate = basis.toISOString().split('T')[0];
-
-        await updateDoc(doc(db, 'equipmentControl', equipmentId), {
-          lastCalibrationDate: basisDate,
-          nextCalibrationDate: nextDate,
-          status: 'active',
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
+    await applyCalibrationOutcome(equipmentId, event);
 
     return ref.id;
   },
@@ -407,10 +421,16 @@ export const equipmentControlService = {
     const clean = Object.fromEntries(
       Object.entries(updates).filter(([, v]) => v !== undefined)
     );
-    await updateDoc(
-      doc(db, 'equipmentControl', equipmentId, 'calibrationEvents', eventId),
-      clean
-    );
+    const eventRef = doc(db, 'equipmentControl', equipmentId, 'calibrationEvents', eventId);
+    await updateDoc(eventRef, clean);
+
+    // Apply the outcome of the event as it now stands (existing fields + updates)
+    const existing = await getDoc(eventRef);
+    const merged = { ...(existing.exists() ? existing.data() : {}), ...clean } as Pick<
+      CalibrationEvent,
+      'result' | 'calibrationDate' | 'receivedDate'
+    >;
+    await applyCalibrationOutcome(equipmentId, merged);
   },
 
   async getCalibrationEvents(equipmentId: string): Promise<CalibrationEvent[]> {
@@ -627,22 +647,12 @@ export const equipmentControlService = {
   // ── Status helpers ────────────────────────────────────────────────────────
 
   computeStatus(equipment: EquipmentRecord): EquipmentStatus {
-    if (equipment.status === 'retired' || equipment.status === 'out_of_service') {
-      return equipment.status;
-    }
-    if (equipment.status === 'pending') return 'pending';
-    if (equipment.status === 'calibration') return 'calibration';
-    if (!equipment.requiresCalibration) return 'active';
-    if (!equipment.nextCalibrationDate) return 'active';
-
-    const due = new Date(equipment.nextCalibrationDate);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const diffDays = Math.ceil((due.getTime() - today.getTime()) / 86400000);
-
-    if (diffDays < 0) return 'overdue';
-    if (diffDays <= 30) return 'due_soon';
-    return 'active';
+    return deriveEquipmentStatus(
+      equipment.status,
+      equipment.requiresCalibration,
+      equipment.nextCalibrationDate,
+      new Date()
+    );
   },
 
   getStatusLabel(status: EquipmentStatus): string {
@@ -652,6 +662,7 @@ export const equipmentControlService = {
       overdue: 'Overdue',
       calibration: 'In Calibration',
       out_of_service: 'Out of Service',
+      halted: 'Halted',
       pending: 'Pending Approval',
       retired: 'Retired',
     };
@@ -665,6 +676,7 @@ export const equipmentControlService = {
       overdue: 'bg-red-100 text-red-800',
       calibration: 'bg-blue-100 text-blue-800',
       out_of_service: 'bg-red-100 text-red-800',
+      halted: 'bg-red-200 text-red-900',
       pending: 'bg-gray-100 text-gray-600',
       retired: 'bg-gray-200 text-gray-700',
     };

@@ -2,6 +2,7 @@
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useEquipmentDetail } from '../../hooks/useEquipment';
 import { equipmentService, EQUIPMENT_CATEGORIES } from '../../services/equipmentControlService';
+import { canRecordReceipt } from '../../services/equipmentStatus';
 import { conversionEquationService } from '../../services/conversionEquationService';
 import { deleteField } from '../../services/firebase';
 import {
@@ -1067,14 +1068,30 @@ function CalibrationTab({
   events,
   equipmentId,
   onAdd,
+  onRecordReceipt,
   isAdmin,
 }: {
   events: CalibrationEvent[];
   equipmentId: string;
   onAdd: (event: Omit<CalibrationEvent, 'id' | 'createdAt'>) => Promise<string>;
+  onRecordReceipt: (
+    eventId: string,
+    updates: Partial<Omit<CalibrationEvent, 'id' | 'createdAt' | 'createdBy' | 'equipmentId'>>
+  ) => Promise<void>;
   isAdmin: boolean;
 }) {
   const [adding, setAdding] = useState(false);
+  // Receipt of an event that was recorded as sent-only (no received date yet)
+  const emptyReceipt = {
+    receivedDate: '',
+    calibrationDate: '',
+    certificateNumber: '',
+    result: '' as 'pass' | 'fail' | '',
+    conditionAfterReceive: '',
+  };
+  const [receiptFor, setReceiptFor] = useState<CalibrationEvent | null>(null);
+  const [receipt, setReceipt] = useState(emptyReceipt);
+  const [savingReceipt, setSavingReceipt] = useState(false);
   const [form, setForm] = useState({
     sentDate: '',
     calibrationDate: '',
@@ -1117,6 +1134,32 @@ function CalibrationTab({
       showError((err as Error).message || 'Failed to record calibration');
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openReceipt(ev: CalibrationEvent) {
+    setReceipt(emptyReceipt);
+    setReceiptFor(ev);
+  }
+
+  async function handleSaveReceipt() {
+    if (!receiptFor || !receipt.receivedDate || !receipt.result) return;
+    setSavingReceipt(true);
+    try {
+      await onRecordReceipt(receiptFor.id, {
+        receivedDate: receipt.receivedDate,
+        calibrationDate: receipt.calibrationDate || undefined,
+        certificateNumber: receipt.certificateNumber || undefined,
+        result: receipt.result,
+        conditionAfterReceive: receipt.conditionAfterReceive || undefined,
+      });
+      success(receipt.result === 'fail' ? 'Receipt recorded — FAIL' : 'Receipt recorded — PASS');
+      setReceiptFor(null);
+      setReceipt(emptyReceipt);
+    } catch (err: unknown) {
+      showError((err as Error).message || 'Failed to record receipt');
+    } finally {
+      setSavingReceipt(false);
     }
   }
 
@@ -1250,6 +1293,87 @@ function CalibrationTab({
         </SectionCard>
       )}
 
+      {isAdmin && receiptFor && (
+        <SectionCard>
+          <SectionHeader
+            title={`Record Receipt — ${receiptFor.calibrationLab || 'Calibration'} (sent ${formatDate(receiptFor.sentDate)})`}
+          />
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                Received Date <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="date"
+                value={receipt.receivedDate}
+                onChange={(e) => setReceipt((r) => ({ ...r, receivedDate: e.target.value }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                Calibration Date
+                <span className="ml-1 text-xs font-normal text-gray-400">(used to compute next due)</span>
+              </label>
+              <input
+                type="date"
+                value={receipt.calibrationDate}
+                onChange={(e) => setReceipt((r) => ({ ...r, calibrationDate: e.target.value }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">Certificate Number</label>
+              <input
+                type="text"
+                value={receipt.certificateNumber}
+                onChange={(e) => setReceipt((r) => ({ ...r, certificateNumber: e.target.value }))}
+                placeholder="e.g. CERT-2025-0042"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                Result <span className="text-red-500">*</span>
+              </label>
+              <select
+                value={receipt.result}
+                onChange={(e) => setReceipt((r) => ({ ...r, result: e.target.value as 'pass' | 'fail' | '' }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+              >
+                <option value="">— Select result —</option>
+                <option value="pass">Pass</option>
+                <option value="fail">Fail</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">Condition After Receive</label>
+              <input
+                type="text"
+                value={receipt.conditionAfterReceive}
+                onChange={(e) => setReceipt((r) => ({ ...r, conditionAfterReceive: e.target.value }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+          </div>
+          <div className="flex gap-2 justify-end px-5 pb-5">
+            <button
+              onClick={() => setReceiptFor(null)}
+              className="px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSaveReceipt}
+              disabled={!receipt.receivedDate || !receipt.result || savingReceipt}
+              className="px-5 py-2 bg-primary-600 text-white text-sm font-semibold rounded-lg hover:bg-primary-700 disabled:opacity-40 transition-colors"
+            >
+              {savingReceipt ? 'Saving…' : 'Save Receipt'}
+            </button>
+          </div>
+        </SectionCard>
+      )}
+
       {/* Events list */}
       <SectionCard>
         <SectionHeader title={`Calibration History (${events.length})`} />
@@ -1303,6 +1427,14 @@ function CalibrationTab({
                   </div>
                   {ev.notes && (
                     <p className="text-xs text-gray-500 mt-1.5 italic">{ev.notes}</p>
+                  )}
+                  {isAdmin && canRecordReceipt(ev, idx) && receiptFor?.id !== ev.id && (
+                    <button
+                      onClick={() => openReceipt(ev)}
+                      className="mt-2 px-3 py-1 border border-primary-300 text-primary-700 text-xs font-semibold rounded-lg hover:bg-primary-50 transition-colors"
+                    >
+                      Record Receipt
+                    </button>
                   )}
                 </div>
               </div>
@@ -2630,6 +2762,7 @@ export const EquipmentDetailPage: React.FC = () => {
     loading,
     error,
     addCalibrationEvent,
+    updateCalibrationEvent,
     uploadDocument,
     deleteDocument,
     renameDocument,
@@ -2885,6 +3018,7 @@ export const EquipmentDetailPage: React.FC = () => {
             events={calibrationEvents}
             equipmentId={id!}
             onAdd={addCalibrationEvent}
+            onRecordReceipt={updateCalibrationEvent}
             isAdmin={isAdmin}
           />
         )}

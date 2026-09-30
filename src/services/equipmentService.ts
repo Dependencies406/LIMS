@@ -486,6 +486,7 @@ export const equipmentService = {
       overdue: 'Overdue',
       calibration: 'In Calibration',
       out_of_service: 'Out of Service',
+      halted: 'Halted',
       pending: 'Pending Approval',
       retired: 'Retired',
     };
@@ -499,6 +500,7 @@ export const equipmentService = {
       overdue: 'bg-red-100 text-red-800',
       calibration: 'bg-blue-100 text-blue-800',
       out_of_service: 'bg-red-100 text-red-800',
+      halted: 'bg-red-200 text-red-900',
       pending: 'bg-gray-100 text-gray-600',
       retired: 'bg-gray-200 text-gray-700',
     };

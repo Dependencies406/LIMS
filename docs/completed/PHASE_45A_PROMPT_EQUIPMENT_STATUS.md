@@ -45,6 +45,15 @@ you actually find):
 8. `Record<EquipmentStatus, string>` maps exist in `equipmentControlService.ts:649`,
    `:662` AND in the legacy `src/services/equipmentService.ts:483`, `:496` — adding a
    status breaks typecheck in all four until each gets the entry.
+10. (Added after run 1, answers its Finding A.) The `documentCheck === 'expired'`
+    branch of `addUsageLog` (`equipmentControlService.ts:325-329`) is UNREACHABLE and
+    always has been. Its only caller is `UsageLogNewPage.tsx:122` (via
+    `useEquipment.tsx:92`); that page folds `documentCheck === 'expired'` into
+    `hasFailure` (`:102-108`), so an expired document always arrives with
+    `overallResult: 'fail'` and takes the first branch -> `'out_of_service'`, which the
+    derivation preserves. Verified with `git log -S` on that page: the rule has been
+    there since the module was added (80eee4f). So a stored `'overdue'` can only come
+    from date logic, and healing it is correct. Leave `addUsageLog` untouched.
 9. No existing test covers `computeStatus`, `addCalibrationEvent` or the status maps.
    Baseline on a copy of the repo: 93 test files / 1986 tests pass, `npx tsc --noEmit` clean.
 
@@ -71,15 +80,13 @@ Read first:
 Report each FULL path. Confirm nothing runs from LIMS-New-Backup (nested INSIDE
 the project). Expected branch: feature/trace-ui
 
-## Task 1 — Checkpoint and baseline (gate)
-The working tree holds uncommitted work from Phases 38-44 (about 78 entries in
-`git status --short`). The owner has asked for it to be committed before this phase
-edits anything.
-  a. Show `git status --short` in full.
-  b. `git add -A` then `git commit -m "checkpoint: Phases 38-44 work before Phase 45A"`.
-     Do NOT push. Report the commit hash and confirm `git status` is clean.
-  c. Run `npm test` and `npx tsc --noEmit`. Record file/test counts.
-     Expected 93 files / 1986 tests, tsc clean. If different, STOP and report.
+## Task 1 — Baseline (gate)
+Run 1 already made the checkpoint commit 2bd2494 and stopped on two findings, both
+answered in this revision (fact 10, the pending+fail line in Task 2b, Done when 2).
+Do NOT commit again.
+  a. Confirm HEAD is 2bd2494 and `git status --short` shows only docs/PHASE_45A_RESULT.md.
+  b. Run `npm test` and `npx tsc --noEmit`. Expected 93 files / 1986 tests, tsc clean.
+     If different, STOP and report.
 
 ## Task 2 — The status rules and their proof (gate: nothing in Task 3-4 starts until this passes)
   a. `src/types/index.ts` — add `'halted'` to `EquipmentStatus`. Nothing else in the file.
@@ -107,11 +114,13 @@ edits anything.
                                                    -> status 'active';
             lastCalibrationDate = calibrationDate || receivedDate (when present);
             nextCalibrationDate = that date + calibrationInterval months, computed with
-            EXACTLY the current math at equipmentControlService.ts:~384-386
+            EXACTLY the current math at equipmentControlService.ts:386-388
             (new Date(basis); setMonth(+interval); toISOString().split('T')[0]),
             only when calibrationInterval is set.
          pending equipment: apply the date fields as above but OMIT status
-            (approval stays the manager's act).
+            (approval stays the manager's act). Pending + fail therefore returns {}:
+            intended. The failed event is on record for the manager to see before
+            approving.
   c. NEW `src/services/__tests__/equipmentStatus.test.ts` (must be under src/ —
      vite.config.ts only runs tests there). Use a fixed local `today`
      (new Date(2026, 8, 30, 9, 14)). Cover at least:
@@ -160,7 +169,9 @@ In `src/services/equipmentService.ts`: add the same `halted` entry to the two ma
      equipmentStatus.ts. Nothing else.
 
 ## Task 5 — Report
-Write docs/PHASE_45A_RESULT.md containing:
+Rewrite docs/PHASE_45A_RESULT.md. Keep a short "Run 1" section (checkpoint 2bd2494,
+Findings A and B and how this revision answered them, the cold-start flake in
+pdfTemplateRenderer.test.ts). Then add:
   - pre-work output (branch, worktrees, node processes, full paths)
   - checkpoint commit hash; `git status` clean afterwards
   - test counts before and after, tsc result before and after
@@ -193,8 +204,11 @@ Do not commit the phase's own changes; the owner reviews first.
 1. `docs/PHASE_45A_RESULT.md` shows tests up from 93/1986 with none modified, tsc clean,
    and only the listed files changed.
 2. On the Equipment dashboard, an instrument whose Next Calibration date is already past
-   shows **Overdue** without anyone having edited it, and the Overdue count matches the
-   Overdue section of the Calibration Plan page.
+   shows **Overdue** without anyone having edited it. (Corrected after run 1: the
+   Calibration Plan page is the schedule and lists by date alone, so it also includes
+   past-due instruments that are Pending, Out of Service, Halted or In Calibration.
+   The two Overdue counts match only when no past-due instrument is in one of those
+   four statuses.)
 3. The Calibration tab of an instrument shows **Record Receipt** on an event that has no
    received date (admin login). Do not create test calibration events on real
    equipment to try it — they cannot be deleted. Check it for real the next time an

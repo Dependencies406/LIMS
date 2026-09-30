@@ -1261,6 +1261,7 @@ export type EquipmentStatus =
   | 'overdue'
   | 'calibration'
   | 'out_of_service'
+  | 'halted'
   | 'pending'
   | 'retired';
 
