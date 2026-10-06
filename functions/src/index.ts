@@ -16,3 +16,4 @@ export { pingFunctions } from './ping';
 export { allocateCertificateNumber } from './allocateCertificateNumber';
 export { lookupCustomerByPortalCode } from './customerPortal';
 export { allocateJobNumber } from './allocateJobNumber';
+export { listEquipmentTypeNames } from './equipmentTypes';
