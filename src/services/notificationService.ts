@@ -9,7 +9,7 @@ import type { Document } from '../types';
 
 export interface Notification {
   id: string;
-  type: 'document_published' | 'document_review_required' | 'document_approval_required' | 'job_assigned' | 'job_message';
+  type: 'document_published' | 'document_review_required' | 'document_approval_required' | 'job_assigned' | 'job_message' | 'job_unassigned';
   title: string;
   message: string;
   documentId?: string;
@@ -206,11 +206,54 @@ export const notifyJobMessage = async (
   }
 };
 
+/**
+ * Tell the person who held a job that it has been reassigned to someone else
+ * (Phase 46E).
+ */
+export const notifyJobUnassigned = async (
+  jobId: string,
+  jobTitle: string,
+  previousUserId: string,
+  newAssigneeName: string,
+  reassignedByUserId: string
+): Promise<void> => {
+  try {
+    const notificationRef = doc(collection(db, 'notifications'));
+    const notificationData: any = {
+      type: 'job_unassigned' as const,
+      title: 'Job reassigned',
+      message: `Job "${jobTitle}" (${jobId}) has been reassigned to ${newAssigneeName}.`,
+      jobId: jobId,
+      jobTitle: jobTitle,
+      userId: previousUserId,
+      fromUserId: reassignedByUserId,
+      read: false,
+      createdAt: serverTimestamp(),
+    };
+
+    await setDoc(notificationRef, notificationData);
+  } catch (error) {
+    console.error('Error creating job reassignment notification:', error);
+  }
+};
+
+/** Notification types that point at a job: clicking one opens that job (Phase 46E). */
+export const JOB_NOTIFICATION_TYPES: ReadonlyArray<Notification['type']> = [
+  'job_assigned',
+  'job_message',
+  'job_unassigned',
+];
+
+/** True when a click on this notification should open its job. */
+export const opensJob = (notification: Pick<Notification, 'type' | 'jobId'>): boolean =>
+  !!notification.jobId && JOB_NOTIFICATION_TYPES.includes(notification.type);
+
 export const notificationService = {
   notifyDocumentPublished,
   notifyReviewRequired,
   notifyApprovalRequired,
   notifyJobAssigned,
   notifyJobMessage,
+  notifyJobUnassigned,
 };
 

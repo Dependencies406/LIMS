@@ -20,7 +20,9 @@ import { defineSecret } from 'firebase-functions/params';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
-import { google } from 'googleapis';
+// Type-only: erased at compile time. The googleapis package itself is loaded
+// lazily inside the handler — see the note there.
+import type { drive_v3 } from 'googleapis';
 import { Readable } from 'stream';
 
 // -------------------------------------------------------------------
@@ -117,7 +119,7 @@ function safeName(name: string, fallback = 'unnamed'): string {
 
 /** Create a Drive folder and return its ID */
 async function createDriveFolder(
-  drive: ReturnType<typeof google.drive>,
+  drive: drive_v3.Drive,
   name: string,
   parentId: string
 ): Promise<string> {
@@ -135,7 +137,7 @@ async function createDriveFolder(
 
 /** Upload a Buffer/string to Drive as a file */
 async function uploadDriveFile(
-  drive: ReturnType<typeof google.drive>,
+  drive: drive_v3.Drive,
   name: string,
   mimeType: string,
   content: Buffer | string,
@@ -178,6 +180,15 @@ export const exportJobsToGoogleDrive = onCall(
     const bucket = getStorage().bucket(); // default bucket
 
     // ── Init Google Drive (OAuth2 user credentials) ───────────────
+    // googleapis is loaded here, when a backup actually runs, and not at the
+    // top of the file. It is ~1,000 files / 28 MB (every Google API), and the
+    // Firebase CLI loads this whole codebase to discover the functions on
+    // every deploy — even a deploy of a different function. Loaded at module
+    // level it took deploy discovery past the CLI's 10 s limit on 2026-10-05
+    // ("User code failed to load. Cannot determine backend specification").
+    // https://firebase.google.com/docs/functions/tips#avoid_deployment_timeouts_during_initialization
+    const { google } = await import('googleapis');
+
     // Using the actual Google account owner's credentials so uploads
     // count against their personal quota — not the service account's (which is 0).
     const oauth2Client = new google.auth.OAuth2(

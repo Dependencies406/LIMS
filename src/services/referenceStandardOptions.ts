@@ -157,6 +157,9 @@ export function optionsToStandardsById(
  * option at the moment it is selected in a record row — shown at selection
  * time, not buried on a settings page.
  *
+ * First comes a status warning when the equipment is Retired, Out of Service,
+ * Halted, Pending Approval or In Calibration (Phase 45B: warn, never block).
+ *
  * `forceValues` are the row's own currently-computed force readings — every
  * value from that row's formula column(s) that actually consume `STD_*`
  * (found via `findStandardDependentFormulaColumns`, not by a naming
@@ -197,6 +200,20 @@ export function checkOptionWarnings(
 ): StandardWarning[] {
   const displayName = option.label;
   const warnings: StandardWarning[] = [];
+
+  const status = option.equipment.status;
+  if (
+    status === 'retired' ||
+    status === 'out_of_service' ||
+    status === 'halted' ||
+    status === 'pending' ||
+    status === 'calibration'
+  ) {
+    warnings.push({
+      kind: 'status',
+      message: `${displayName} is "${equipmentControlService.getStatusLabel(status)}" in Equipment Control and should not normally be used as a reference standard.`,
+    });
+  }
 
   const dueDateSource = { displayName, dueDate: parseIsoDate(option.equipment.nextCalibrationDate) };
   const dueWarning = checkStandardDueDate(dueDateSource, calibrationDate);

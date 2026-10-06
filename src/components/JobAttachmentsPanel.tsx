@@ -4,17 +4,20 @@
  *
  * - Drag-and-drop or click-to-browse
  * - Multiple concurrent uploads with per-file progress
- * - Download / delete per attachment
+ * - Download / remove per attachment
  * - 50 MB limit per file
  * - Uploads go to Firebase Storage immediately; metadata is persisted when the
  *   parent job form is saved.
+ * - Remove only takes the file off the list and tells the parent
+ *   (`onAttachmentRemoved`), which deletes it from Storage after the job is
+ *   saved (Phase 46D). Deleting at once left a job that was closed without
+ *   saving pointing at a file that no longer existed.
  */
 
 import React, { useState, useCallback, useRef } from 'react';
 import type { FileAttachment } from '../types';
 import {
   uploadJobAttachment,
-  deleteJobAttachment,
   renameJobAttachment,
   formatFileSize,
   getFileCategory,
@@ -173,6 +176,12 @@ interface JobAttachmentsPanelProps {
   jobDocId: string;
   attachments: FileAttachment[];
   onAttachmentsChange: (attachments: FileAttachment[]) => void;
+  /**
+   * Called with a file the user removed from the list. Nothing is deleted
+   * here: the parent deletes it from Storage once the job has been saved
+   * without it.
+   */
+  onAttachmentRemoved?: (attachment: FileAttachment) => void;
   currentUserId: string;
   isReadOnly?: boolean;
 }
@@ -183,12 +192,12 @@ export const JobAttachmentsPanel: React.FC<JobAttachmentsPanelProps> = ({
   jobDocId,
   attachments,
   onAttachmentsChange,
+  onAttachmentRemoved,
   currentUserId,
   isReadOnly = false,
 }) => {
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const [dragging, setDragging] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renameSaving, setRenameSaving] = useState(false);
@@ -299,23 +308,13 @@ export const JobAttachmentsPanel: React.FC<JobAttachmentsPanelProps> = ({
     handleFiles(e.dataTransfer.files);
   };
 
-  // ── Delete ──────────────────────────────────────────────────────────────────
+  // ── Remove ──────────────────────────────────────────────────────────────────
 
-  const handleDelete = async (attachment: FileAttachment) => {
-    if (!window.confirm(`Delete "${attachment.name}"? This cannot be undone.`)) return;
-    setDeletingId(attachment.id);
-    try {
-      await deleteJobAttachment(attachment);
-    } catch (err) {
-      // Storage deletion failed (e.g. network offline) — log it but still remove
-      // the reference from the list so the badge and UI update correctly.
-      // The orphaned file in Storage can be cleaned up via Firebase Console if needed.
-      console.warn('Storage delete failed (file reference removed anyway):', err);
-    } finally {
-      // Always remove from local state regardless of storage outcome
-      onAttachmentsChange(attachments.filter((a) => a.id !== attachment.id));
-      setDeletingId(null);
-    }
+  // Off the list only; the parent deletes the file from Storage after a save.
+  const handleDelete = (attachment: FileAttachment) => {
+    if (!window.confirm(`Remove "${attachment.name}"? The file is deleted when you save the job.`)) return;
+    onAttachmentsChange(attachments.filter((a) => a.id !== attachment.id));
+    onAttachmentRemoved?.(attachment);
   };
 
   // ── Remove failed upload ─────────────────────────────────────────────────────
@@ -369,7 +368,6 @@ export const JobAttachmentsPanel: React.FC<JobAttachmentsPanelProps> = ({
           {attachments.map((att) => {
             const cat = getFileCategory(att.type, att.name);
             const badge = getFileBadge(cat);
-            const isDeleting = deletingId === att.id;
 
             return (
               <div
@@ -454,12 +452,11 @@ export const JobAttachmentsPanel: React.FC<JobAttachmentsPanelProps> = ({
                       {!isReadOnly && (
                         <button
                           type="button"
-                          title="Delete"
-                          disabled={isDeleting}
+                          title="Remove"
                           onClick={() => handleDelete(att)}
                           className="w-7 h-7 flex items-center justify-center rounded-md border border-gray-200 bg-white text-gray-500 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-colors disabled:opacity-40"
                         >
-                          {isDeleting ? <SpinnerIcon /> : <TrashIcon />}
+                          <TrashIcon />
                         </button>
                       )}
                     </div>

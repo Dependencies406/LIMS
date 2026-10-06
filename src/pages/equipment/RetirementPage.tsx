@@ -5,6 +5,21 @@ import { equipmentControlService as equipmentService } from '../../services/equi
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../hooks/useToast';
 
+/**
+ * The equipment's notes after retirement: the existing notes are KEPT and a dated
+ * "[RETIRED dd/mm/yyyy] reason" line is appended underneath. (Retirement used to
+ * overwrite the notes with just that line, losing the history.)
+ */
+export function buildRetirementNotes(
+  existingNotes: string | undefined,
+  reason: string,
+  date: Date
+): string {
+  const line = `[RETIRED ${date.toLocaleDateString('en-GB')}] ${reason.trim()}`;
+  if (!existingNotes || !existingNotes.trim()) return line;
+  return `${existingNotes.trimEnd()}\n${line}`;
+}
+
 export const RetirementPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -19,7 +34,7 @@ export const RetirementPage: React.FC = () => {
   const [submitted, setSubmitted] = useState(false);
 
   async function handleSubmit() {
-    if (!id || !currentUser || !reason) return;
+    if (!id || !currentUser || !reason || !isAdmin) return;
     setSubmitting(true);
     try {
       // Upload 008 form if provided
@@ -27,9 +42,11 @@ export const RetirementPage: React.FC = () => {
         await uploadDocument('retirement', retirementFile, currentUser.email);
       }
 
-      // Set status to retired (admin direct) or pending retirement
+      // Set status to retired, then append the retirement line to the existing notes
       await equipmentService.updateStatus(id, 'retired');
-      await equipmentService.updateEquipment(id, { notes: `[RETIRED ${new Date().toLocaleDateString('en-GB')}] ${reason}` } as any);
+      await equipmentService.updateEquipment(id, {
+        notes: buildRetirementNotes(equipment?.notes, reason, new Date()),
+      } as any);
 
       success(`Equipment ${id} has been retired`);
       setSubmitted(true);
@@ -80,6 +97,35 @@ export const RetirementPage: React.FC = () => {
           </div>
           <button onClick={() => navigate('/equipment')} className="mt-6 text-primary-600 hover:underline text-sm">
             Back to Equipment Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="flex-1 overflow-auto bg-gray-50">
+        <div className="bg-white border-b border-gray-200 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <button onClick={() => navigate(`/equipment/${id}`)} className="text-gray-400 hover:text-gray-600 text-sm">
+              ← {id}
+            </button>
+            <span className="text-gray-300">/</span>
+            <h1 className="text-xl font-bold text-gray-900">Retirement</h1>
+          </div>
+        </div>
+        <div className="max-w-lg mx-auto px-6 py-12 text-center">
+          <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+            <span className="text-3xl">🔒</span>
+          </div>
+          <h2 className="text-lg font-semibold text-gray-800 mb-2">Only a manager can retire equipment</h2>
+          <p className="text-sm text-gray-500 mb-6">{equipment.id} — {equipment.name}</p>
+          <button
+            onClick={() => navigate(`/equipment/${id}`)}
+            className="px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg hover:bg-gray-50"
+          >
+            ← Back
           </button>
         </div>
       </div>

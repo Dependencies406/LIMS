@@ -45,8 +45,10 @@ interface ToastContainerProps {
 export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onClose }) => {
   if (toasts.length === 0) return null;
 
+  // Above every modal and overlay in the app; the highest elsewhere is z-[10000]
+  // (JobModal's dropdown lists) and inline zIndex 9999 (Phase 46G).
   return (
-    <div className="fixed top-4 right-4 z-50 space-y-2">
+    <div className="fixed top-4 right-4 z-[10001] space-y-2">
       {toasts.map(toast => (
         <Toast key={toast.id} toast={toast} onClose={onClose} />
       ))}

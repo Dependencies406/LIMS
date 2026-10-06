@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import { ServiceRequestModal } from '../components/ServiceRequestModal';
-import { ToastContainer } from '../components/Toast';
-import { useToast } from '../hooks/useToast';
 import { AuthProvider } from '../contexts/AuthContext';
 
 /** Shown after a successful submission */
@@ -29,7 +27,6 @@ const SuccessView: React.FC<{ onReset: () => void }> = ({ onReset }) => (
 );
 
 const PublicServiceRequestPageContent: React.FC = () => {
-  const { toasts, removeToast } = useToast();
   const [submitted, setSubmitted] = useState(false);
   // Incrementing the key forces ServiceRequestModal to remount with a clean form state
   const [formKey, setFormKey] = useState(0);
@@ -126,8 +123,6 @@ const PublicServiceRequestPageContent: React.FC = () => {
           <span>Your information is kept confidential and used solely to process your calibration request.</span>
         </div>
       </footer>
-
-      <ToastContainer toasts={toasts} onClose={removeToast} />
     </div>
   );
 };

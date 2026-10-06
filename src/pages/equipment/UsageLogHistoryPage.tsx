@@ -1,13 +1,20 @@
 import React, { useState, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useEquipmentDetail } from '../../hooks/useEquipment';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { UsageLogEditModal } from '../../components/UsageLogEditModal';
 import type { UsageLog } from '../../types';
+import { linkedJobLines } from '../../utils/usageLogJob';
 
 function formatDate(d?: string): string {
   if (!d) return '—';
   return new Date(d).toLocaleDateString('en-GB');
+}
+
+/** One CSV cell: always quoted, embedded quotes doubled (RFC 4180). */
+export function csvCell(value: unknown): string {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
 }
 
 function Tick({ pass }: { pass: boolean }) {
@@ -23,6 +30,7 @@ export const UsageLogHistoryPage: React.FC = () => {
   const navigate = useNavigate();
   const { equipment, usageLogs, loading, updateUsageLog, deleteUsageLog } = useEquipmentDetail(id);
   const { success, error: showError } = useToast();
+  const { isAdmin } = useAuth();
 
   const [filterResult, setFilterResult] = useState<'all' | 'pass' | 'fail'>('all');
   const [filterCondition, setFilterCondition] = useState<'all' | 'normal' | 'abnormal'>('all');
@@ -52,14 +60,15 @@ export const UsageLogHistoryPage: React.FC = () => {
   const lastFail = filtered.find((l) => l.overallResult === 'fail');
 
   function exportCsv() {
-    const headers = ['Date', 'Operator', 'Job', 'Visual', 'Functional', 'Cal.Docs', 'Ref.Values', 'Condition', 'Overall', 'Notes'];
+    const headers = ['Date', 'Operator', 'Job', 'Job Title', 'Customer', 'Visual', 'Functional', 'Cal.Docs', 'Ref.Values', 'Condition', 'Overall', 'Notes'];
     const rows = filtered.map((l) => [
       l.date, l.operatorName, l.linkedJobRef || l.linkedJobId || '',
+      l.linkedJobTitle || '', l.linkedCustomerName || '',
       l.visualInspection, l.functionalCheck,
       l.documentCheck, l.refValuesVerified ? 'verified' : 'n/a',
       l.equipmentCondition, l.overallResult, l.notes || '',
     ]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+    const csv = [headers, ...rows].map((r) => r.map(csvCell).join(',')).join('\n');
     const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -88,7 +97,7 @@ export const UsageLogHistoryPage: React.FC = () => {
   }
 
   async function handleLogEdit(data: Partial<Omit<UsageLog, 'id' | 'createdAt'>>) {
-    if (!editingLog) return;
+    if (!editingLog || !isAdmin) return;
     try {
       await updateUsageLog(editingLog.id, data);
       success('Usage log updated');
@@ -99,6 +108,7 @@ export const UsageLogHistoryPage: React.FC = () => {
   }
 
   async function handleLogDelete(log: UsageLog) {
+    if (!isAdmin) return;
     if (
       !window.confirm(
         `Delete usage log for ${formatDate(log.date)} by ${log.operatorName || log.operator}? This cannot be undone.`
@@ -257,12 +267,19 @@ export const UsageLogHistoryPage: React.FC = () => {
                     <tr key={log.id} className={`hover:bg-gray-50 ${log.overallResult === 'fail' ? 'bg-red-50/40' : ''}`}>
                       <td className="px-3 py-3 text-gray-700 whitespace-nowrap">{formatDate(log.date)}</td>
                       <td className="px-3 py-3 text-gray-700 max-w-[140px] truncate">{log.operatorName || log.operator}</td>
-                      <td className="px-3 py-3 text-gray-500 whitespace-nowrap text-xs">
-                        {log.linkedJobRef || log.linkedJobId ? (
-                          <span className="font-mono">{log.linkedJobRef || log.linkedJobId}</span>
-                        ) : (
-                          <span className="text-gray-300">—</span>
-                        )}
+                      <td className="px-3 py-3 text-gray-500 text-xs max-w-[200px]">
+                        {(() => {
+                          const [jobRef, ...details] = linkedJobLines(log);
+                          if (!jobRef) return <span className="text-gray-300">—</span>;
+                          return (
+                            <>
+                              <span className="font-mono whitespace-nowrap">{jobRef}</span>
+                              {details.map((line, i) => (
+                                <p key={i} className="text-[11px] text-gray-400 truncate">{line}</p>
+                              ))}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-3 text-center"><Tick pass={log.visualInspection === 'pass'} /></td>
                       <td className="px-3 py-3 text-center"><Tick pass={log.functionalCheck === 'pass'} /></td>
@@ -288,6 +305,7 @@ export const UsageLogHistoryPage: React.FC = () => {
                         {log.notes || '—'}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap">
+                        {isAdmin && (
                         <div className="flex items-center gap-1">
                           <button
                             onClick={() => setEditingLog(log)}
@@ -308,6 +326,7 @@ export const UsageLogHistoryPage: React.FC = () => {
                             }
                           </button>
                         </div>
+                        )}
                       </td>
                     </tr>
                   ))

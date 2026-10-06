@@ -149,15 +149,12 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  // No toasts here and no catch: CompanyInfoSettingsModal raises the one success
+  // message after this resolves, and its own catch raises the error if this throws.
+  // The modal also closes itself on success (Phase 46H).
   const handleCompanyInfoSave = async (info: any) => {
-    try {
-      updateCompanyInfo(info);
-      await refreshCompanyInfo();
-      showSuccess('Company information saved');
-      setShowCompanyInfo(false);
-    } catch {
-      showError('Failed to save company information');
-    }
+    updateCompanyInfo(info);
+    await refreshCompanyInfo();
   };
 
   // ── Render ────────────────────────────────────────────────────────────────

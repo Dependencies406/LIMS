@@ -388,7 +388,6 @@ export const DocumentIndexEditorModal: React.FC<DocumentIndexEditorModalProps> =
       console.error('[document_index] save failed', e);
       const msg = e?.message || 'Failed to save document.';
       setSaveError(msg);
-      showError(msg);
     } finally {
       setLoading(false);
     }

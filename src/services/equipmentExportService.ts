@@ -20,6 +20,7 @@ import { documentIndexService } from './documentIndexService';
 import { registerThaiFont } from './thaiPdfFontService';
 import type { EquipmentRecord, EquipmentStatus, UsageLog, CalibrationEvent } from '../types';
 import { equipmentService } from './equipmentControlService';
+import { linkedJobLines } from '../utils/usageLogJob';
 
 // ─── Text colours (no fill colours — clean plain layout) ─────────────────────
 
@@ -669,7 +670,12 @@ export async function generateUsageLogReportBytes(
     body: logs.map((log) => [
       fmtDateShort(log.date),
       log.operatorName || log.operator || '—',
-      log.linkedJobRef || '—',
+      (() => {
+        const lines = linkedJobLines(log);
+        if (lines.length === 0) return '—';
+        // Title / customer may be Thai, which the column's courier font cannot draw
+        return lines.length > 1 ? { content: lines.join('\n'), styles: { font: fontName } } : lines[0];
+      })(),
       log.visualInspection === 'pass' ? 'Pass' : 'Fail',
       log.functionalCheck  === 'pass' ? 'Pass' : 'Fail',
       log.documentCheck === 'valid'   ? 'Valid'

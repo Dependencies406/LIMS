@@ -62,6 +62,12 @@ function mapEquipment(id: string, data: Record<string, unknown>): EquipmentRecor
     requiresCalibration,
     calibrationInterval: data.calibrationInterval as number | undefined,
     calibrationProcedure: data.calibrationProcedure as string | undefined,
+    calibrationPoints:
+      Array.isArray(data.calibrationPoints) &&
+      data.calibrationPoints.every((p) => typeof p === 'number' && Number.isFinite(p))
+        ? (data.calibrationPoints as number[])
+        : undefined,
+    calibrationUnit: typeof data.calibrationUnit === 'string' ? data.calibrationUnit : undefined,
     externalProvider: Boolean(data.externalProvider),
     isReferenceStandard: Boolean(data.isReferenceStandard),
     capacity: data.capacity as string | undefined,
@@ -305,6 +311,38 @@ export const equipmentControlService = {
   },
 
   async rejectRegistration(id: string): Promise<void> {
+    const snap = await getDoc(doc(db, 'equipmentControl', id));
+    if (!snap.exists()) return;
+    // Check the STORED status, not the derived one — only an unapproved
+    // registration may be removed, and nothing is deleted otherwise.
+    const data = snap.data() as Record<string, unknown>;
+    if (data.status !== 'pending') {
+      throw new Error('Only a pending registration can be rejected');
+    }
+
+    // Firestore does not cascade: remove attached files and every subcollection
+    // doc so a later registration reusing this ID does not inherit them.
+    const docsSnap = await getDocs(query(collection(db, 'equipmentControl', id, 'documents')));
+    for (const d of docsSnap.docs) {
+      const storagePath = d.data().storagePath as string | undefined;
+      if (storagePath) {
+        try {
+          await deleteObject(storageRef(storage, storagePath));
+        } catch (err) {
+          // Log but don't throw — the Firestore records must still be removed
+          console.warn('Storage delete failed (file may already be removed):', err);
+        }
+      }
+      await deleteDoc(doc(db, 'equipmentControl', id, 'documents', d.id));
+    }
+
+    for (const sub of ['usageLogs', 'calibrationEvents', 'conversionEquations', 'constants']) {
+      const subSnap = await getDocs(query(collection(db, 'equipmentControl', id, sub)));
+      for (const d of subSnap.docs) {
+        await deleteDoc(doc(db, 'equipmentControl', id, sub, d.id));
+      }
+    }
+
     await deleteDoc(doc(db, 'equipmentControl', id));
   },
 

@@ -5,7 +5,6 @@ import { PermissionProvider } from './contexts/PermissionContext';
 import { PdfSettingsProvider } from './contexts/PdfSettingsContext';
 import { CompanyInfoProvider } from './contexts/CompanyInfoContext';
 import { LoginPage } from './components/LoginPage';
-import { CustomerSignPage } from './pages/CustomerSignPage';
 import { PublicServiceRequestPage } from './pages/PublicServiceRequestPage';
 import { Layout } from './components/Layout';
 import { JobsPage } from './pages/JobsPage';
@@ -86,7 +85,6 @@ const AppContent: React.FC = () => {
       <Routes>
         {/* Public Routes */}
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/customer-sign/:token" element={<CustomerSignPage />} />
         <Route path="/request-service" element={<PublicServiceRequestPage />} />
 
         {/* Protected Routes with Layout */}

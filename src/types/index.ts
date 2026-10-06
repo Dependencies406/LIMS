@@ -143,6 +143,14 @@ export interface Customer {
   email?: string;
   phone?: string;
   isActive?: boolean;
+  /** Normalised customer portal code (src/utils/portalCode.ts); absent when none is issued. */
+  portalCode?: string;
+  /**
+   * When the current portal code was issued. customerService spreads the raw
+   * document, so this arrives as a Firestore Timestamp, not a Date — read it
+   * through firestoreToDate().
+   */
+  portalCodeIssuedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

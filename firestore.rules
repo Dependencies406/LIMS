@@ -49,7 +49,7 @@ service cloud.firestore {
     
     // Jobs collection and subcollections - handled below with explicit subcollection rules
     
-    // Customers collection - allow public read for autocomplete, authenticated users can write
+    // Customers collection - authenticated users only (Phase 46B); portal codes need customers.edit
     match /customers/{customerId} {
       function callerRole() {
         return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
@@ -65,14 +65,37 @@ service cloud.firestore {
           action in get(/databases/$(database)/documents/roles/$(role)).data.permissions;
       }
 
-      // PUBLIC READ IS DELIBERATE AND MUST STAY. The unauthenticated service
-      // request form autocompletes the customer name against this collection;
-      // requiring auth here breaks that form for the customers who use it.
-      allow read: if true;
+      // Portal codes (Phase 46B). Issuing, changing or removing a code
+      // (portalCode / portalCodeIssuedAt) needs customers.edit, and a code
+      // must be 10 characters from the alphabet in src/utils/portalCode.ts —
+      // A-Z and 2-9 without I, O, 0 or 1.
+      function touchesPortalCode() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['portalCode', 'portalCodeIssuedAt']);
+      }
+      function portalCodeAbsentOrValid() {
+        return !('portalCode' in request.resource.data) ||
+          request.resource.data.portalCode.matches('^[A-HJ-NP-Z2-9]{10}$');
+      }
+
+      // Signed-in users only. The public service-request form no longer reads
+      // this collection: a customer types their company code and the
+      // lookupCustomerByPortalCode Cloud Function (Admin SDK, which bypasses
+      // these rules) returns that one customer (Phase 46B). Public read
+      // exposed every customer's name, contact, address, email, phone and
+      // portal code.
+      allow read: if request.auth != null;
 
       // Creating and editing a customer stays open to any authenticated user
-      // — unchanged in effect from the blanket write this replaces.
-      allow create, update: if request.auth != null;
+      // — unchanged in effect from the blanket write this replaces — except
+      // for the portal code: never set at creation (codes are issued by an
+      // update), and changed only with customers.edit.
+      allow create: if request.auth != null &&
+        !('portalCode' in request.resource.data);
+      allow update: if request.auth != null && (
+        !touchesPortalCode() ||
+        (callerHasPermission('customers.edit') && portalCodeAbsentOrValid())
+      );
 
       // Deleting is destructive and now requires the permission the Roles
       // screen already offers (Phase 36).
@@ -664,15 +687,33 @@ service cloud.firestore {
       // Job document includes serviceInformation.statementOfConformityReferencePdf (FileAttachment map:
       // id, name, size, type, url, uploadedAt, uploadedBy) for SoC reference PDFs; Storage path matches storage.rules.
       // Allow authenticated users to read/create/update the job document itself.
-      // `write` is split into its three verbs ONLY so delete can be gated
-      // separately; create and update are unchanged in effect.
+      // `write` was split into its three verbs so delete could be gated
+      // separately (Phase 36); Phase 46E then gated two fields on create and
+      // update (below).
       //
       // This applies to the job DOCUMENT only. Every subcollection below
       // (documents, spreadsheets, attachments, equipment, serviceRequests,
       // notifications, calibrations) carries its own match block with its own
       // allow, and rules do not cascade — so none of them is affected by this
       // change, including their delete behaviour.
-      allow read, create, update: if request.auth != null;
+      allow read: if request.auth != null;
+
+      // Phase 46E — job assignment. The responsible person (`assignedStaff`)
+      // and the expected finish date are set only by Assign, which needs the
+      // "Assign jobs" permission. A new job may start unassigned (no field, or
+      // ''); a Save that leaves both fields as they are needs nothing extra,
+      // because affectedKeys() lists only keys that are added, removed or
+      // changed.
+      allow create: if request.auth != null &&
+        (!('assignedStaff' in request.resource.data) ||
+          request.resource.data.assignedStaff == '' ||
+          callerHasPermission('jobs.assign')) &&
+        (!('expectedFinishDate' in request.resource.data) ||
+          callerHasPermission('jobs.assign'));
+      allow update: if request.auth != null &&
+        (!request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['assignedStaff', 'expectedFinishDate']) ||
+          callerHasPermission('jobs.assign'));
 
       // Deleting a job is destructive and now requires the permission the
       // Roles screen already offers (Phase 36).
@@ -821,37 +862,11 @@ service cloud.firestore {
       allow write: if request.auth != null;
     }
 
-    // Job Share Tokens — temporary customer-signing links
-    // Public read: the unauthenticated CustomerSignPage must be able to load the token.
-    // Authenticated create: only logged-in staff may generate signing links.
-    // Unauthenticated update: the customer-sign page (no auth) may set ONLY
-    //   `customerSignature` and `used` on a token that is not yet used and not expired.
-    // Authenticated delete: staff can clean up consumed tokens after importing.
+    // Job Share Tokens — CLOSED (Phase 46F).
+    // The remote customer-signing link feature was removed in Phase 46F; customers sign
+    // on-site in the job form. Any remaining documents are kept but unreachable from the app.
     match /jobShareTokens/{tokenId} {
-      // Anyone can read (needed for the public sign page)
-      allow read: if true;
-
-      // Only authenticated users can create tokens
-      allow create: if request.auth != null;
-
-      // Customers (unauthenticated) can update ONLY to record their signature
-      // Conditions:
-      //  1. Token is not yet used
-      //  2. Token has not expired (expiresAt > now)
-      //  3. Only the allowed fields are being changed
-      allow update: if (
-        // Unauthenticated signing — restrict to signature fields only
-        !resource.data.used &&
-        resource.data.expiresAt > request.time &&
-        request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['customerSignature', 'used'])
-      ) || (
-        // Authenticated staff can update freely (e.g. manual cleanup)
-        request.auth != null
-      );
-
-      // Only authenticated users can delete tokens
-      allow delete: if request.auth != null;
+      allow read, write: if false;
     }
 
     // Staff Personnel Documents metadata (Firestore side; files live in Storage)
@@ -880,6 +895,24 @@ service cloud.firestore {
     // amend, or erase the record of a number it was issued, so the create-only
     // document id remains a real uniqueness guarantee rather than a convention.
     match /certificateNumberAllocations/{allocationId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // Job Number Allocation Ledger (Phase 46C) — one document per job number
+    // ever issued or typed by hand, whose document id IS the number itself
+    // ('%' and '/' percent-escaped, since an id cannot contain '/').
+    //
+    // Read: any authenticated user, so a gap in the job register can be
+    // explained by looking up which person took a number.
+    //
+    // Write: DENIED TO EVERY CLIENT, unconditionally. Only the
+    // allocateJobNumber Cloud Function writes here, and it uses the Admin SDK,
+    // which bypasses security rules entirely. Denying all client writes is what
+    // makes the ledger trustworthy: a client cannot forge, amend, or erase the
+    // record of a number it was issued, so the create-only document id remains
+    // a real uniqueness guarantee rather than a convention.
+    match /jobNumberAllocations/{allocationId} {
       allow read: if request.auth != null;
       allow write: if false;
     }

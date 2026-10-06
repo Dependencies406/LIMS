@@ -101,7 +101,9 @@ export const JobsPage: React.FC = () => {
       const matchesSearch =
         job.jobId.toLowerCase().includes(searchTerm.toLowerCase()) ||
         job.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        job.customerCode.toLowerCase().includes(searchTerm.toLowerCase());
+        job.customerCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        // Staff search by company name (Phase 46D)
+        (job.customerName || '').toLowerCase().includes(searchTerm.toLowerCase());
 
       const matchesStatus = statusFilter === 'all' || job.status === statusFilter;
 

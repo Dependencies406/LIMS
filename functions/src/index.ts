@@ -14,3 +14,5 @@ if (!getApps().length) {
 export { exportJobsToGoogleDrive } from './exportToDrive';
 export { pingFunctions } from './ping';
 export { allocateCertificateNumber } from './allocateCertificateNumber';
+export { lookupCustomerByPortalCode } from './customerPortal';
+export { allocateJobNumber } from './allocateJobNumber';

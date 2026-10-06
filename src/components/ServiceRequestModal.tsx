@@ -8,6 +8,10 @@ import { getManufacturerNames } from '../services/manufacturerListService';
 import { getModelNames } from '../services/modelListService';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
 import { getCalibrationMethodNames } from '../services/calibrationMethodListService';
+import { lookupCustomerByPortalCode, type PortalCustomer } from '../services/customerPortalService';
+import { formatDateDMY, type CustomerEquipmentRow } from '../services/customerEquipmentHistory';
+import { applyPortalCustomer, addPortalRow } from '../utils/portalForm';
+import { formatPortalCode } from '../utils/portalCode';
 import { useToast } from '../hooks/useToast';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -120,6 +124,19 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
   const [calibrationMethodNames, setCalibrationMethodNames] = useState<string[]>([]);
   const [calibrationMethodSuggestRow, setCalibrationMethodSuggestRow] = useState<number | null>(null);
 
+  // Company code — public form only (Phase 46B-2). The public form cannot read
+  // the customer list; a customer types the code the laboratory gave them and
+  // lookupCustomerByPortalCode returns their record and instruments.
+  const [portalCodeInput, setPortalCodeInput] = useState('');
+  const [portalLookingUp, setPortalLookingUp] = useState(false);
+  const [portalMessage, setPortalMessage] = useState('');
+  const [portalCustomer, setPortalCustomer] = useState<PortalCustomer | null>(null);
+  const [portalRows, setPortalRows] = useState<CustomerEquipmentRow[]>([]);
+  const [addedPortalRows, setAddedPortalRows] = useState<Set<number>>(() => new Set());
+  // Locked only when the record actually has a value (see applyPortalCustomer).
+  const lockCompanyName = !!portalCustomer?.name.trim();
+  const lockAddress = !!portalCustomer?.address.trim();
+
   const customerInputRef = useRef<HTMLInputElement>(null);
 
   // Single effect: stable deps [isOpen, standalone] (same length every render) for HMR / Fast Refresh.
@@ -131,21 +148,30 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
       certificateNumberConfigService.subscribeToEquipmentNames(setCertificateEquipmentTypeNames);
 
     const loadData = async () => {
-      try {
-        const customersData = await customerService.getAllCustomers();
-        setCustomers(customersData);
-
-        const [manufacturersData, modelsData, calibrationMethodsData] = await Promise.all([
-          getManufacturerNames(),
-          getModelNames(),
-          getCalibrationMethodNames(),
-        ]);
-        setManufacturers(manufacturersData);
-        setModels(modelsData);
-        setCalibrationMethodNames(calibrationMethodsData);
-      } catch (err) {
-        console.error('Error loading data:', err);
+      // Staff form only. `customers` is readable only when signed in (Phase
+      // 46B-2); the public form looks a customer up by company code instead.
+      if (!standalone) {
+        try {
+          const customersData = await customerService.getAllCustomers();
+          setCustomers(customersData);
+        } catch (err) {
+          console.error('Error loading customers:', err);
+        }
       }
+
+      // Master lists load on their own, each independent of the others, so a
+      // failure in one (or in the customer list above) cannot blank the rest.
+      const [manufacturersResult, modelsResult, calibrationMethodsResult] = await Promise.allSettled([
+        getManufacturerNames(),
+        getModelNames(),
+        getCalibrationMethodNames(),
+      ]);
+      if (manufacturersResult.status === 'fulfilled') setManufacturers(manufacturersResult.value);
+      else console.error('Error loading manufacturers:', manufacturersResult.reason);
+      if (modelsResult.status === 'fulfilled') setModels(modelsResult.value);
+      else console.error('Error loading models:', modelsResult.reason);
+      if (calibrationMethodsResult.status === 'fulfilled') setCalibrationMethodNames(calibrationMethodsResult.value);
+      else console.error('Error loading calibration methods:', calibrationMethodsResult.reason);
     };
 
     void loadData();
@@ -157,6 +183,13 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
 
   // Handle customer company name input with auto-complete
   const handleCustomerCompanyNameChange = (value: string) => {
+    if (standalone) {
+      // Public form: no customer list to suggest from, and the company code —
+      // not the typed name — is what links the customer.
+      setForm((prev) => ({ ...prev, customerCompanyName: value }));
+      return;
+    }
+
     setForm((prev) => {
       let nextCode = prev.customerCode || '';
       if (nextCode) {
@@ -193,6 +226,48 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
     }));
     setShowCustomerSuggestions(false);
     setCustomerSuggestions([]);
+  };
+
+  // Company code lookup (public form). A miss changes nothing on the form.
+  const handlePortalLookup = async () => {
+    const code = portalCodeInput.trim();
+    if (!code || portalLookingUp) return;
+    setPortalLookingUp(true);
+    setPortalMessage('');
+    try {
+      const { customer, rows } = await lookupCustomerByPortalCode(code);
+      setForm((prev) => applyPortalCustomer(prev, customer));
+      setPortalCustomer(customer);
+      // Newest calibration first, as on the staff customer page.
+      setPortalRows([...rows].sort((a, b) => b.calibrationDate.localeCompare(a.calibrationDate)));
+      setAddedPortalRows(new Set());
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code === 'functions/not-found') {
+        setPortalMessage('Company code not recognised. Check the code, or fill in your details below.');
+      } else {
+        console.error('Error looking up company code:', err);
+        setPortalMessage('The company code could not be checked just now. Please try again, or fill in your details below.');
+      }
+    } finally {
+      setPortalLookingUp(false);
+    }
+  };
+
+  // Unlock name and address and drop the customer link; everything typed stays.
+  const handleUseDifferentCode = () => {
+    setPortalCustomer(null);
+    setPortalRows([]);
+    setAddedPortalRows(new Set());
+    setPortalCodeInput('');
+    setPortalMessage('');
+    setForm((prev) => ({ ...prev, customerCode: undefined }));
+  };
+
+  const handleAddPortalRow = (rowIndex: number) => {
+    const row = portalRows[rowIndex];
+    if (!row) return;
+    setForm((prev) => ({ ...prev, equipment: addPortalRow(prev.equipment, row) }));
+    setAddedPortalRows((prev) => new Set(prev).add(rowIndex));
   };
 
   // Handle equipment field changes with auto-complete
@@ -252,7 +327,8 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
             : { ...base, note: equipment.notes || '' };
           return { ...prev, equipment: newEquipment };
         });
-        success('Equipment information loaded from database');
+        // Public form: the fields visibly fill in, and the wording is for staff (Phase 46H).
+        if (!standalone) success('Equipment information loaded from database');
       }
     } catch (err) {
       // Equipment not found, continue with manual entry
@@ -383,18 +459,27 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
 
     try {
       // ── Customer lookup / auto-create ─────────────────────────────────────
+      // Public form (Phase 46B-2): the ONLY link is an applied company code.
+      // No name match (there is no customer list) and no auto-create: creating
+      // a customer reads `customers` first (customerService.createCustomer),
+      // which a public visitor cannot do, and a signed-in user on this page,
+      // with no list to match against, would create a duplicate customer every
+      // time. Without a code the request carries no customer code, and staff
+      // link it on conversion (PendingJobsPage name fallback), as for any
+      // public request.
       // Trim both sides before comparing so trailing spaces never cause a miss.
       const formName = form.customerCompanyName.trim().toLowerCase();
-      const existingCustomer = customers.find(
-        c => c.name.trim().toLowerCase() === formName
-      );
+      const existingCustomer = standalone
+        ? undefined
+        : customers.find(c => c.name.trim().toLowerCase() === formName);
 
       // resolvedCustomerCode: the code we'll attach to the service request.
       // Start from whatever the user selected in the dropdown (may be empty for new customers).
-      let resolvedCustomerCode: string | undefined =
-        existingCustomer?.customerCode || form.customerCode || undefined;
+      let resolvedCustomerCode: string | undefined = standalone
+        ? portalCustomer?.customerCode || undefined
+        : existingCustomer?.customerCode || form.customerCode || undefined;
 
-      if (!existingCustomer) {
+      if (!standalone && !existingCustomer) {
         // New customer — generate an ID and create the record.
         // Errors are logged but do NOT abort the service request; the SR will
         // still be saved with the resolved code so conversion can link it later.
@@ -460,7 +545,8 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
       // Create service request (allow without authentication for public access)
       await serviceRequestService.createServiceRequest(requestPayload, currentUser?.uid || undefined);
 
-      success('Service request created successfully!');
+      // Public form: the page shows its own "Request Submitted!" view (Phase 46H).
+      if (!standalone) success('Service request created successfully!');
       setTimeout(() => {
         onSuccess();
         handleClose();
@@ -507,6 +593,11 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
     setShowCustomerSuggestions(false);
     setShowEquipmentSuggestions({ manufacturer: false, model: false });
     setCalibrationMethodSuggestRow(null);
+    setPortalCodeInput('');
+    setPortalMessage('');
+    setPortalCustomer(null);
+    setPortalRows([]);
+    setAddedPortalRows(new Set());
     onClose();
   };
 
@@ -541,14 +632,75 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
           {/* Customer Information */}
           <div className="space-y-4">
             <h3 className="text-lg font-semibold text-gray-900">Customer Information</h3>
-            
+
+            {standalone && (
+              <div>
+                {portalCustomer ? (
+                  <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Company code{' '}
+                        <span className="font-mono font-medium">{formatPortalCode(portalCodeInput.trim())}</span>{' '}
+                        applied. Your company details are filled in from our records.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleUseDifferentCode}
+                        className="text-sm font-medium text-primary-600 hover:underline"
+                      >
+                        Use a different code
+                      </button>
+                    </div>
+                    <p className="mt-1 text-xs text-green-700">
+                      Your instruments are listed under Equipment Information below.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <label htmlFor="sr-company-code" className="block text-sm font-medium text-gray-700 mb-1">
+                      Company code (if you have one)
+                    </label>
+                    <p className="text-xs text-gray-500 mb-1">Your company code is provided by the laboratory.</p>
+                    <div className="flex gap-2">
+                      <input
+                        id="sr-company-code"
+                        type="text"
+                        value={portalCodeInput}
+                        onChange={(e) => setPortalCodeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          // Enter looks the code up instead of submitting the whole form.
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handlePortalLookup();
+                          }
+                        }}
+                        className="input w-full font-mono uppercase"
+                        placeholder="XXXXX-XXXXX"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handlePortalLookup()}
+                        className="btn btn-secondary whitespace-nowrap"
+                        disabled={portalLookingUp}
+                      >
+                        {portalLookingUp ? 'Looking up…' : 'Look up'}
+                      </button>
+                    </div>
+                    {portalMessage && <p className="mt-1 text-sm text-red-600">{portalMessage}</p>}
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="relative">
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Company / organization name <span className="text-red-500">*</span>
               </label>
               <p className="text-xs text-gray-500 mb-1">
                 {standalone
-                  ? 'Start typing your company name — existing customers will be suggested automatically.'
+                  ? (lockCompanyName ? 'Filled in from your company code.' : 'Enter your company or organization name.')
                   : 'Type to search your customer directory (same field as the job form). Choosing a row links the customer code for conversion to a job.'}
               </p>
               <input
@@ -562,16 +714,17 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
                     setShowCustomerSuggestions(true);
                   }
                 }}
-                className="input w-full"
+                readOnly={lockCompanyName}
+                className={lockCompanyName ? 'input w-full bg-gray-100 text-gray-700 cursor-not-allowed' : 'input w-full'}
                 required
-                placeholder="Type to search existing customers..."
+                placeholder={standalone ? 'Company or organization name' : 'Type to search existing customers...'}
               />
               {form.customerCode ? (
                 <p className="mt-1 text-xs text-gray-600">
                   Linked to customer code <span className="font-mono font-medium">{form.customerCode}</span>
                 </p>
               ) : null}
-              {showCustomerSuggestions && customerSuggestions.length > 0 && (
+              {!standalone && showCustomerSuggestions && customerSuggestions.length > 0 && (
                 <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
                   {customerSuggestions.map((customer) => (
                     <button
@@ -598,7 +751,8 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
               <textarea
                 value={form.address || ''}
                 onChange={(e) => setForm(prev => ({ ...prev, address: e.target.value }))}
-                className="input w-full"
+                readOnly={lockAddress}
+                className={lockAddress ? 'input w-full bg-gray-100 text-gray-700 cursor-not-allowed' : 'input w-full'}
                 rows={3}
                 required
               />
@@ -783,6 +937,54 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
                 + Add Equipment
               </button>
             </div>
+
+            {standalone && portalCustomer && (
+              <div className="rounded-lg border border-gray-200 bg-gray-50/80 p-4">
+                <h4 className="font-medium text-gray-900">Your instruments in our system</h4>
+                {portalRows.length === 0 ? (
+                  <p className="mt-1 text-sm text-gray-500">No instruments are on record for your company yet.</p>
+                ) : (
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="min-w-full text-sm">
+                      <thead>
+                        <tr className="text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                          <th className="py-2 pr-4">Instrument</th>
+                          <th className="py-2 pr-4">Model</th>
+                          <th className="py-2 pr-4">S/N</th>
+                          <th className="py-2 pr-4 whitespace-nowrap">Last calibration</th>
+                          <th className="py-2 pr-4 whitespace-nowrap">Due date</th>
+                          <th className="py-2"><span className="sr-only">Add</span></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200">
+                        {portalRows.map((r, rowIndex) => {
+                          const added = addedPortalRows.has(rowIndex);
+                          return (
+                            <tr key={`${r.jobDocId}-${r.serialNumber}-${r.equipmentName}-${rowIndex}`}>
+                              <td className="py-2 pr-4 text-gray-900">{r.equipmentName || '—'}</td>
+                              <td className="py-2 pr-4 text-gray-600">{r.model || '—'}</td>
+                              <td className="py-2 pr-4 text-gray-600 whitespace-nowrap">{r.serialNumber || '—'}</td>
+                              <td className="py-2 pr-4 text-gray-600 whitespace-nowrap">{formatDateDMY(r.calibrationDate)}</td>
+                              <td className="py-2 pr-4 text-gray-600 whitespace-nowrap">{formatDateDMY(r.dueDate)}</td>
+                              <td className="py-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddPortalRow(rowIndex)}
+                                  className="btn btn-secondary btn-sm whitespace-nowrap"
+                                  disabled={added}
+                                >
+                                  {added ? 'Added' : 'Add to request'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
 
             {form.equipment.map((eq, index) => {
               const calibrationMethodMatches = filterMasterListByQuery(

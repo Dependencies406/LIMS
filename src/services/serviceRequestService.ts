@@ -171,24 +171,6 @@ export const serviceRequestService = {
   },
 
   /**
-   * Mark service request as converted to job
-   * @param id Service request document ID
-   * @param jobId Job ID that this request was converted to
-   */
-  async convertToJob(id: string, jobId: string): Promise<void> {
-    try {
-      await updateDoc(doc(db, 'serviceRequests', id), {
-        status: 'Converted',
-        convertedToJobId: jobId,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      console.error('Error converting service request to job:', error);
-      throw error;
-    }
-  },
-
-  /**
    * Cancel a service request
    * @param id Service request document ID
    */

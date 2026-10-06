@@ -5,12 +5,15 @@ import { customerService } from '../services/customerService';
 import { CustomerModal } from '../components/CustomerModal';
 import { useJobs } from '../hooks/useJobs';
 import { useToast } from '../hooks/useToast';
+import { usePermission } from '../hooks/usePermission';
 import {
   STATUS_LABELS,
   buildEquipmentRows,
   formatDateDMY,
   type EquipmentRowStatus,
 } from '../services/customerEquipmentHistory';
+import { issuePortalCode, removePortalCode } from '../services/customerPortalService';
+import { formatPortalCode } from '../utils/portalCode';
 
 const STATUS_BADGE_CLASS: Record<EquipmentRowStatus, string> = {
   overdue: 'bg-red-100 text-red-800',
@@ -27,9 +30,15 @@ export const CustomerDetailPage: React.FC = () => {
   const { success } = useToast();
   const { jobs, loading: jobsLoading } = useJobs();
 
+  const { hasPermission: canEditCustomer } = usePermission('customers.edit');
+
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerLoading, setCustomerLoading] = useState(true);
   const [showEditModal, setShowEditModal] = useState(false);
+  // Portal code card. Feedback is inline: this page's useToast() state is
+  // never rendered (App.tsx renders its own instance), so a toast would not show.
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [portalMessage, setPortalMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const loadCustomer = useCallback(async () => {
     if (!customerCode) {
@@ -50,6 +59,55 @@ export const CustomerDetailPage: React.FC = () => {
     setCustomerLoading(true);
     void loadCustomer();
   }, [loadCustomer]);
+
+  const handleCopyPortalCode = async () => {
+    if (!customer?.portalCode) return;
+    try {
+      await navigator.clipboard.writeText(formatPortalCode(customer.portalCode));
+      setPortalMessage({ kind: 'ok', text: 'Code copied.' });
+    } catch {
+      setPortalMessage({ kind: 'error', text: 'Could not copy. Select the code and copy it manually.' });
+    }
+  };
+
+  const handleIssuePortalCode = async () => {
+    if (!customer) return;
+    if (
+      customer.portalCode &&
+      !window.confirm('The current code will stop working immediately. Continue?')
+    ) {
+      return;
+    }
+    setPortalBusy(true);
+    setPortalMessage(null);
+    try {
+      await issuePortalCode(customer.id);
+      setPortalMessage({ kind: 'ok', text: 'New code issued.' });
+    } catch (err) {
+      console.error('Error issuing portal code:', err);
+      setPortalMessage({ kind: 'error', text: 'Could not issue a code. Please try again.' });
+    } finally {
+      await loadCustomer();
+      setPortalBusy(false);
+    }
+  };
+
+  const handleRemovePortalCode = async () => {
+    if (!customer?.portalCode) return;
+    if (!window.confirm('The current code will stop working immediately. Remove it?')) return;
+    setPortalBusy(true);
+    setPortalMessage(null);
+    try {
+      await removePortalCode(customer.id);
+      setPortalMessage({ kind: 'ok', text: 'Code removed.' });
+    } catch (err) {
+      console.error('Error removing portal code:', err);
+      setPortalMessage({ kind: 'error', text: 'Could not remove the code. Please try again.' });
+    } finally {
+      await loadCustomer();
+      setPortalBusy(false);
+    }
+  };
 
   const rows = useMemo(
     () =>
@@ -104,6 +162,53 @@ export const CustomerDetailPage: React.FC = () => {
               Edit customer
             </button>
           </div>
+        </div>
+
+        <div className="card p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-medium text-gray-900">Customer portal code</h2>
+              {customer.portalCode ? (
+                <div className="mt-1 flex flex-wrap items-center gap-3">
+                  <span className="font-mono text-lg tracking-wider text-gray-900">
+                    {formatPortalCode(customer.portalCode)}
+                  </span>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleCopyPortalCode()}>
+                    Copy
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-1 text-sm text-gray-500">No code issued</div>
+              )}
+            </div>
+            {canEditCustomer && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-secondary whitespace-nowrap"
+                  disabled={portalBusy}
+                  onClick={() => void handleIssuePortalCode()}
+                >
+                  Issue new code
+                </button>
+                {customer.portalCode && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost whitespace-nowrap"
+                    disabled={portalBusy}
+                    onClick={() => void handleRemovePortalCode()}
+                  >
+                    Remove code
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {portalMessage && (
+            <p className={`mt-3 text-sm ${portalMessage.kind === 'error' ? 'text-red-600' : 'text-green-700'}`}>
+              {portalMessage.text}
+            </p>
+          )}
         </div>
 
         {rows.length === 0 ? (

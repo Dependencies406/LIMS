@@ -7,6 +7,7 @@
  */
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { jobService } from '../services/jobService';
+import { selectableJobs } from '../utils/usageLogJob';
 import type { Job } from '../types';
 
 export interface SelectedJob {
@@ -49,7 +50,7 @@ export const JobSelector: React.FC<Props> = ({ value, onChange }) => {
   // Load jobs once on mount
   useEffect(() => {
     jobService.getAllJobs().then((all) => {
-      setJobs(all.filter((j) => !j.isDeleted));
+      setJobs(selectableJobs(all));
       setLoading(false);
     }).catch(() => setLoading(false));
   }, []);
@@ -118,7 +119,7 @@ export const JobSelector: React.FC<Props> = ({ value, onChange }) => {
           }`}
       >
         {loading ? (
-          <span className="text-gray-400">Loading jobsâ€¦</span>
+          <span className="text-gray-400">Loading jobs…</span>
         ) : selected ? (
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-mono text-xs font-semibold text-primary-700 flex-shrink-0">
@@ -146,7 +147,7 @@ export const JobSelector: React.FC<Props> = ({ value, onChange }) => {
           className="absolute right-8 top-1/2 -translate-y-1/2 text-gray-300 hover:text-gray-500 text-base leading-none"
           title="Remove job link"
         >
-          Ã—
+          ×
         </button>
       )}
 
@@ -164,7 +165,7 @@ export const JobSelector: React.FC<Props> = ({ value, onChange }) => {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by job number, title or customerâ€¦"
+                placeholder="Search by job number, title or customer…"
                 className="w-full pl-8 pr-3 py-1.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
               />
             </div>

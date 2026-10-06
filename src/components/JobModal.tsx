@@ -3,11 +3,14 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { firestoreToDate } from '../utils/dateUtils';
 import type { Job, Customer, Equipment, User, WorkAuthorization, FileAttachment } from '../types';
-import { db, doc, setDoc, updateDoc, getDoc, serverTimestamp, deleteField } from '../services/firebase';
+import { db, doc, setDoc, updateDoc, getDoc, serverTimestamp, deleteField, runTransaction } from '../services/firebase';
+import { withServerAttachments, withUniqueItemIds, hasItemId } from '../utils/jobItemAttachments';
+import { deleteJobAttachment } from '../services/jobAttachmentService';
 import { useAuth } from '../contexts/AuthContext';
 import { useUsers } from '../hooks/useUsers';
 import { usePermission } from '../hooks/usePermission';
-import { getNextJobId, incrementJobIdSequence } from '../services/jobIdService';
+import { getNextJobId } from '../services/jobIdService';
+import { allocateJobNumber, jobNumberErrorMessage } from '../services/jobNumberService';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
 import { generateCertificateNumberForEquipment } from '../services/certificateNumberGeneratorService';
 import { getManufacturerNames } from '../services/manufacturerListService';
@@ -23,6 +26,7 @@ import { customerService } from '../services/customerService';
 import { getNextCustomerId, incrementCustomerIdSequence } from '../services/customerIdService';
 import { IconButton, PlusIcon, DuplicateIcon, ExcelIcon, CheckIcon } from './common';
 import { JobAttachmentsPanel } from './JobAttachmentsPanel';
+import { JobAssignmentModal, type JobAssignmentResult } from './JobAssignmentModal';
 
 interface JobModalProps {
   job: Job | null;
@@ -101,11 +105,25 @@ function filterMasterListByQuery(names: string[], query: string, max = 25): stri
   return names.filter((n) => n.toLowerCase().includes(q)).slice(0, max);
 }
 
+/** A new item id — the format every new row gets (ADR-002 Phase 2). */
+const newItemId = () => `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+/** The job's items as stored in the database (none when the field is missing). */
+const storedItems = (data: { equipment?: unknown } | undefined): Equipment[] =>
+  Array.isArray(data?.equipment) ? (data!.equipment as Equipment[]) : [];
+
 /** Display name for Users & Roles directory (matches Assigned Staff dropdown). */
 function formatUserDirectoryName(u: User): string {
   const full = `${u.firstName || ''} ${u.lastName || ''}`.trim();
   if (full) return full;
   return (u.displayName || '').trim() || u.email || '';
+}
+
+/** A stored yyyy-mm-dd date as dd/mm/yyyy; any other value as it is. */
+function isoDateToDmy(value?: string): string {
+  const v = (value || '').trim();
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
 }
 
 const WORK_AUTH_TERMS_AND_CONDITIONS = [
@@ -130,6 +148,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   const { hasPermission: hasCreateJobPermission, loading: loadingCreatePerm } = usePermission('jobs.create');
   const { hasPermission: hasGenerateTemplatePdfPermission } = usePermission('jobs.generatePdf');
   const { hasPermission: hasDeleteJobPermission } = usePermission('jobs.delete');
+  const { hasPermission: hasAssignJobPermission } = usePermission('jobs.assign');
   const permLoading = loadingEditPerm || loadingCreatePerm;
   const [loading, setLoading] = useState(false);
   const [currentJob, setCurrentJob] = useState<Job | null>(job);
@@ -140,6 +159,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   const [recycleMoveLoading, setRecycleMoveLoading] = useState(false);
   const [showStatusDropdown, setShowStatusDropdown] = useState(false);
   const [showTemplatePdfPreview, setShowTemplatePdfPreview] = useState(false);
+  const [showAssignModal, setShowAssignModal] = useState(false);
   /** Template linked to this job — persisted immediately to Firestore when the user picks one */
   const [linkedPdfTemplateId, setLinkedPdfTemplateId] = useState<string | undefined>(job?.pdfTemplateId);
   /** Job-level attachments (Notes tab). Separate from form state; merged into jobData on save. */
@@ -151,6 +171,32 @@ export const JobModal: React.FC<JobModalProps> = ({
    * Kept stable in a ref so files uploaded before the first save land at the right path.
    */
   const newJobDocIdRef = useRef<string>(`job-${Date.now()}`);
+  /**
+   * New jobs (Phase 46C): the number previewed in "Request No." when the form
+   * opened. Leaving the box as shown means "the next number", which the server
+   * issues at save — so two people with the same preview still get two numbers.
+   */
+  const previewJobIdRef = useRef('');
+  /**
+   * Numbers the server has issued to THIS new job, keyed by what was asked for
+   * ('' = the next number, otherwise the number typed). If the save fails after
+   * a number was issued, saving again reuses it instead of taking another.
+   */
+  const issuedJobNumbersRef = useRef(new Map<string, string>());
+  /**
+   * The job the form was last filled from: its document id, null for a new
+   * job, undefined before the first fill (Phase 46D). Refreshing that same
+   * job — after a file upload, delete or rename, a SoC PDF, a certificate
+   * number or a Save — must not refill the form: that discarded every unsaved
+   * edit.
+   */
+  const formFilledForRef = useRef<string | null | undefined>(undefined);
+  /**
+   * Notes-tab files removed since the last save (Phase 46D). They are deleted
+   * from Storage only after a successful Save, when the job no longer lists
+   * them; closing without saving deletes nothing.
+   */
+  const removedNoteFilesRef = useRef<FileAttachment[]>([]);
 
   const [activeJobTab, setActiveJobTab] = useState<JobModalTab>('job');
   const [customerSuggestOpen, setCustomerSuggestOpen] = useState(false);
@@ -336,6 +382,21 @@ export const JobModal: React.FC<JobModalProps> = ({
   }, [job]);
 
   useEffect(() => {
+    // Fill the form only when a job is opened, a different job is shown, or
+    // the form switches to a new job (Phase 46D). A refresh of the SAME job —
+    // after a file upload, delete or rename, a SoC PDF, a certificate number
+    // or a Save — keeps every edit and takes only each item's files from the
+    // database, where the file service has just written them.
+    const target = currentJob ? currentJob.id : null;
+    if (formFilledForRef.current === target) {
+      if (currentJob) {
+        setEquipment((prev) => withServerAttachments(prev, storedItems(currentJob)));
+      }
+      return;
+    }
+    formFilledForRef.current = target;
+    removedNoteFilesRef.current = [];
+
     if (currentJob) {
       setForm({
         jobId: currentJob.jobId,
@@ -375,7 +436,8 @@ export const JobModal: React.FC<JobModalProps> = ({
         equipmentConditionChecked: currentJob.workAuthorization?.preWorkChecklist?.equipmentConditionChecked ?? false,
         customerRequirementsUnderstood: currentJob.workAuthorization?.preWorkChecklist?.customerRequirementsUnderstood ?? false,
       });
-      const loadedEq = currentJob.equipment.length > 0 ? currentJob.equipment : [{
+      const savedItems = storedItems(currentJob);
+      const loadedEq = savedItems.length > 0 ? savedItems : [{
         // Stable id assigned at creation (ADR-002 Phase 2).
         id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         name: '',
@@ -393,13 +455,18 @@ export const JobModal: React.FC<JobModalProps> = ({
         certificateNumber: ''
       }];
       setEquipment(
-        loadedEq.map((eq) => ({
-          ...eq,
-          unit: eq.unit ?? '',
-          calibrationDate: eq.calibrationDate ?? '',
-          assetTag: (eq as any).assetTag ?? '',
-          certificateNumber: eq.certificateNumber ?? ''
-        }))
+        // Files follow the item id, so every item needs its own: one with no
+        // id (or a repeated one) gets a new id here, saved with the next Save.
+        withUniqueItemIds(
+          loadedEq.map((eq) => ({
+            ...eq,
+            unit: eq.unit ?? '',
+            calibrationDate: eq.calibrationDate ?? '',
+            assetTag: (eq as any).assetTag ?? '',
+            certificateNumber: eq.certificateNumber ?? ''
+          })),
+          newItemId
+        )
       );
       setItemExpanded(
         loadedEq.length > 1 ? loadedEq.map(() => false) : [true]
@@ -469,23 +536,35 @@ export const JobModal: React.FC<JobModalProps> = ({
       setStaffSignature(undefined);
       setTechnicalReviewerSignature(undefined);
       
-      // Get next Job ID for preview (without incrementing sequence)
+      // Preview the next Job ID (read-only). The server issues the real number
+      // at save; '' when the settings are missing — never a made-up number.
       const getJobId = async () => {
+        let newJobId = '';
         try {
-          const newJobId = await getNextJobId();
-          setForm(prev => ({ ...prev, jobId: newJobId }));
+          newJobId = await getNextJobId();
         } catch (error) {
           console.error('Error getting job ID:', error);
-          // Fallback to timestamp-based ID
-          const today = new Date();
-          const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
-          const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
-          setForm(prev => ({ ...prev, jobId: `JOB-${dateStr}-${randomStr}` }));
         }
+        previewJobIdRef.current = newJobId;
+        setForm(prev => ({ ...prev, jobId: newJobId }));
       };
       getJobId();
     }
-  }, [currentJob, users]);
+    // `users` is read for the first fill only; when it arrives later, the
+    // effect below redoes the one field that depends on it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentJob]);
+
+  // The users list can arrive after the job. Only then can an assigned staff
+  // member stored as a name or e-mail be matched to a user, so redo that one
+  // mapping (Phase 46D) — before, a late users list refilled the whole form
+  // and threw away every edit. A value that is already a user id maps to itself.
+  useEffect(() => {
+    setForm((prev) => {
+      const m = matchUserFromAssignedStaffValue(prev.assignedStaff, users);
+      return m && m.uid !== prev.assignedStaff ? { ...prev, assignedStaff: m.uid } : prev;
+    });
+  }, [users]);
 
   // Auto-update customer signer name when contact name changes
   useEffect(() => {
@@ -570,7 +649,8 @@ export const JobModal: React.FC<JobModalProps> = ({
       workAuthorization,
       createdAt: currentJob?.createdAt || new Date(),
       updatedAt: new Date(),
-      createdBy: currentUser?.uid || ''
+      // The job's creator, not whoever is previewing it (Phase 46D).
+      createdBy: currentJob?.createdBy || currentUser?.uid || ''
     };
   };
 
@@ -590,6 +670,22 @@ export const JobModal: React.FC<JobModalProps> = ({
     } catch (error) {
       console.error('Error refreshing job data:', error);
     }
+  };
+
+  /**
+   * After Assign (Phase 46E). The new person goes into the form first: the
+   * refresh below does not refill the form (Phase 46D), so other unsaved edits
+   * survive, and "Received by" and the other displays read the form.
+   */
+  const handleAssigned = async ({ assignedStaff, assigneeName }: JobAssignmentResult) => {
+    setForm((prev) => ({ ...prev, assignedStaff }));
+    if (currentJob) await refreshJobData(currentJob.id);
+    setSuccessMessage(`Job assigned to ${assigneeName}`);
+    setShowSuccess(true);
+    setTimeout(() => {
+      setShowSuccess(false);
+      setSuccessMessage('');
+    }, 2000);
   };
 
   const handleChange = (field: string, value: string) => {
@@ -1107,19 +1203,6 @@ export const JobModal: React.FC<JobModalProps> = ({
     );
   };
 
-  const handleCertificateNumberGenerated = async (equipmentIndex: number, certificateNumber: string) => {
-    if (!currentJob) return;
-    const next = [...equipment];
-    next[equipmentIndex] = { ...next[equipmentIndex], certificateNumber };
-    setEquipment(next);
-    const filtered = next.filter((eq) => eq.name || eq.model);
-    await updateDoc(doc(db, 'jobs', currentJob.id), {
-      equipment: filtered,
-      updatedAt: serverTimestamp(),
-    });
-    await refreshJobData(currentJob.id);
-  };
-
   const handleGenerateCertificateNumberForItem = async (equipmentIndex: number) => {
     setError('');
 
@@ -1174,9 +1257,20 @@ export const JobModal: React.FC<JobModalProps> = ({
       next[equipmentIndex] = { ...next[equipmentIndex], certificateNumber };
       setEquipment(next);
 
-      await updateDoc(doc(db, 'jobs', currentJob.id), {
-        equipment: next.filter((row) => row.name || row.model),
-        updatedAt: serverTimestamp(),
+      // The items' files are taken from the job as it is now, read in the
+      // same transaction — never from this form's copy, which an upload since
+      // it was loaded has made stale (Phase 46D).
+      const jobRef = doc(db, 'jobs', currentJob.id);
+      await runTransaction(db, async (transaction) => {
+        const jobSnap = await transaction.get(jobRef);
+        if (!jobSnap.exists()) throw new Error('Job not found');
+        transaction.update(jobRef, {
+          equipment: withServerAttachments(
+            next.filter((row) => row.name || row.model),
+            storedItems(jobSnap.data())
+          ),
+          updatedAt: serverTimestamp(),
+        });
       });
 
       await refreshJobData(currentJob.id);
@@ -1193,9 +1287,10 @@ export const JobModal: React.FC<JobModalProps> = ({
     setError('');
 
     // Validation (tabs hide sections, so we jump to the tab that needs attention)
-    if (!form.jobId || !form.title) {
+    // A new job may leave its number blank: the server issues one at save (Phase 46C).
+    if (currentJob ? !form.jobId || !form.title : !form.title) {
       setActiveJobTab('job');
-      setError('Please fill in Job ID and Title.');
+      setError(currentJob ? 'Please fill in Job ID and Title.' : 'Please fill in Title.');
       return;
     }
     if (!form.customerName.trim() || !form.customerContact.trim()) {
@@ -1231,6 +1326,11 @@ export const JobModal: React.FC<JobModalProps> = ({
       const {
         serviceRequested, statementOfConformity, statementOfConformityRequirements, decisionRule,
         itemsConditionOnReceipt, itemsConditionSpecification, laboratoryCapabilityAssessment, capabilitySpecification,
+        // Never saved from the form (Phase 46E): the responsible person changes
+        // only through Assign, which needs "Assign jobs". Writing it back would
+        // also change a job stored with a legacy name, since the form holds the
+        // matched user id.
+        assignedStaff: _assignedStaff,
         ...restForm
       } = form;
       
@@ -1284,39 +1384,85 @@ export const JobModal: React.FC<JobModalProps> = ({
           uploadedBy: a.uploadedBy,
         })),
         updatedAt: serverTimestamp(),
-        ...(job ? {} : {
-          createdAt: serverTimestamp(),
-          createdBy: currentUser?.uid || ''
-        })
       };
       // Remove legacy scheduleDate if present on existing docs
       if (currentJob) {
         (jobData as any).scheduleDate = deleteField();
       }
 
+      // Notes files removed since the last save; deleted from Storage below,
+      // once the job no longer lists them (Phase 46D).
+      const removedNoteFiles = removedNoteFilesRef.current;
+
       if (currentJob) {
-        // Updating existing job
-        await updateDoc(doc(db, 'jobs', currentJob.id), jobData);
+        // Updating existing job. createdAt / createdBy are never written here
+        // (Phase 46D) — they belong to whoever created the job, and `job` (the
+        // prop) is still null after a job is created in this same window.
+        //
+        // The items' files are taken from the job as it is now, read in the
+        // same transaction: the file service writes them straight to the job,
+        // so this form's copy of them can be stale (Phase 46D).
+        const jobRef = doc(db, 'jobs', currentJob.id);
+        await runTransaction(db, async (transaction) => {
+          const jobSnap = await transaction.get(jobRef);
+          if (!jobSnap.exists()) throw new Error('Job not found');
+          transaction.update(jobRef, {
+            ...jobData,
+            equipment: withServerAttachments(jobData.equipment, storedItems(jobSnap.data())),
+          });
+        });
 
         // Refresh job data to get the latest from Firestore
         await refreshJobData(currentJob.id);
       } else {
-        // Creating new job — use the pre-generated ID so files uploaded before save
+        // Creating new job — the server issues the number (Phase 46C). Leaving
+        // "Request No." as shown (or blank) asks for the next number; anything
+        // else typed is reserved exactly as typed, or refused if already used.
+        const typed = form.jobId.trim();
+        const requested = typed === previewJobIdRef.current ? '' : typed;
+        let jobNumber = issuedJobNumbersRef.current.get(requested);
+        if (jobNumber === undefined) {
+          try {
+            jobNumber = await allocateJobNumber(requested === '' ? undefined : requested);
+          } catch (allocationError) {
+            console.error('Error getting job number:', allocationError);
+            setActiveJobTab('job');
+            setError(jobNumberErrorMessage(allocationError));
+            setLoading(false);
+            return;
+          }
+          // A retry after a failed save reuses this number, whether the box
+          // still shows the preview or now shows this number.
+          issuedJobNumbersRef.current.set(requested, jobNumber);
+          issuedJobNumbersRef.current.set(jobNumber, jobNumber);
+        }
+
+        // Use the pre-generated ID so files uploaded before save
         // land at the correct storage path (jobs/{newJobDocIdRef.current}/attachments/…)
         const newJobId = newJobDocIdRef.current;
-        await setDoc(doc(db, 'jobs', newJobId), jobData);
+        await setDoc(doc(db, 'jobs', newJobId), {
+          ...jobData,
+          // A new job starts unassigned; Assign is offered once it is saved (Phase 46E).
+          assignedStaff: '',
+          jobId: jobNumber,
+          createdAt: serverTimestamp(),
+          createdBy: currentUser?.uid || ''
+        });
 
         // Refresh job data to get the latest from Firestore
         await refreshJobData(newJobId);
-        
-        // Increment job ID sequence ONLY after successful save
-        try {
-          await incrementJobIdSequence();
-        } catch (seqError) {
-          console.error('Warning: Job saved but sequence not incremented:', seqError);
-          // Job was saved successfully, so we continue despite sequence error
-        }
       }
+
+      // The save went through: the removed Notes files are no longer listed
+      // on the job, so their Storage objects can go. A failure here is logged
+      // and does not fail the save — the job is already correct.
+      removedNoteFilesRef.current = removedNoteFilesRef.current.filter((f) => !removedNoteFiles.includes(f));
+      const noteDeletes = await Promise.allSettled(removedNoteFiles.map((f) => deleteJobAttachment(f)));
+      noteDeletes.forEach((outcome, i) => {
+        if (outcome.status === 'rejected') {
+          console.warn(`Saved, but could not delete removed file "${removedNoteFiles[i].name}" from Storage:`, outcome.reason);
+        }
+      });
 
       // Clear loading state
       setLoading(false);
@@ -1374,6 +1520,12 @@ export const JobModal: React.FC<JobModalProps> = ({
   const isPageLayout = layout === 'page';
   const canSave = currentJob ? hasEditJobPermission : hasCreateJobPermission;
   const formDisabled = !canSave || permLoading;
+  /**
+   * Ids of the items the saved job has. Files can be attached only to those:
+   * the file service finds the item by id in the database (Phase 46D), and a
+   * row added (or re-identified) since the last save is not there yet.
+   */
+  const savedItemIds = new Set(storedItems(currentJob ?? undefined).filter(hasItemId).map((eq) => eq.id));
   const tci = 'w-full min-w-0 bg-transparent px-1.5 py-0.5 text-sm text-gray-900 border border-transparent rounded hover:border-gray-200 focus:border-primary-400 focus:ring-1 focus:ring-primary-300 focus:outline-none placeholder:text-gray-400';
 
   return (
@@ -1490,6 +1642,18 @@ export const JobModal: React.FC<JobModalProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Assign / Reassign (Phase 46E). Rendered outside the job <form> so
+            the assignment form's submit can never reach the job Save, and
+            mounted only while open, so the staff list is read only then. */}
+        {showAssignModal && currentJob && (
+          <JobAssignmentModal
+            job={currentJob}
+            isOpen
+            onClose={() => setShowAssignModal(false)}
+            onSuccess={handleAssigned}
+          />
         )}
 
         <div className="sticky top-0 bg-white/95 backdrop-blur-sm border-b border-gray-100 px-4 py-3 sm:px-6 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center z-20 min-w-0">
@@ -2043,7 +2207,6 @@ export const JobModal: React.FC<JobModalProps> = ({
             </div>
           </div>
 
-          <fieldset disabled={formDisabled} className="min-w-0 border-0 m-0 p-0">
           {activeJobTab === 'job' && (
           <div className="bg-gray-50 rounded-lg p-4 sm:p-6 min-w-0">
             <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center">
@@ -2056,13 +2219,17 @@ export const JobModal: React.FC<JobModalProps> = ({
               </span>
               Job Information
             </h3>
-            
+
             <div className="space-y-3">
+              {/* The Job tab's editable rows. The Assigned Staff row below sits
+                  outside this fieldset: it is governed by "Assign jobs", not by
+                  the permission to edit the job (Phase 46E). */}
+              <fieldset disabled={formDisabled} className="min-w-0 border-0 m-0 p-0 space-y-3">
               {/* Request Number (stored as jobId) */}
               <div className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div className="w-full min-w-0 sm:flex-1">
                   <label className="text-sm font-medium text-gray-700">
-                    Request No. <span className="text-red-500">*</span>
+                    Request No. {currentJob && <span className="text-red-500">*</span>}
                   </label>
                   <p className="text-xs text-gray-500">Unique request number for this service request</p>
                 </div>
@@ -2072,9 +2239,14 @@ export const JobModal: React.FC<JobModalProps> = ({
                     value={form.jobId}
                     onChange={(e) => handleChange('jobId', e.target.value)}
                     className="input text-sm w-full min-w-0"
-                    required
+                    required={!!currentJob}
                     disabled={!!currentJob}
                   />
+                  {!currentJob && (
+                    <p className="mt-1 text-xs text-gray-500">
+                      Leave as shown to get the next number automatically when you save. Type a number only if you need a specific one.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2152,33 +2324,50 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </div>
               </div>
 
-              {/* Assigned Staff */}
+              </fieldset>
+
+              {/* Assigned Staff: display only. The responsible person and the
+                  expected finish date change only through Assign, which needs
+                  "Assign jobs"; Save never writes them (Phase 46E). */}
               <div className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div className="w-full min-w-0 sm:flex-1">
-                  <label className="text-sm font-medium text-gray-700">Assigned Staff</label>
+                  <p className="text-sm font-medium text-gray-700">Assigned Staff</p>
                   <p className="text-xs text-gray-500">Staff member responsible for this job</p>
                 </div>
                 <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
-                  <select
-                    value={form.assignedStaff}
-                    onChange={(e) => handleChange('assignedStaff', e.target.value)}
-                    className="input text-sm w-full min-w-0"
-                  >
-                    <option value="">Select a staff member</option>
-                    {users
-                      .filter((user) => user.isActive !== false)
-                      .map((user) => (
-                        <option key={user.uid} value={user.uid}>
-                          {user.firstName} {user.lastName} {user.position ? `(${user.position})` : ''}
-                        </option>
-                      ))}
-                  </select>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 text-sm">
+                      <p className="font-medium text-gray-900 break-words" data-testid="assigned-staff-name">
+                        {assignedStaffDisplayName || 'Not assigned'}
+                      </p>
+                      <p className="text-xs text-gray-500 mt-0.5" data-testid="expected-finish-date">
+                        Expected finish: {isoDateToDmy(currentJob?.expectedFinishDate) || '—'}
+                      </p>
+                    </div>
+                    {currentJob &&
+                      hasAssignJobPermission &&
+                      currentJob.status !== 'Void' &&
+                      currentJob.status !== 'Superseded' && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary text-sm shrink-0"
+                          disabled={loading}
+                          onClick={() => setShowAssignModal(true)}
+                        >
+                          {form.assignedStaff ? 'Reassign' : 'Assign'}
+                        </button>
+                      )}
+                  </div>
+                  {!currentJob && (
+                    <p className="mt-1 text-xs text-gray-500">Assign after the job is saved.</p>
+                  )}
                 </div>
               </div>
             </div>
           </div>
           )}
 
+          <fieldset disabled={formDisabled} className="min-w-0 border-0 m-0 p-0">
           {activeJobTab === 'customer' && (
           <div className="bg-gray-50 rounded-lg p-4 sm:p-6 min-w-0">
             <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center">
@@ -2999,10 +3188,10 @@ export const JobModal: React.FC<JobModalProps> = ({
                           </p>
                         </div>
                         <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
-                          {currentJob ? (
+                          {currentJob && savedItemIds.has(eq.id) ? (
                             <EquipmentFileUpload
                               jobId={currentJob.id}
-                              equipmentIndex={index}
+                              equipmentId={eq.id}
                               equipment={eq}
                               isReadOnly={formDisabled}
                               onFileUploaded={() => refreshJobData(currentJob.id)}
@@ -3123,10 +3312,10 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <input type="text" value={eq.remark} onChange={(e) => handleEquipmentChange(index, 'remark', e.target.value)} className={tci} placeholder="Remark" />
                       </td>
                       <td className="px-2 py-1.5 align-top" style={{minWidth: '170px'}}>
-                        {currentJob ? (
+                        {currentJob && savedItemIds.has(eq.id) ? (
                           <EquipmentFileUpload
                             jobId={currentJob.id}
-                            equipmentIndex={index}
+                            equipmentId={eq.id}
                             equipment={eq}
                             isReadOnly={formDisabled}
                             onFileUploaded={() => refreshJobData(currentJob.id)}
@@ -3616,6 +3805,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                 jobDocId={currentJob?.id ?? newJobDocIdRef.current}
                 attachments={jobAttachments}
                 onAttachmentsChange={setJobAttachments}
+                onAttachmentRemoved={(removed) => {
+                  removedNoteFilesRef.current = [...removedNoteFilesRef.current, removed];
+                }}
                 currentUserId={currentUser?.uid ?? ''}
                 isReadOnly={!hasEditJobPermission && !!currentJob}
               />

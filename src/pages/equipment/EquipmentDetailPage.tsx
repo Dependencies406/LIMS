@@ -18,6 +18,7 @@ import { useToast } from '../../hooks/useToast';
 import { usePermission } from '../../hooks/usePermission';
 import { FilePreviewModal } from '../../components/FilePreviewModal';
 import { UsageLogEditModal } from '../../components/UsageLogEditModal';
+import { linkedJobLines } from '../../utils/usageLogJob';
 import type {
   EquipmentRecord, EquipmentDocument, CalibrationEvent, EquipmentAttachment, UsageLog,
   ConversionEquation, EquationCoefficient, EquipmentConstant,
@@ -263,6 +264,7 @@ function OverviewTab({
         serialNumber: form.serialNumber,
         capacity: form.capacity,
         usageRange: form.usageRange,
+        usageCriteria: form.usageCriteria,
         location: form.location,
         custodian: form.custodian,
         custodianName: form.custodianName,
@@ -273,8 +275,9 @@ function OverviewTab({
         isReferenceStandard: form.isReferenceStandard ?? false,
         calibrationInterval: form.calibrationInterval,
         calibrationProcedure: form.calibrationProcedure,
-        calibrationPoints: parsedPoints.length > 0 ? parsedPoints : undefined,
-        calibrationUnit: form.calibrationUnit?.trim() || undefined,
+        // Sent even when empty so that clearing the field is saved
+        calibrationPoints: parsedPoints,
+        calibrationUnit: form.calibrationUnit?.trim() ?? '',
         lastCalibrationDate: form.lastCalibrationDate,
         nextCalibrationDate: form.nextCalibrationDate,
         status: recalculatedStatus,
@@ -302,6 +305,7 @@ function OverviewTab({
               { key: 'serialNumber', label: 'Serial Number' },
               { key: 'capacity', label: 'Capacity' },
               { key: 'usageRange', label: 'Usage Range' },
+              { key: 'usageCriteria', label: 'Usage Criteria' },
             ].map(({ key, label }) => (
               <div key={key}>
                 <label className="block text-xs font-semibold text-gray-600 mb-1.5">{label}</label>
@@ -549,6 +553,7 @@ function OverviewTab({
           <FieldRow label="Serial Number" value={eq.serialNumber} mono />
           {eq.capacity && <FieldRow label="Capacity" value={eq.capacity} />}
           {eq.usageRange && <FieldRow label="Usage Range" value={eq.usageRange} />}
+          {eq.usageCriteria && <FieldRow label="Usage Criteria" value={eq.usageCriteria} />}
         </div>
       </SectionCard>
 
@@ -1003,11 +1008,20 @@ function UsageLogsTab({
                         })}
                       </span>
                       <span className="text-xs text-gray-400">by {log.operatorName || log.operator}</span>
-                      {log.linkedJobRef && (
-                        <span className="text-xs font-mono text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded">
-                          {log.linkedJobRef}
-                        </span>
-                      )}
+                      {(() => {
+                        const [jobRef, ...details] = linkedJobLines(log);
+                        if (!jobRef) return null;
+                        return (
+                          <>
+                            <span className="text-xs font-mono text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded">
+                              {jobRef}
+                            </span>
+                            {details.length > 0 && (
+                              <span className="text-xs text-gray-400">{details.join(' · ')}</span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                     {log.overallResult === 'fail' && (
                       <p className="text-xs text-red-600 mt-1">
@@ -2875,7 +2889,7 @@ export const EquipmentDetailPage: React.FC = () => {
             onClick={() => navigate('/equipment')}
             className="text-sm font-medium text-primary-600 hover:underline"
           >
-            â† Back to Equipment
+            ← Back to Equipment
           </button>
         </div>
       </div>

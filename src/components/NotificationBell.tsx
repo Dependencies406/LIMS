@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { firestoreToDate } from '../utils/dateUtils';
 import { useAuth } from '../contexts/AuthContext';
-import { db, collection, query, where, onSnapshot, orderBy, updateDoc, doc } from '../services/firebase';
-import type { Notification } from '../services/notificationService';
+import { db, collection, query, where, onSnapshot, orderBy, updateDoc, doc, getDocs } from '../services/firebase';
+import { opensJob, type Notification } from '../services/notificationService';
 
 interface NotificationBellProps {
   onOpenChange?: (isOpen: boolean) => void;
@@ -10,6 +11,7 @@ interface NotificationBellProps {
 
 export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenChange }) => {
   const { currentUser } = useAuth();
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -140,6 +142,31 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenChange
     }
   };
 
+  // A job notification opens its job (Phase 46E). This bell is the list staff
+  // actually see; before, a click here only marked the notification read.
+  const handleNotificationClick = async (notification: Notification) => {
+    if (!notification.read) {
+      handleMarkAsRead(notification.id);
+    }
+    if (!opensJob(notification)) return;
+
+    try {
+      // Notifications carry the job number, not the document id.
+      const jobsSnapshot = await getDocs(
+        query(collection(db, 'jobs'), where('jobId', '==', notification.jobId))
+      );
+      if (jobsSnapshot.empty) {
+        console.warn('Job not found for jobId:', notification.jobId);
+        return;
+      }
+      setShowDropdown(false);
+      notifyOpenChange(false);
+      navigate(`/jobs/${jobsSnapshot.docs[0].id}`);
+    } catch (error) {
+      console.error('Error finding job:', error);
+    }
+  };
+
   if (!currentUser) return null;
 
   return (
@@ -188,11 +215,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenChange
                     className={`px-4 py-3 border-b border-gray-100 hover:bg-gray-50 cursor-pointer ${
                       !notification.read ? 'bg-blue-50' : ''
                     }`}
-                    onClick={() => {
-                      if (!notification.read) {
-                        handleMarkAsRead(notification.id);
-                      }
-                    }}
+                    onClick={() => handleNotificationClick(notification)}
                   >
                     <div className="flex items-start justify-between">
                       <div className="flex-1">

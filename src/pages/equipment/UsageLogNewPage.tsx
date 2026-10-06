@@ -3,6 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { useEquipmentDetail } from '../../hooks/useEquipment';
+import { JobSelector, type SelectedJob } from '../../components/JobSelector';
+import { linkedJobFields } from '../../utils/usageLogJob';
 
 interface FormState {
   date: string;
@@ -81,6 +83,8 @@ export const UsageLogNewPage: React.FC = () => {
     notes: '',
   });
 
+  // The job this equipment was used for — required on every new log
+  const [selectedJob, setSelectedJob] = useState<SelectedJob | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showWarning, setShowWarning] = useState(false);
 
@@ -108,6 +112,7 @@ export const UsageLogNewPage: React.FC = () => {
   const overallResult: 'pass' | 'fail' = hasFailure ? 'fail' : 'pass';
 
   const canSubmit =
+    selectedJob !== null &&
     form.visualInspection !== '' &&
     form.functionalCheck !== '' &&
     form.documentCheck !== '' &&
@@ -115,7 +120,7 @@ export const UsageLogNewPage: React.FC = () => {
     (!form.equipmentCondition || form.equipmentCondition !== 'abnormal' || form.abnormalDetails);
 
   async function handleSubmitConfirmed() {
-    if (!id || !currentUser || !equipment) return;
+    if (!id || !currentUser || !equipment || !selectedJob) return;
     setSubmitting(true);
     setShowWarning(false);
     try {
@@ -134,6 +139,7 @@ export const UsageLogNewPage: React.FC = () => {
         actionTaken: form.actionTaken || undefined,
         notes: form.notes || undefined,
         overallResult,
+        ...linkedJobFields(selectedJob),
       });
       success(
         overallResult === 'pass'
@@ -210,6 +216,15 @@ export const UsageLogNewPage: React.FC = () => {
                 onChange={(e) => set('date', e.target.value)}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Job <span className="text-red-500">*</span>
+              </label>
+              <JobSelector value={selectedJob?.id ?? ''} onChange={setSelectedJob} />
+              {!selectedJob && (
+                <p className="text-xs text-gray-500 mt-1">Select the job this equipment was used for.</p>
+              )}
             </div>
           </div>
         </section>

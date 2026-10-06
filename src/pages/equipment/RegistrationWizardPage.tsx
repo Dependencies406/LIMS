@@ -147,7 +147,6 @@ function QualQuestion({
 
 interface VerifState {
   verificationResult: 'pass' | 'fail' | '';
-  externalProvider: string;
   verificationFile: File | null;
   certFile: File | null;
 }
@@ -161,7 +160,6 @@ function Step2Verification({
 }) {
   const [state, setState] = useState<VerifState>({
     verificationResult: '',
-    externalProvider: '',
     verificationFile: null,
     certFile: null,
   });
@@ -225,24 +223,11 @@ function Step2Verification({
             </p>
           )}
         </div>
-
-        <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            External Provider (if applicable)
-          </label>
-          <input
-            type="text"
-            value={state.externalProvider}
-            onChange={(e) => setState((s) => ({ ...s, externalProvider: e.target.value }))}
-            placeholder="e.g. National Institute of Metrology"
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-          />
-        </div>
       </div>
 
       {canProceed && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-sm text-blue-700">
-          Verification complete. Your registration will be submitted for manager approval. Step 3 (Registration Detail) will unlock once a manager approves.
+          Verification complete. Continue to Step 3. After you submit, the registration waits for manager approval.
         </div>
       )}
 

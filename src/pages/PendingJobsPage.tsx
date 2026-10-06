@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ServiceRequest } from '../types';
 import { serviceRequestService } from '../services/serviceRequestService';
-import { jobService } from '../services/jobService';
+import { jobService, namedEquipmentRows, JOB_EQUIPMENT_REQUIRED_MESSAGE } from '../services/jobService';
 import { useToast } from '../hooks/useToast';
 import { useAuth } from '../contexts/AuthContext';
 import { usePermission } from '../hooks/usePermission';
@@ -70,10 +70,6 @@ export const PendingJobsPage: React.FC = () => {
     setConvertingRequestId(request.id);
 
     try {
-      // Get proper job ID using jobIdService
-      const { getNextJobId, incrementJobIdSequence } = await import('../services/jobIdService');
-      const jobId = await getNextJobId();
-
       // Prefer code captured on the service request; else fall back to name match.
       // Trim everything to avoid whitespace mismatches that silently break linking.
       let customerCode = (request.customerCode || '').trim();
@@ -93,6 +89,17 @@ export const PendingJobsPage: React.FC = () => {
         }
       }
 
+      // An unlinked job is allowed, but only knowingly (Phase 46C).
+      if (
+        !customerCode &&
+        !confirm(
+          `${company} is not linked to a customer in the system, so this job will not appear in any customer's equipment history. Convert anyway?`
+        )
+      ) {
+        setConvertingRequestId(null);
+        return;
+      }
+
       const displayCompany = request.customerCompanyName || request.customerName || 'Customer';
 
       const commentParts = [
@@ -105,7 +112,6 @@ export const PendingJobsPage: React.FC = () => {
       const poRef = (request.customerReference || '').trim();
 
       const jobData = {
-        jobId: jobId,
         title: `Service Request - ${displayCompany}`,
         status: 'Pending' as const,
         customerCode: customerCode,
@@ -147,14 +153,31 @@ export const PendingJobsPage: React.FC = () => {
         comments: commentParts.join('\n\n'),
       };
 
-      // Create job
-      const createdJobId = await jobService.createJob(jobData, currentUser.uid);
-      
-      // Increment job ID sequence
-      await incrementJobIdSequence();
+      // Same rule and message as the job save, checked BEFORE a number is
+      // reserved, so a request with no usable equipment does not use one up.
+      if (namedEquipmentRows(jobData.equipment).length === 0) {
+        throw new Error(JOB_EQUIPMENT_REQUIRED_MESSAGE);
+      }
 
-      // Mark service request as converted
-      await serviceRequestService.convertToJob(request.id, createdJobId);
+      // The server issues the number (Phase 46C) — any signed-in user can get
+      // one, and no two jobs get the same number.
+      const { allocateJobNumber, jobNumberErrorMessage } = await import('../services/jobNumberService');
+      let jobId: string;
+      try {
+        jobId = await allocateJobNumber();
+      } catch (allocationError) {
+        console.error('Error getting job number:', allocationError);
+        throw new Error(jobNumberErrorMessage(allocationError));
+      }
+
+      // One transaction: the job is created and the request marked Converted
+      // together, and only while the request is still Pending — so a second
+      // press cannot create a second job.
+      const createdJobId = await jobService.createJobFromServiceRequest(
+        request.id,
+        { ...jobData, jobId },
+        currentUser.uid
+      );
 
       success('Service request converted to job successfully!');
       

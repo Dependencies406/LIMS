@@ -1,22 +1,68 @@
 /**
  * Equipment File Service
  * Handles file uploads and management for equipment attachments
- * 
- * Files are scoped to: jobs/{jobId}/equipment/{equipmentIndex}/attachments
- * - Metadata stored in Firestore
+ *
+ * Files are scoped to: jobs/{jobId}/equipment/{equipmentId}/attachments
+ * - Metadata stored in Firestore, on the job's item with that stable id
  * - Actual files stored in Firebase Storage
+ *
+ * Phase 46D: items are found by their stable `id` (ADR-002 Phase 2), never by
+ * position. The form's row number and the saved array's index differ whenever
+ * rows were added, removed or reordered and not saved yet, or a blank row was
+ * dropped on save — and a file then landed on the wrong instrument. Files
+ * uploaded before this phase keep the storagePath they were stored under
+ * (jobs/{jobId}/equipment/{index}/attachments/…); delete uses that stored path.
  */
 
 import { storage, db } from './firebase';
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
-import { doc, updateDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import type { EquipmentAttachment, Equipment } from '../types';
 
+/** Thrown when the job has no item with the given id — it exists only in the open form. */
+export const ITEM_NOT_SAVED_MESSAGE = 'This item is not saved yet. Save the job first to attach files.';
+
 /**
- * Storage path pattern: jobs/{jobId}/equipment/{equipmentIndex}/attachments/{fileName}
+ * Storage path pattern: jobs/{jobId}/equipment/{equipmentId}/attachments/{fileName}
  */
-const getStoragePath = (jobId: string, equipmentIndex: number, fileName: string): string => {
-  return `jobs/${jobId}/equipment/${equipmentIndex}/attachments/${fileName}`;
+const getStoragePath = (jobId: string, equipmentId: string, fileName: string): string => {
+  return `jobs/${jobId}/equipment/${equipmentId}/attachments/${fileName}`;
+};
+
+/**
+ * Change one item's file list in a single transaction: read the job, find the
+ * item by id, write the array back. Reading inside the transaction means a
+ * change made meanwhile (another upload, or a save of the job form) is never
+ * overwritten with an older copy of the array.
+ */
+const updateItemAttachments = async (
+  jobId: string,
+  equipmentId: string,
+  change: (attachments: EquipmentAttachment[]) => EquipmentAttachment[],
+  alsoWrite: Record<string, unknown> = {}
+): Promise<void> => {
+  if (!equipmentId) throw new Error(ITEM_NOT_SAVED_MESSAGE);
+  const jobRef = doc(db, 'jobs', jobId);
+  await runTransaction(db, async (transaction) => {
+    const jobDoc = await transaction.get(jobRef);
+    if (!jobDoc.exists()) {
+      throw new Error('Job not found');
+    }
+
+    const equipment: Equipment[] = jobDoc.data().equipment || [];
+    const index = equipment.findIndex((eq) => eq.id === equipmentId);
+    if (index === -1) {
+      throw new Error(ITEM_NOT_SAVED_MESSAGE);
+    }
+
+    // Note: Firestore doesn't support nested arrayUnion, so we need to update the entire equipment array
+    const updatedEquipment = [...equipment];
+    updatedEquipment[index] = {
+      ...updatedEquipment[index],
+      attachments: change(updatedEquipment[index].attachments || []),
+    };
+    transaction.update(jobRef, { equipment: updatedEquipment, ...alsoWrite });
+  });
 };
 
 /**
@@ -24,20 +70,22 @@ const getStoragePath = (jobId: string, equipmentIndex: number, fileName: string)
  */
 export const uploadEquipmentFile = async (
   jobId: string,
-  equipmentIndex: number,
+  equipmentId: string,
   file: File,
   uploadedBy: string,
   onProgress?: (progress: number) => void
 ): Promise<EquipmentAttachment> => {
+  // Refuse before uploading anything: an item without an id was never saved.
+  if (!equipmentId) throw new Error(ITEM_NOT_SAVED_MESSAGE);
   try {
     // Generate unique filename with timestamp
     const timestamp = Date.now();
     // Removed unused variable: fileExtension
     const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
     const fileName = `${timestamp}_${sanitizedFileName}`;
-    
+
     // Create storage reference
-    const storagePath = getStoragePath(jobId, equipmentIndex, fileName);
+    const storagePath = getStoragePath(jobId, equipmentId, fileName);
     const storageReference = ref(storage, storagePath);
     
     // Upload file to Firebase Storage with progress tracking
@@ -77,38 +125,23 @@ export const uploadEquipmentFile = async (
               uploadedAt: new Date(),
             };
             
-            // Save metadata to Firestore
-            // Note: Firestore doesn't support nested arrayUnion, so we need to update the entire equipment array
-            const jobRef = doc(db, 'jobs', jobId);
-            const jobDoc = await getDoc(jobRef);
-            
-            if (!jobDoc.exists()) {
-              throw new Error('Job not found');
+            // Save metadata to Firestore, on the item with this id
+            try {
+              await updateItemAttachments(
+                jobId,
+                equipmentId,
+                (attachments) => [...attachments, attachment],
+                { updatedAt: serverTimestamp() }
+              );
+            } catch (recordError) {
+              // The file is in Storage but no item lists it: remove it again
+              // rather than leave an orphan nobody can see or delete.
+              await deleteObject(storageReference).catch((cleanupError) =>
+                console.warn('Could not remove the uploaded file after a failed save:', cleanupError)
+              );
+              throw recordError;
             }
-            
-            const jobData = jobDoc.data();
-            const equipment: Equipment[] = jobData.equipment || [];
-            
-            // Ensure equipment at index exists
-            if (!equipment[equipmentIndex]) {
-              throw new Error(`Equipment at index ${equipmentIndex} not found`);
-            }
-            
-            // Add attachment to equipment item
-            const updatedEquipment = [...equipment];
-            updatedEquipment[equipmentIndex] = {
-              ...updatedEquipment[equipmentIndex],
-              attachments: [
-                ...(updatedEquipment[equipmentIndex].attachments || []),
-                attachment
-              ]
-            };
-            
-            await updateDoc(jobRef, {
-              equipment: updatedEquipment,
-              updatedAt: serverTimestamp(),
-            });
-            
+
             resolve(attachment);
           } catch (error) {
             reject(error);
@@ -124,54 +157,40 @@ export const uploadEquipmentFile = async (
 
 /**
  * Delete an equipment file (removes from both Storage and Firestore)
+ *
+ * The item's list is changed first and the Storage object deleted after. In
+ * the other order, a failure between the two left the item pointing at a
+ * deleted file — and a file already missing from Storage could never be
+ * removed from the list at all.
  */
 export const deleteEquipmentFile = async (
   jobId: string,
-  equipmentIndex: number,
+  equipmentId: string,
   attachment: EquipmentAttachment,
   _deletedBy: string
 ): Promise<void> => {
   try {
     // Check if user has permission (uploader or admin)
     // Note: Admin check should be done in the component before calling this
-    
-    // Delete from Firebase Storage
-    const storageReference = ref(storage, attachment.storagePath);
-    await deleteObject(storageReference);
-    
-    // Remove metadata from Firestore
-    // Note: Firestore doesn't support nested arrayRemove, so we need to update the entire equipment array
-    const jobRef = doc(db, 'jobs', jobId);
-    const jobDoc = await getDoc(jobRef);
-    
-    if (!jobDoc.exists()) {
-      throw new Error('Job not found');
-    }
-    
-    const jobData = jobDoc.data();
-    const equipment: Equipment[] = jobData.equipment || [];
-    
-    // Ensure equipment at index exists
-    if (!equipment[equipmentIndex]) {
-      throw new Error(`Equipment at index ${equipmentIndex} not found`);
-    }
-    
-    // Remove attachment from equipment item
-    const updatedEquipment = [...equipment];
-    updatedEquipment[equipmentIndex] = {
-      ...updatedEquipment[equipmentIndex],
-      attachments: (updatedEquipment[equipmentIndex].attachments || []).filter(
-        (att) => att.id !== attachment.id
-      )
-    };
-    
-    await updateDoc(jobRef, {
-      equipment: updatedEquipment,
-      updatedAt: serverTimestamp(),
-    });
+
+    // Remove metadata from Firestore, on the item with this id
+    await updateItemAttachments(
+      jobId,
+      equipmentId,
+      (attachments) => attachments.filter((att) => att.id !== attachment.id),
+      { updatedAt: serverTimestamp() }
+    );
   } catch (error) {
     console.error('Error deleting equipment file:', error);
     throw new Error(`Failed to delete file: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  // Delete from Firebase Storage, at the path the file was stored under. The
+  // job no longer lists it, so a failure here leaves only an unseen orphan.
+  try {
+    await deleteObject(ref(storage, attachment.storagePath));
+  } catch (error) {
+    console.warn('File removed from the item, but deleting it from Storage failed:', error);
   }
 };
 
@@ -180,23 +199,13 @@ export const deleteEquipmentFile = async (
  */
 export const renameEquipmentFile = async (
   jobId: string,
-  equipmentIndex: number,
+  equipmentId: string,
   attachmentId: string,
   newName: string
 ): Promise<void> => {
-  const jobRef = doc(db, 'jobs', jobId);
-  const jobDoc = await getDoc(jobRef);
-  if (!jobDoc.exists()) throw new Error('Job not found');
-  const equipment: Equipment[] = jobDoc.data().equipment || [];
-  if (!equipment[equipmentIndex]) throw new Error(`Equipment at index ${equipmentIndex} not found`);
-  const updatedEquipment = [...equipment];
-  updatedEquipment[equipmentIndex] = {
-    ...updatedEquipment[equipmentIndex],
-    attachments: (updatedEquipment[equipmentIndex].attachments || []).map((a) =>
-      a.id === attachmentId ? { ...a, fileName: newName.trim() } : a
-    ),
-  };
-  await updateDoc(jobRef, { equipment: updatedEquipment });
+  await updateItemAttachments(jobId, equipmentId, (attachments) =>
+    attachments.map((a) => (a.id === attachmentId ? { ...a, fileName: newName.trim() } : a))
+  );
 };
 
 /**

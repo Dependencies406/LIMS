@@ -394,7 +394,7 @@ export function toStandardSnapshot(
 // mistake; none of them prevents recording or committing.
 
 export interface StandardWarning {
-  kind: 'range' | 'due-date' | 'unit' | 'missing-constant';
+  kind: 'range' | 'due-date' | 'unit' | 'missing-constant' | 'status';
   message: string;
 }
 

@@ -1,6 +1,13 @@
-import { db, doc, getDoc, setDoc, updateDoc } from './firebase';
+import { db, doc, getDoc, setDoc } from './firebase';
 import type { JobIdSettings } from '../types';
 
+/**
+ * Job numbers are issued by the `allocateJobNumber` Cloud Function (Phase 46C,
+ * see ./jobNumberService). This file only READS `system/jobIdSettings` — to
+ * preview the next number and to show the settings — except for
+ * `saveJobIdSettings`, the admin's Settings screen. Only admins may write
+ * `system/*`, so any other write from here failed for everyone else.
+ */
 const JOB_ID_SETTINGS_DOC = 'system/jobIdSettings';
 
 // Default settings
@@ -13,35 +20,27 @@ export const DEFAULT_JOB_ID_SETTINGS: JobIdSettings = {
 };
 
 /**
- * Load job ID settings from Firestore
+ * The settings as they apply today: with yearly reset on, a new year starts
+ * again at 1. In memory only — the server saves the rollover when it issues
+ * the first number of the year.
+ */
+const withYearRollover = (settings: JobIdSettings): JobIdSettings => {
+  const currentYear = new Date().getFullYear();
+  if (settings.yearlyReset && settings.currentYear !== currentYear) {
+    return { ...settings, currentYear, currentSequence: 1 };
+  }
+  return settings;
+};
+
+/**
+ * Load job ID settings from Firestore. Read-only: the defaults are returned
+ * (not saved) when the document is missing.
  */
 export const loadJobIdSettings = async (): Promise<JobIdSettings> => {
   try {
-    const docRef = doc(db, JOB_ID_SETTINGS_DOC);
-    const docSnap = await getDoc(docRef);
-    
-    if (docSnap.exists()) {
-      const data = docSnap.data() as JobIdSettings;
-      
-      // Check if year has changed and yearly reset is enabled
-      const currentYear = new Date().getFullYear();
-      if (data.yearlyReset && data.currentYear !== currentYear) {
-        // Reset sequence for new year
-        const updatedSettings = {
-          ...data,
-          currentYear,
-          currentSequence: 1
-        };
-        await setDoc(docRef, updatedSettings);
-        return updatedSettings;
-      }
-      
-      return data;
-    } else {
-      // Initialize with default settings
-      await setDoc(docRef, DEFAULT_JOB_ID_SETTINGS);
-      return DEFAULT_JOB_ID_SETTINGS;
-    }
+    const docSnap = await getDoc(doc(db, JOB_ID_SETTINGS_DOC));
+    if (!docSnap.exists()) return DEFAULT_JOB_ID_SETTINGS;
+    return withYearRollover(docSnap.data() as JobIdSettings);
   } catch (error) {
     console.error('Error loading job ID settings:', error);
     return DEFAULT_JOB_ID_SETTINGS;
@@ -62,79 +61,33 @@ export const saveJobIdSettings = async (settings: JobIdSettings): Promise<void> 
 };
 
 /**
- * Get the next job ID without incrementing the sequence in database
- * Shows what the NEXT job will be numbered as (current sequence + 1)
- * Used when opening the create job modal to preview the ID
+ * Preview the number the next new job is likely to get. Read-only: it never
+ * writes, and it does not reserve anything.
+ *
+ * The New Job form shows this. The real number is issued by the server when
+ * the job is saved (./jobNumberService); it is this one unless someone else
+ * took it first. `currentSequence` is the NEXT number to use.
+ *
+ * Returns '' when the settings document is missing or cannot be read — never
+ * a made-up number.
  */
 export const getNextJobId = async (): Promise<string> => {
   try {
-    const docRef = doc(db, JOB_ID_SETTINGS_DOC);
-    const docSnap = await getDoc(docRef);
-    
-    let settings: JobIdSettings;
-    
-    if (docSnap.exists()) {
-      settings = docSnap.data() as JobIdSettings;
-      
-      // Check if year has changed and yearly reset is enabled
-      const currentYear = new Date().getFullYear();
-      if (settings.yearlyReset && settings.currentYear !== currentYear) {
-        settings = {
-          ...settings,
-          currentYear,
-          currentSequence: 1
-        };
-        // Update year in Firestore but don't increment sequence yet
-        await updateDoc(docRef, { currentYear, currentSequence: 1 });
-      }
-    } else {
-      // Initialize with default settings
-      settings = { ...DEFAULT_JOB_ID_SETTINGS };
-      await setDoc(docRef, settings);
-    }
-    
-    // Generate job ID for the NEXT job (current sequence represents the next job to be created)
-    // The sequence in the database always points to the next available number
-    const jobId = formatJobId(settings);
-    
-    return jobId;
+    const docSnap = await getDoc(doc(db, JOB_ID_SETTINGS_DOC));
+    if (!docSnap.exists()) return '';
+    return formatJobId(withYearRollover(docSnap.data() as JobIdSettings));
   } catch (error) {
     console.error('Error getting job ID:', error);
-    // Fallback to timestamp-based ID
-    const today = new Date();
-    const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
-    const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
-    return `JOB-${dateStr}-${randomStr}`;
+    return '';
   }
 };
 
 /**
- * Increment the job ID sequence after successfully saving a job
- * Called after job is saved to database
- */
-export const incrementJobIdSequence = async (): Promise<void> => {
-  try {
-    const docRef = doc(db, JOB_ID_SETTINGS_DOC);
-    const docSnap = await getDoc(docRef);
-    
-    if (docSnap.exists()) {
-      const settings = docSnap.data() as JobIdSettings;
-      const nextSequence = settings.currentSequence + 1;
-      
-      // Only increment if sequence is within valid range
-      if (nextSequence <= 999) {
-        await updateDoc(docRef, { currentSequence: nextSequence });
-      } else {
-        console.warn('Job ID sequence has reached maximum (999). Consider yearly reset or manual adjustment.');
-      }
-    }
-  } catch (error) {
-    console.error('Error incrementing job ID sequence:', error);
-    throw error;
-  }
-};
-
-/**
+ * ⚠️ TWIN IMPLEMENTATION — DO NOT EDIT ONE WITHOUT THE OTHER ⚠️
+ * Twin: `formatJobNumber` in `functions/src/jobNumberMath.ts`, which formats
+ * the numbers the server issues. src/services/__tests__/jobNumberMath.test.ts
+ * checks that the two agree.
+ *
  * Format job ID from settings
  * Format: [ORG]-[TYPE]-[YY][XXX]
  * Example: CPN-CAL-25001

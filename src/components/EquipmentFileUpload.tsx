@@ -18,7 +18,8 @@ import { FilePreviewModal } from './FilePreviewModal';
 
 export interface EquipmentFileUploadProps {
   jobId: string;
-  equipmentIndex: number;
+  /** Stable id of the item (ADR-002 Phase 2) — files follow the item, not its row number. */
+  equipmentId: string;
   equipment: Equipment;
   isReadOnly?: boolean;
   onFileUploaded?: () => void;
@@ -29,7 +30,7 @@ export interface EquipmentFileUploadProps {
 
 export const EquipmentFileUpload: React.FC<EquipmentFileUploadProps> = ({
   jobId,
-  equipmentIndex,
+  equipmentId,
   equipment,
   isReadOnly = false,
   onFileUploaded,
@@ -79,7 +80,7 @@ export const EquipmentFileUpload: React.FC<EquipmentFileUploadProps> = ({
       // Upload file with progress tracking
       await uploadEquipmentFile(
         jobId,
-        equipmentIndex,
+        equipmentId,
         file,
         currentUser.uid,
         (progress) => setUploadProgress(progress)
@@ -96,7 +97,7 @@ export const EquipmentFileUpload: React.FC<EquipmentFileUploadProps> = ({
         fileInputRef.current.value = '';
       }
     }
-  }, [jobId, equipmentIndex, currentUser, isReadOnly, showError, success, onFileUploaded]);
+  }, [jobId, equipmentId, currentUser, isReadOnly, showError, success, onFileUploaded]);
 
   const handleDelete = useCallback(async (attachment: EquipmentAttachment) => {
     if (isReadOnly) {
@@ -120,7 +121,7 @@ export const EquipmentFileUpload: React.FC<EquipmentFileUploadProps> = ({
 
     try {
       setDeletingId(attachment.id);
-      await deleteEquipmentFile(jobId, equipmentIndex, attachment, currentUser.uid);
+      await deleteEquipmentFile(jobId, equipmentId, attachment, currentUser.uid);
       success(`File "${attachment.fileName}" deleted successfully`);
       onFileDeleted?.();
     } catch (err) {
@@ -128,7 +129,7 @@ export const EquipmentFileUpload: React.FC<EquipmentFileUploadProps> = ({
     } finally {
       setDeletingId(null);
     }
-  }, [jobId, equipmentIndex, currentUser, isAdmin, isReadOnly, showError, success, onFileDeleted]);
+  }, [jobId, equipmentId, currentUser, isAdmin, isReadOnly, showError, success, onFileDeleted]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -179,7 +180,7 @@ export const EquipmentFileUpload: React.FC<EquipmentFileUploadProps> = ({
     if (!trimmed || trimmed === att.fileName) { cancelRename(); return; }
     setRenameSaving(true);
     try {
-      await renameEquipmentFile(jobId, equipmentIndex, att.id, trimmed);
+      await renameEquipmentFile(jobId, equipmentId, att.id, trimmed);
       onFileUploaded?.();
       cancelRename();
     } catch {

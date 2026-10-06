@@ -11,7 +11,8 @@ import {
   query,
   orderBy,
   serverTimestamp,
-  onSnapshot
+  onSnapshot,
+  runTransaction
 } from './firebase';
 import { deleteJob as deleteJobLifecycle } from './firestoreDeletionService';
 
@@ -57,6 +58,38 @@ export interface JobInput {
   parentJobId?: string;
   isDeleted?: boolean;
 }
+
+/** Shown when a new job has no equipment row with a name or a model. */
+export const JOB_EQUIPMENT_REQUIRED_MESSAGE = 'At least one equipment entry is required';
+
+/** The equipment rows a new job keeps: those with a name or a model. */
+export function namedEquipmentRows(equipment: JobInput['equipment']): JobInput['equipment'] {
+  return equipment.filter((eq) => eq.name || eq.model);
+}
+
+/**
+ * The document written for a new job, shared by `createJob` and
+ * `createJobFromServiceRequest`: blank equipment rows dropped (and an error if
+ * none remain), undefined values removed, timestamps and `createdBy` added.
+ */
+function prepareNewJobData(data: JobInput, userId: string) {
+  const validEquipment = namedEquipmentRows(data.equipment);
+
+  if (validEquipment.length === 0) {
+    throw new Error(JOB_EQUIPMENT_REQUIRED_MESSAGE);
+  }
+
+  return removeUndefinedForFirestore({
+    ...data,
+    equipment: validEquipment,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    createdBy: userId,
+  });
+}
+
+/** Thrown by `createJobFromServiceRequest` when the request is no longer Pending. */
+export const REQUEST_NOT_PENDING_MESSAGE = 'This request has already been converted or cancelled.';
 
 /**
  * Service for managing job-related operations
@@ -163,22 +196,7 @@ export const jobService = {
    */
   async createJob(data: JobInput, userId: string): Promise<string> {
     try {
-      // Filter out empty equipment entries
-      const validEquipment = data.equipment.filter(
-        (eq) => eq.name || eq.model
-      );
-
-      if (validEquipment.length === 0) {
-        throw new Error('At least one equipment entry is required');
-      }
-
-      const jobData = removeUndefinedForFirestore({
-        ...data,
-        equipment: validEquipment,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        createdBy: userId,
-      });
+      const jobData = prepareNewJobData(data, userId);
 
       const newJobId = `job-${Date.now()}`;
       await setDoc(doc(db, 'jobs', newJobId), jobData);
@@ -186,6 +204,49 @@ export const jobService = {
       return newJobId;
     } catch (error) {
       console.error('Error creating job:', error);
+      throw error;
+    }
+  },
+
+  /**
+   * Convert a service request into a new job — at most once (Phase 46C).
+   *
+   * One transaction reads the request, creates the job and marks the request
+   * Converted. If the request is missing or no longer Pending (someone
+   * converted or cancelled it, or this same conversion already went through),
+   * nothing is written and the error says so. Before this, the job was created
+   * first and the request updated afterwards, so a failure in between left the
+   * request Pending and a second press created a second job.
+   *
+   * `data.jobId` must already be issued (jobNumberService.allocateJobNumber).
+   *
+   * @returns The new job's document ID
+   */
+  async createJobFromServiceRequest(requestId: string, data: JobInput, userId: string): Promise<string> {
+    try {
+      const jobData = prepareNewJobData(data, userId);
+
+      const newJobId = `job-${Date.now()}`;
+      const requestRef = doc(db, 'serviceRequests', requestId);
+      const jobRef = doc(db, 'jobs', newJobId);
+
+      await runTransaction(db, async (transaction) => {
+        const requestSnap = await transaction.get(requestRef);
+        if (!requestSnap.exists() || requestSnap.data().status !== 'Pending') {
+          throw new Error(REQUEST_NOT_PENDING_MESSAGE);
+        }
+
+        transaction.set(jobRef, jobData as Record<string, unknown>);
+        transaction.update(requestRef, {
+          status: 'Converted',
+          convertedToJobId: newJobId,
+          updatedAt: serverTimestamp(),
+        });
+      });
+
+      return newJobId;
+    } catch (error) {
+      console.error('Error converting service request to job:', error);
       throw error;
     }
   },
@@ -262,7 +323,8 @@ export const jobService = {
       (job) =>
         job.jobId.toLowerCase().includes(term) ||
         job.title.toLowerCase().includes(term) ||
-        job.customerCode.toLowerCase().includes(term)
+        job.customerCode.toLowerCase().includes(term) ||
+        (job.customerName || '').toLowerCase().includes(term)
     );
   },
 
