@@ -310,8 +310,12 @@ export interface TemplateConstantTraceNode extends TraceNodeCommon {
 }
 
 /**
- * A record-level value — in practice `REPORT_TO_N`, the certificate's
- * reporting unit (ADR-014 D5).
+ * A record-level value — `REPORT_TO_N`, the certificate's reporting unit
+ * (ADR-014 D5), `UUC_RES` / `UUC_TO_N`, the unit under calibration's
+ * resolution and unit from the Job item (Phase 49B), `REC_<id>`, a
+ * record-input checkbox (Phase 49D), `DIR_IS_<id>`, which direction is
+ * being evaluated (Phase 49F), or `DIR_IN_<id>`, a value typed once for that
+ * direction (Phase 49G2).
  *
  * A column's unit label is deliberately NOT reachable here: ADR-014 D5 makes
  * it non-negotiable that no evaluation path reads `unit`/`unitChoices`/
@@ -452,6 +456,9 @@ function leafFor(
     case 'env':
       return { ...base, provenance: 'environment', round: roundOf(name) };
     case 'report':
+    case 'uuc':
+    case 'rec':
+    case 'dir':
       return { ...base, provenance: 'record-scalar' };
     case 'std':
       return {
@@ -507,11 +514,17 @@ function failedLeaf(name: string, error: TraceError, options: TraceOptions): Tra
     ? 'env'
     : name.startsWith('REPORT_')
       ? 'report'
-      : name.startsWith('STD_')
-        ? 'std'
-        : name.startsWith('SUMMARY_')
-          ? 'summary'
-          : 'row-column';
+      : name.startsWith('UUC_')
+        ? 'uuc'
+        : name.startsWith('REC_')
+          ? 'rec'
+          : name.startsWith('DIR_IS_') || name.startsWith('DIR_IN_')
+            ? 'dir'
+            : name.startsWith('STD_')
+              ? 'std'
+              : name.startsWith('SUMMARY_')
+                ? 'summary'
+                : 'row-column';
   return leafFor(name, source, null, error, options);
 }
 

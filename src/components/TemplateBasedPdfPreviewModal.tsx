@@ -27,6 +27,44 @@ function jobRevisionMs(j: Job): number {
   return new Date(u as string | number).getTime();
 }
 
+/**
+ * True when the template prints ONE instrument (Phase 48C): a field of the
+ * chosen item (`equipment.<field>`, `equipment[N].<field>`) or its certificate
+ * number / date. `equipment.list` and `equipment.count` cover the whole job.
+ * Elements are read the way the renderer reads them: the pages when there are
+ * any, otherwise the template's own elements.
+ */
+export function templateUsesSingleEquipmentFields(template: PdfTemplate): boolean {
+  const elements =
+    template.pages && template.pages.length > 0
+      ? template.pages.flatMap((p) => p.elements || [])
+      : template.elements || [];
+  return elements.some((el) => {
+    const key = (el as { dataSource?: { key?: unknown } }).dataSource?.key;
+    if (typeof key !== 'string') return false;
+    if (key === 'equipment.list' || key === 'equipment.count') return false;
+    return (
+      key.startsWith('equipment.') ||
+      key.startsWith('equipment[') ||
+      key === 'certificate.number' ||
+      key === 'certificate.date'
+    );
+  });
+}
+
+/** "Item N – <name> (S/N <serialNumber>)", leaving out the empty parts. */
+function instrumentOptionLabel(eq: { name?: unknown; serialNumber?: unknown } | undefined, index: number): string {
+  const name = String(eq?.name ?? '').trim();
+  const serial = String(eq?.serialNumber ?? '').trim();
+  return [`Item ${index + 1}`, name && `– ${name}`, serial && `(S/N ${serial})`].filter(Boolean).join(' ');
+}
+
+/** The render error's own message, for the error block (Phase 48C). */
+function renderErrorMessage(err: unknown): string {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return message.trim() || 'The PDF could not be generated.';
+}
+
 interface TemplateBasedPdfPreviewModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -57,6 +95,13 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
    * before the auto-fetch completes, which would cause it to flash open and close.
    */
   const [isLoadingDefaultTemplate, setIsLoadingDefaultTemplate] = useState(false);
+  /**
+   * The instrument chosen in the "Instrument" select (Phase 48C). Starts as the
+   * `selectedEquipmentIndex` prop; undefined means none was chosen.
+   */
+  const [chosenEquipmentIndex, setChosenEquipmentIndex] = useState<number | undefined>(selectedEquipmentIndex);
+  /** Why the last render failed, shown with Retry (Phase 48C). */
+  const [renderError, setRenderError] = useState<string | null>(null);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   /** Stable ref to handleTemplateSelect so the "open" effect doesn't need it as a dep */
   const handleTemplateSelectRef = React.useRef<((tpl: PdfTemplate) => Promise<void>) | null>(null);
@@ -79,6 +124,34 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
     selectTemplate,
     reset,
   } = useTemplatePdfGeneration();
+
+  const equipmentCount = job.equipment?.length ?? 0;
+  /** The select is offered for a one-per-instrument template on a job with 2+ instruments. */
+  const offersInstrumentChoice = (template: PdfTemplate | null): boolean =>
+    !!template && equipmentCount > 1 && templateUsesSingleEquipmentFields(template);
+  /**
+   * The index the template is rendered for. With the select shown it is the
+   * chosen item (item 1 until one is chosen); otherwise the prop, as before.
+   */
+  const equipmentIndexFor = (template: PdfTemplate | null): number | undefined =>
+    offersInstrumentChoice(template) ? chosenEquipmentIndex ?? 0 : chosenEquipmentIndex;
+  const showInstrumentSelect = offersInstrumentChoice(selectedTemplate);
+  const effectiveEquipmentIndex = equipmentIndexFor(selectedTemplate);
+
+  /**
+   * Drops the shown preview so the next one is generated for the template and
+   * instrument now chosen (Phase 48C). The epoch bump keeps a render still in
+   * flight for the old choice from being shown.
+   */
+  const discardPreview = () => {
+    previewGenerationEpochRef.current += 1;
+    validationCacheRef.current = null;
+    setRenderError(null);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  };
 
   // When modal opens: if there's a linked template ID, auto-load it; otherwise show the selector
   useEffect(() => {
@@ -122,12 +195,15 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
       setShowTemplateSelector(false);
       setShowMissingDataWarning(false);
       setIsLoadingDefaultTemplate(false);
+      setRenderError(null);
+      // Back to the initial instrument (item 1 unless the prop names another).
+      setChosenEquipmentIndex(selectedEquipmentIndex);
       setPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
       });
     }
-  }, [isOpen, reset]);
+  }, [isOpen, reset, selectedEquipmentIndex]);
 
   // Cleanup blob URL on unmount
   useEffect(() => {
@@ -139,7 +215,10 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
   }, [previewUrl]);
 
   const handleTemplateSelect = async (template: PdfTemplate) => {
+    // A different template: the preview and Download must not keep the old one (Phase 48C).
+    discardPreview();
     selectTemplate(template);
+    const equipmentIndex = equipmentIndexFor(template);
 
     // Notify parent so it can persist the template choice on the job
     if (template.id && onTemplateSelected) {
@@ -149,13 +228,13 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
     // Check for missing data with the selected template
     // Prepare job data with company info from settings for accurate validation
     const jobData = await pdfTemplateRenderer.prepareJobDataForPdf(job);
-    // Pass selectedEquipmentIndex for context-aware validation
-    const missing = pdfDataResolver.validateTemplate(template, jobData, selectedEquipmentIndex);
+    // Pass the instrument's index for context-aware validation
+    const missing = pdfDataResolver.validateTemplate(template, jobData, equipmentIndex);
     const tid = template.id ?? template.name;
     validationCacheRef.current = {
       jobId: job.id,
       templateId: tid,
-      equipmentIndex: selectedEquipmentIndex,
+      equipmentIndex,
       jobUpdatedAtMs: jobRevisionMs(job),
       missing,
     };
@@ -175,16 +254,17 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
   // Always keep ref pointing to the latest version (read by the "open" effect)
   handleTemplateSelectRef.current = handleTemplateSelect;
 
+  /** The PDF, or why it failed (Phase 48C: the reason is shown, not only logged). */
   const generateAndShowPreview = useCallback(
-    async (continueWithNA: boolean): Promise<Blob | null> => {
+    async (continueWithNA: boolean): Promise<{ blob: Blob | null; error: string | null }> => {
       if (!selectedTemplate) {
-        return null;
+        return { blob: null, error: null };
       }
 
       const key = buildPdfPreviewFlightKey(
         job.id,
         selectedTemplate.id ?? selectedTemplate.name,
-        selectedEquipmentIndex,
+        effectiveEquipmentIndex,
         continueWithNA
       );
 
@@ -193,19 +273,19 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
           const result = await pdfTemplateRenderer.renderTemplate(selectedTemplate, job, {
             showMissingDataAsNA: continueWithNA,
             missingDataLabel: '-',
-            selectedEquipmentIndex,
+            selectedEquipmentIndex: effectiveEquipmentIndex,
           });
 
           const pdfBlob = result.pdf.output('blob') as Blob;
           setLocalMissingData(result.missingData);
-          return pdfBlob;
+          return { blob: pdfBlob, error: null };
         } catch (err) {
           console.error('[PDF Preview] Error generating PDF:', err);
-          return null;
+          return { blob: null, error: renderErrorMessage(err) };
         }
       });
     },
-    [selectedTemplate, job, selectedEquipmentIndex]
+    [selectedTemplate, job, effectiveEquipmentIndex]
   );
 
   const handleGeneratePreview = useCallback(
@@ -215,6 +295,7 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
         return;
       }
 
+      setRenderError(null);
       const tid = selectedTemplate.id ?? selectedTemplate.name;
       const rev = jobRevisionMs(job);
 
@@ -225,17 +306,17 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
         cache &&
         cache.jobId === job.id &&
         cache.templateId === tid &&
-        cache.equipmentIndex === selectedEquipmentIndex &&
+        cache.equipmentIndex === effectiveEquipmentIndex &&
         cache.jobUpdatedAtMs === rev
       ) {
         missing = cache.missing;
       } else {
         const jobData = await pdfTemplateRenderer.prepareJobDataForPdf(job);
-        missing = pdfDataResolver.validateTemplate(selectedTemplate, jobData, selectedEquipmentIndex);
+        missing = pdfDataResolver.validateTemplate(selectedTemplate, jobData, effectiveEquipmentIndex);
         validationCacheRef.current = {
           jobId: job.id,
           templateId: tid,
-          equipmentIndex: selectedEquipmentIndex,
+          equipmentIndex: effectiveEquipmentIndex,
           jobUpdatedAtMs: rev,
           missing,
         };
@@ -248,7 +329,7 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
         return;
       }
 
-      const pdfBlob = await generateAndShowPreview(false);
+      const { blob: pdfBlob, error: failure } = await generateAndShowPreview(false);
 
       if (
         options?.generationEpoch !== undefined &&
@@ -262,9 +343,11 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
           if (prev) URL.revokeObjectURL(prev);
           return URL.createObjectURL(pdfBlob);
         });
+      } else if (failure) {
+        setRenderError(failure);
       }
     },
-    [selectedTemplate, job, selectedEquipmentIndex, generateAndShowPreview]
+    [selectedTemplate, job, effectiveEquipmentIndex, generateAndShowPreview]
   );
 
   /**
@@ -279,7 +362,9 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
       previewUrl ||
       isGenerating ||
       showTemplateSelector ||
-      showMissingDataWarning;
+      showMissingDataWarning ||
+      // A failed render waits for Retry, or for another template or instrument.
+      renderError;
 
     if (shouldSkip) return;
 
@@ -292,12 +377,14 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
     isGenerating,
     showTemplateSelector,
     showMissingDataWarning,
+    renderError,
     handleGeneratePreview,
   ]);
 
   const handleContinueWithNA = async () => {
     const epoch = ++previewGenerationEpochRef.current;
-    const pdfBlob = await generateAndShowPreview(true);
+    setRenderError(null);
+    const { blob: pdfBlob, error: failure } = await generateAndShowPreview(true);
 
     if (epoch !== previewGenerationEpochRef.current) {
       return;
@@ -313,14 +400,38 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
         if (prev) URL.revokeObjectURL(prev);
         return URL.createObjectURL(pdfBlob);
       });
+    } else if (failure) {
+      setRenderError(failure);
     }
+  };
+
+  /**
+   * Retry. After a failed render, clearing the error lets the auto-generation
+   * effect render again (with fresh validation) — calling handleGeneratePreview
+   * here as well would race it.
+   */
+  const handleRetry = () => {
+    if (renderError && !previewUrl) {
+      validationCacheRef.current = null;
+      setRenderError(null);
+      return;
+    }
+    void handleGeneratePreview({ forceRevalidate: true });
+  };
+
+  /** Another instrument: discard this preview; a new one is generated for it. */
+  const handleInstrumentChange = (index: number) => {
+    if (index === effectiveEquipmentIndex) return;
+    discardPreview();
+    setChosenEquipmentIndex(index);
   };
 
   const handleDownload = () => {
     if (previewUrl) {
       const a = document.createElement('a');
       a.href = previewUrl;
-      a.download = `job-${job.jobId}-${new Date().toISOString().split('T')[0]}.pdf`;
+      const itemSuffix = showInstrumentSelect ? `-item${(effectiveEquipmentIndex ?? 0) + 1}` : '';
+      a.download = `job-${job.jobId}-${new Date().toISOString().split('T')[0]}${itemSuffix}.pdf`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -357,6 +468,9 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
     onClose();
   };
 
+  /** The hook's error, or why this preview's render failed. */
+  const shownError = renderError || error;
+
   return (
     <>
       <Modal
@@ -379,14 +493,14 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
               </div>
             )}
 
-            {error && !isLoadingDefaultTemplate && (
+            {shownError && !isLoadingDefaultTemplate && (
               <div className="flex items-center justify-center h-full">
                 <div className="text-center">
                   <div className="text-red-600 mb-2">⚠️</div>
-                  <p className="text-red-600">{error}</p>
+                  <p className="text-red-600">{shownError}</p>
                   <Button
                     variant="primary"
-                    onClick={() => void handleGeneratePreview({ forceRevalidate: true })}
+                    onClick={handleRetry}
                     className="mt-4"
                   >
                     Retry
@@ -395,7 +509,7 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
               </div>
             )}
 
-            {!isGenerating && !isLoadingDefaultTemplate && !error && previewUrl && (
+            {!isGenerating && !isLoadingDefaultTemplate && !shownError && previewUrl && (
               <iframe
                 ref={iframeRef}
                 src={previewUrl}
@@ -404,7 +518,7 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
               />
             )}
 
-            {!isGenerating && !isLoadingDefaultTemplate && !error && !previewUrl && (
+            {!isGenerating && !isLoadingDefaultTemplate && !shownError && !previewUrl && (
               <div className="flex items-center justify-center h-full">
                 <div className="text-center">
                   <p className="text-gray-600 mb-4">No preview available</p>
@@ -429,6 +543,23 @@ export const TemplateBasedPdfPreviewModal: React.FC<TemplateBasedPdfPreviewModal
             </div>
             
             <div className="flex gap-2">
+              {showInstrumentSelect && (
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <span>Instrument</span>
+                  <select
+                    className="h-9 max-w-xs rounded-md border border-gray-300 bg-white px-2 text-sm"
+                    value={effectiveEquipmentIndex ?? 0}
+                    onChange={(e) => handleInstrumentChange(Number(e.target.value))}
+                    disabled={isGenerating || isLoadingDefaultTemplate}
+                  >
+                    {(job.equipment ?? []).map((eq, i) => (
+                      <option key={i} value={i}>
+                        {instrumentOptionLabel(eq, i)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <Button variant="secondary" onClick={handleClose}>
                 Close
               </Button>

@@ -26,9 +26,11 @@ import {
   trimDraftRows,
   reviewBlockedReason,
   approveBlockedReason,
+  unresolvedTextReason,
 } from '../services/calibrationRecordService';
+import { findUnresolvedMarkers, unresolvedMarker } from '../services/reportBlockText';
 import { recorderTemplateService } from '../services/recorderTemplateService';
-import { isEnvironmentComplete } from '../services/recordEnvironment';
+import { isEnvironmentComplete, keepRequiredRounds, requiredRoundIndexes } from '../services/recordEnvironment';
 import { findRecoverableDraft } from '../modules/recorder/hooks/useDraftAutosave';
 import { useDraftAutosave, mergeSaveState } from '../modules/recorder/hooks/useDraftAutosave';
 import { useLiveRecalculation } from '../modules/recorder/hooks/useLiveRecalculation';
@@ -42,11 +44,19 @@ import {
 import type { ComputedTraceNode, TraceStandardIdentity } from '../modules/recorder/formula';
 import { EnvironmentBlock } from '../modules/recorder/components/EnvironmentBlock';
 import { DraftRecoveryBanner } from '../modules/recorder/components/DraftRecoveryBanner';
+import { RecordInputsBlock } from '../modules/recorder/components/RecordInputsBlock';
 import { RecordSignOffModal } from '../modules/recorder/components/RecordSignOffModal';
 import { CreateRevisionDialog } from '../modules/recorder/components/CreateRevisionDialog';
 import { VoidRecordModal } from '../modules/recorder/components/VoidRecordModal';
 import { TemplateBasedRecordPdfGenerator } from '../components/TemplateBasedRecordPdfGenerator';
-import { findMissingConstantErrors, loadStandardOptions, optionsToStandardsById, type StandardOption } from '../services/referenceStandardOptions';
+import {
+  checkEquipmentWarnings,
+  findMissingConstantErrors,
+  loadStandardOptions,
+  optionsToStandardsById,
+  type StandardOption,
+} from '../services/referenceStandardOptions';
+import { equipmentControlService } from '../services/equipmentControlService';
 import {
   templateReferencesReportUnit,
   findColumnUnitReportUnitMismatches,
@@ -58,9 +68,15 @@ import {
 import { FORCE_UNITS } from '../services/forceUnits';
 import { unitConversionRuleService } from '../services/unitConversionRuleService';
 import { formatColumnValueForDisplay } from '../services/recordingGridDocument';
-import { environmentToEnvMap } from '../services/recordEnvironment';
+import { environmentToEnvMap, tickedCheckboxKey, enabledDirections } from '../services/recordEnvironment';
+import { recordCheckboxIds, directionIds } from '../services/recorderTemplateValidation';
+import {
+  DirectionPanel,
+  type DirectionPanelHandle,
+  type DirectionPatch,
+} from '../modules/recorder/components/DirectionPanel';
 import type { StandardWarning } from '../services/referenceStandardVariables';
-import type { CalibrationRecord, ConversionRule, DigitalSignature, Equipment, ForceUnit, RecorderTemplate, RoundEnvironment } from '../types';
+import type { CalibrationRecord, ConversionRule, DigitalSignature, Equipment, EquipmentRecord, ForceUnit, RecordDirectionData, RecorderTemplate, RoundEnvironment } from '../types';
 
 /** Does this template have a `standard` column at all? Most don't — skip the Firestore reads when it doesn't. */
 function templateUsesStandards(template: RecorderTemplate): boolean {
@@ -109,6 +125,51 @@ const STATUS_BADGE_CLASS: Record<CalibrationRecord['status'], string> = {
   voided: 'bg-red-100 text-red-700 border-red-300',
 };
 
+/** Phase 49F2: a direction with nothing in the map yet — one shared object, so a panel's `rows` keeps its identity. */
+const EMPTY_DIRECTION: RecordDirectionData = { rows: [] };
+
+/**
+ * Phase 50D2: one frozen certificate sentence, its block id in small grey
+ * before it and every `[unresolved: …]` marker bold red — never grey (ADR-017
+ * D7). Markers are found with reportBlockText's own helpers, so this screen
+ * recognises exactly what the Approve gate does. TestDataRecordPreview has
+ * the same lines (copied, as that file copies this page's grid).
+ */
+function CertificateTextLine({ blockId, text }: { blockId: string; text: string }) {
+  const parts: Array<{ text: string; marker: boolean }> = [];
+  let rest = text;
+  for (const expression of findUnresolvedMarkers(text)) {
+    const marker = unresolvedMarker(expression);
+    const at = rest.indexOf(marker);
+    if (at < 0) continue;
+    if (at > 0) parts.push({ text: rest.slice(0, at), marker: false });
+    parts.push({ text: marker, marker: true });
+    rest = rest.slice(at + marker.length);
+  }
+  if (rest) parts.push({ text: rest, marker: false });
+  return (
+    <p className="text-sm text-gray-900" data-testid="certificate-text-line">
+      <span className="font-mono text-[10px] text-gray-400 mr-2">{blockId}</span>
+      {parts.map((part, i) =>
+        part.marker ? (
+          <span key={i} className="text-red-700 font-semibold" data-testid="certificate-text-marker">{part.text}</span>
+        ) : (
+          <span key={i}>{part.text}</span>
+        ),
+      )}
+    </p>
+  );
+}
+
+/** Phase 50D2: a reportText map in the template's text-block order, then any other stored block. */
+function orderedReportText(template: RecorderTemplate, reportText: Record<string, string>): Array<[string, string]> {
+  const templateOrder = (template.reportBlocks ?? [])
+    .filter((block) => block.kind === 'text' && block.id in reportText)
+    .map((block) => block.id);
+  const others = Object.keys(reportText).filter((id) => !templateOrder.includes(id));
+  return [...templateOrder, ...others].map((id) => [id, reportText[id]]);
+}
+
 interface LoadedState {
   record: CalibrationRecord;
   template: RecorderTemplate;
@@ -148,6 +209,17 @@ export default function RecordEntryPage() {
   const gridRef = useRef<RecordingGridHandle>(null);
   const [rows, setRows] = useState<CalibrationRecord['rows']>([]);
   const [environment, setEnvironment] = useState<RoundEnvironment[]>([]);
+  // Phase 49F2: a template WITH directions keeps its rows per direction. The
+  // page owns the whole map (updateDraftRecord replaces it whole), each
+  // DirectionPanel reports changes through handleDirectionPatch, and the ref
+  // mirrors the latest map so two changes in one tick never overwrite each
+  // other. Empty, and unused, for a template without directions.
+  const [directions, setDirections] = useState<Record<string, RecordDirectionData>>({});
+  const directionsRef = useRef<Record<string, RecordDirectionData>>({});
+  directionsRef.current = directions;
+  const directionPanelRefs = useRef(new Map<string, DirectionPanelHandle>());
+  // Bumped when Restore replaces the direction rows, so each panel's grid remounts with them.
+  const [directionsResetKey, setDirectionsResetKey] = useState(0);
 
   // ADR-014 Phase 13 Task 3: the SAME `StandardOption[]` feeds the grid's
   // native picker, the evaluator's STD_* map, and the selection-time
@@ -170,6 +242,11 @@ export default function RecordEntryPage() {
   // separate work not yet wired in).
   const [conversionRules, setConversionRules] = useState<ConversionRule[]>([]);
   const [conversionRulesLoaded, setConversionRulesLoaded] = useState(false);
+
+  // Phase 49H: the Equipment Control items a DRAFT may pick as its temperature
+  // instrument (category TMP only), loaded once per record session.
+  const [temperatureInstruments, setTemperatureInstruments] = useState<EquipmentRecord[]>([]);
+  const [temperatureInstrumentsError, setTemperatureInstrumentsError] = useState<string | null>(null);
 
   const loadRecord = useCallback(async () => {
     if (!jobId || !itemId || !currentUser) return;
@@ -210,10 +287,38 @@ export default function RecordEntryPage() {
         setTrimNotice({ removedCount, originalRowCount });
       }
 
+      // Phase 49E: a draft must never hold a temperature for a round whose
+      // box is not ticked (commitRecord refuses it and says "Reopen the
+      // record"). Unticking already drops such rounds, so this only cleans up
+      // after an interrupted save — same one-shot, on-load shape as the trim
+      // above, never an effect over derived state.
+      if (record.status === 'draft') {
+        const keptEnvironment = keepRequiredRounds(
+          record.environment,
+          requiredRoundIndexes(version.snapshot, record.recordInputs),
+        );
+        if (keptEnvironment.length !== record.environment.length) {
+          await calibrationRecordService.updateDraftRecord(record.id, { environment: keptEnvironment });
+          record = { ...record, environment: keptEnvironment };
+        }
+      }
+
+      const templateHasDirections = (version.snapshot.directions ?? []).length > 0;
       setState({ record, template: version.snapshot, item, jobTitle: job.title });
       setRows(record.rows);
       setEnvironment(record.environment);
-      setRecoverable(record.status === 'draft' ? findRecoverableDraft(record.id, record.rows, record.environment) : null);
+      setDirections(record.directions ?? {});
+      setRecoverable(
+        record.status === 'draft'
+          ? findRecoverableDraft(
+              record.id,
+              record.rows,
+              record.environment,
+              undefined,
+              templateHasDirections ? (record.directions ?? {}) : undefined,
+            )
+          : null,
+      );
 
       // Only a DRAFT needs live options — a committed record shows its
       // snapshot labels instead (never re-fetched), and only when the
@@ -224,6 +329,25 @@ export default function RecordEntryPage() {
         setStandardOptions([]);
       }
       setStandardOptionsLoaded(true);
+
+      // Phase 49H: a failed read leaves the list empty and says so; it never
+      // stops the record from opening (commit still refuses a missing pick).
+      setTemperatureInstrumentsError(null);
+      if (record.status === 'draft' && version.snapshot.roundCount > 0) {
+        try {
+          const all = await equipmentControlService.getAllEquipment();
+          setTemperatureInstruments(
+            all.filter((eq) => eq.category === 'TMP').sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+          );
+        } catch (error) {
+          setTemperatureInstruments([]);
+          setTemperatureInstrumentsError(
+            error instanceof Error ? error.message : 'Failed to load the temperature instruments.',
+          );
+        }
+      } else {
+        setTemperatureInstruments([]);
+      }
 
       setConversionRules(await unitConversionRuleService.getAll());
       setConversionRulesLoaded(true);
@@ -256,6 +380,44 @@ export default function RecordEntryPage() {
     [state?.template],
   );
 
+  // Phase 49B (owner decision D1): UUC_RES / UUC_TO_N come from the item's
+  // resolution and unit on the Job. A DRAFT reads the Job item loaded with
+  // this page, so a correction made on the Job is used the next time the
+  // record is opened. Anything past draft reads the values commitRecord froze
+  // into its contextSnapshot, never the live Job — the same live-vs-frozen
+  // split the reference standards use. Plain strings, so useLiveRecalculation's
+  // `recalc` is not rebuilt every render.
+  const uucSource = state
+    ? (state.record.status === 'draft' ? state.item : state.record.contextSnapshot.item)
+    : null;
+  const uucResolution = uucSource?.resolution;
+  const uucUnit = uucSource?.unit;
+
+  // Phase 49D: REC_* from the record's own inputs. Passed to the hook as a
+  // string ('INSP1,REV'), which changes only when a box is ticked or
+  // unticked — never a fresh object per render (the freeze class).
+  const recordCheckboxIdList = React.useMemo(
+    () => (state ? recordCheckboxIds(state.template) : []),
+    [state?.template],
+  );
+  const tickedRecordInputs = tickedCheckboxKey(recordCheckboxIdList, state?.record.recordInputs);
+
+  // Phase 49E: the rounds this record must fill. Computed once per render as
+  // a string ('1,2,5') and memoised on it, so the array keeps its identity
+  // until a tick actually changes it. The same string is EnvironmentBlock's
+  // remount key, so its drafts re-seed when rounds open or close.
+  const requiredRoundsKey = state ? requiredRoundIndexes(state.template, state.record.recordInputs).join(',') : '';
+  const requiredRounds = React.useMemo(
+    () => (requiredRoundsKey ? requiredRoundsKey.split(',').map(Number) : []),
+    [requiredRoundsKey],
+  );
+
+  // Phase 49F2: does the pinned template have directions? All the new UI is
+  // behind this; without directions the page is exactly as before. The ids
+  // go to each DirectionPanel's hook as one string ('T,C'), never an array.
+  const hasDirections = (state?.template.directions ?? []).length > 0;
+  const directionIdsKey = state ? directionIds(state.template).join(',') : '';
+
   const liveRecalc = useLiveRecalculation(
     state?.template ?? ({} as RecorderTemplate),
     rows,
@@ -264,6 +426,9 @@ export default function RecordEntryPage() {
     standardsById,
     state?.record.reportUnit,
     standardOptions,
+    uucResolution,
+    uucUnit,
+    tickedRecordInputs,
   );
 
   // ADR-015 D6: cells where conversion was needed but could not be applied,
@@ -359,7 +524,12 @@ export default function RecordEntryPage() {
       const trace = traceRecord({
         template: state.template,
         rows: liveRecalc.getLatestRows(),
-        env: environmentToEnvMap(environment, state.record.reportUnit),
+        env: environmentToEnvMap(
+          environment,
+          state.record.reportUnit,
+          { uucResolution, uucUnit },
+          { checkboxIds: recordCheckboxIdList, values: state.record.recordInputs },
+        ),
         standardsById,
         standardIdentityById,
         names: traceNames,
@@ -401,6 +571,9 @@ export default function RecordEntryPage() {
     recordId: state?.record.id ?? '',
     rows,
     environment,
+    // Phase 49F2: only for a template with directions — left out otherwise,
+    // so autosave saves and backs up exactly what it did before.
+    directions: hasDirections ? directions : undefined,
     enabled: Boolean(state) && !isReadOnly,
   });
   // A separate, immediate save the technician can trigger by hand — same
@@ -428,6 +601,23 @@ export default function RecordEntryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.record.reportUnit]);
 
+  // Phase 49B: same reason as the reporting-unit effect above — new UUC
+  // values rebuild `liveRecalc` but do not re-run it. Keyed on the two
+  // strings only, so it fires when they change (record load, reload after
+  // commit) and never per render.
+  useEffect(() => {
+    if (!state) return;
+    liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uucResolution, uucUnit]);
+
+  // Phase 49D: same again for REC_* — keyed on the ticked-boxes string.
+  useEffect(() => {
+    if (!state) return;
+    liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tickedRecordInputs]);
+
   /**
    * Phase 23 Task 4: an explicit Save Draft the technician can click —
    * autosave already exists (`useDraftAutosave`), but there was previously
@@ -446,6 +636,11 @@ export default function RecordEntryPage() {
       await calibrationRecordService.updateDraftRecord(state.record.id, {
         rows: liveRecalc.getLatestRows(),
         environment,
+        recordInputs: state.record.recordInputs ?? {},
+        ...(hasDirections ? { directions: latestDirections() } : {}),
+        ...(state.record.environmentInstrumentId !== undefined
+          ? { environmentInstrumentId: state.record.environmentInstrumentId }
+          : {}),
       });
       setManualSave({ saving: false, savedAt: new Date(), error: null });
     } catch (error) {
@@ -483,6 +678,121 @@ export default function RecordEntryPage() {
   };
 
   /**
+   * Phase 49D: a record input. Updated locally first, then persisted through
+   * the SAME `updateDraftRecord` path as the reporting unit. A checkbox saves
+   * on each tick; a text field updates locally per keystroke (`persist`
+   * false) and saves on blur, so typing a note is not one transaction per key.
+   */
+  const handleEnvironmentChange = (nextEnvironment: RoundEnvironment[]) => {
+    setEnvironment(nextEnvironment);
+    liveRecalc.handleEnvironmentChange(nextEnvironment);
+    // Phase 49F2: every shown direction recalculates with the new environment too.
+    for (const panel of directionPanelRefs.current.values()) panel.handleEnvironmentChange(nextEnvironment);
+  };
+
+  /**
+   * Phase 49F2: the page's `directions` map with each shown panel's latest
+   * grid rows merged in — what Save Draft, Commit and a tick change send, the
+   * same way they send `liveRecalc.getLatestRows()` for the page's own grid.
+   * A panel that is not shown (its box unticked) keeps the rows already in
+   * the map.
+   */
+  const latestDirections = (base: Record<string, RecordDirectionData> = directionsRef.current) => {
+    let next = base;
+    for (const [id, panel] of directionPanelRefs.current) {
+      next = { ...next, [id]: { ...(next[id] ?? { rows: [] }), rows: panel.getLatestRows() } };
+    }
+    return next;
+  };
+
+  /**
+   * Phase 49F2: one direction changed (rows, reporting unit or an override).
+   * Merged locally into the map; a field patched to `undefined` is removed, so
+   * a cleared override falls back to the Job value. `persist`: save the whole
+   * map now, through the same updateDraftRecord as the reporting unit (rows
+   * are left to autosave, as for the page's own grid).
+   */
+  const handleDirectionPatch = async (directionId: string, patch: DirectionPatch, persist: boolean) => {
+    if (!state || state.record.status !== 'draft') return;
+    const merged: RecordDirectionData = { ...(directionsRef.current[directionId] ?? { rows: [] }), ...patch };
+    for (const key of Object.keys(merged) as Array<keyof RecordDirectionData>) {
+      if (merged[key] === undefined) delete merged[key];
+    }
+    const next = { ...directionsRef.current, [directionId]: merged };
+    directionsRef.current = next;
+    setDirections(next);
+    if (!persist) return;
+    try {
+      await calibrationRecordService.updateDraftRecord(state.record.id, { directions: latestDirections(next) });
+    } catch (error) {
+      setActionError([error instanceof Error ? error.message : 'Failed to save the direction settings.']);
+    }
+  };
+
+  /**
+   * Phase 49E: when a tick change makes a round not required, its temperature
+   * is dropped through `handleEnvironmentChange` (the same path typing uses)
+   * and saved in the SAME `updateDraftRecord` call as the ticks, so the draft
+   * never holds the box unticked with the round's value still in it.
+   */
+  const handleRecordInputChange = async (fieldId: string, value: boolean | string, persist: boolean) => {
+    if (!state || state.record.status !== 'draft') return;
+    const nextInputs = { ...(state.record.recordInputs ?? {}), [fieldId]: value };
+    setState({ ...state, record: { ...state.record, recordInputs: nextInputs } });
+    const keptEnvironment = keepRequiredRounds(environment, requiredRoundIndexes(state.template, nextInputs));
+    const droppedRounds = keptEnvironment.length !== environment.length;
+    if (droppedRounds) handleEnvironmentChange(keptEnvironment);
+    // Phase 49F2: ticking or unticking a direction's box shows or hides its
+    // panel. Its rows stay in the map (F4): a panel about to be hidden hands
+    // over its latest rows first, and the map is saved with the ticks.
+    const isDirectionBox = (state.template.directions ?? []).some((direction) => direction.enabledBy === fieldId);
+    const nextDirections = isDirectionBox ? latestDirections() : undefined;
+    if (nextDirections) {
+      directionsRef.current = nextDirections;
+      setDirections(nextDirections);
+    }
+    if (!persist) return;
+    try {
+      await calibrationRecordService.updateDraftRecord(
+        state.record.id,
+        {
+          ...(droppedRounds ? { recordInputs: nextInputs, environment: keptEnvironment } : { recordInputs: nextInputs }),
+          ...(nextDirections ? { directions: nextDirections } : {}),
+        },
+      );
+    } catch (error) {
+      setActionError([error instanceof Error ? error.message : 'Failed to save the record inputs.']);
+    }
+  };
+
+  /**
+   * Phase 49H: the record's temperature instrument. Updated locally, then
+   * saved at once through the same updateDraftRecord path as the reporting
+   * unit. The empty option clears the pick (stored as "", read back as absent).
+   */
+  const handleEnvironmentInstrumentChange = async (raw: string) => {
+    if (!state || state.record.status !== 'draft') return;
+    // Kept as "" (not undefined) when cleared, so Save Draft and Commit send the clear too.
+    setState({ ...state, record: { ...state.record, environmentInstrumentId: raw } });
+    try {
+      await calibrationRecordService.updateDraftRecord(state.record.id, { environmentInstrumentId: raw });
+    } catch (error) {
+      setActionError([error instanceof Error ? error.message : 'Failed to save the temperature instrument.']);
+    }
+  };
+
+  const handleRecordInputsBlur = async () => {
+    if (!state || state.record.status !== 'draft') return;
+    try {
+      await calibrationRecordService.updateDraftRecord(state.record.id, {
+        recordInputs: state.record.recordInputs ?? {},
+      });
+    } catch (error) {
+      setActionError([error instanceof Error ? error.message : 'Failed to save the record inputs.']);
+    }
+  };
+
+  /**
    * Phase 15 Task 1 (superseded): a 'selectable' column's per-record chosen
    * unit. Same write path as `handleReportUnitChange` above — no second
    * write path — and the same optimistic-update-then-persist shape. Only
@@ -506,6 +816,8 @@ export default function RecordEntryPage() {
     // conversion is recomputed from real raw values, never re-read from the
     // (already-converted) grid.
     gridRef.current?.updateHeaders(nextColumnUnits, liveRecalc.rowResults);
+    // Phase 49F2: the column units are page-level; every shown direction's grid follows.
+    for (const panel of directionPanelRefs.current.values()) panel.updateHeaders(nextColumnUnits);
     try {
       await calibrationRecordService.updateDraftRecord(state.record.id, { columnUnits: nextColumnUnits });
     } catch (error) {
@@ -529,28 +841,76 @@ export default function RecordEntryPage() {
   }
 
   const { record, template, item, jobTitle } = state;
-  const environmentReady = isEnvironmentComplete(environment, template.roundCount);
+  const environmentReady = isEnvironmentComplete(environment, requiredRounds);
+
+  // Phase 49F2: which DirectionPanels show, in template order. A draft shows
+  // the ticked directions (F4: an unticked one keeps its rows in the map but
+  // is hidden); anything past draft shows the directions it was committed with.
+  const tickedDirections = hasDirections ? enabledDirections(template, record.recordInputs) : [];
+  const shownDirections = !hasDirections
+    ? []
+    : isReadOnly
+      ? (template.directions ?? []).filter((direction) => record.directions?.[direction.id] !== undefined)
+      : tickedDirections;
+  const directionBoxLabels = [
+    ...new Set(
+      (template.directions ?? []).map(
+        (direction) =>
+          (template.recordInputs ?? []).find((field) => field.id === direction.enabledBy)?.label?.trim() ||
+          direction.enabledBy,
+      ),
+    ),
+  ];
+  const noDirectionTicked = hasDirections && tickedDirections.length === 0;
   // Phase 23 Task 2: the ONLY signer name RecordSignOffModal will ever show
   // — the signed-in user's own resolved display name, never a free-text
   // value or a pick from a directory of other users. `userService` already
   // guarantees `displayName` is populated (falls back to email at user-doc
   // creation), so this fallback chain is defensive, not load-bearing.
   const signerDisplayName = currentUser?.displayName || currentUser?.email || '';
+  /**
+   * Phase 50E. The signer's Position in User Management, frozen onto the
+   * signature at sign-off (the certificate prints it under the name). Blank
+   * means this person cannot sign at all: a certificate with a nameless title
+   * under a signature is not issuable, so Review and Approve are refused here
+   * with the reason rather than writing a signature that prints incomplete.
+   */
+  const signerPosition = currentUser?.position?.trim() ?? '';
+  const positionGateReason = signerPosition
+    ? null
+    : 'Your Position is blank in User Management. Ask an admin to fill it in, then sign.';
 
   // Phase 23 Task 3: stop offering an action `firestore.rules` will refuse
   // — see reviewBlockedReason/approveBlockedReason's own doc comments,
   // which mirror the rule's conditions exactly.
   const reviewGateReason = reviewBlockedReason(canReview, currentUser?.uid, record.createdBy);
   const approveGateReason = approveBlockedReason(canApprove);
+  // Phase 50D2 (D3): certificate text frozen with a marker also stops
+  // Approve — the same text approveRecord refuses with, from the same helper.
+  const directionLabels = Object.fromEntries((template.directions ?? []).map((direction) => [direction.id, direction.label]));
+  const certificateTextReason = unresolvedTextReason(record, directionLabels);
+
+  // Phase 50D2: the frozen certificate sentences, shown once committed. One
+  // box per committed direction, in template order (heading = its label);
+  // without directions one box, no heading.
+  const certificateTextBoxes: Array<{ key: string; heading: string | null; lines: Array<[string, string]> }> =
+    record.status === 'committed' || record.status === 'reviewed' || record.status === 'approved' || record.status === 'superseded'
+      ? [
+          ...(record.reportText && Object.keys(record.reportText).length > 0
+            ? [{ key: 'record', heading: null, lines: orderedReportText(template, record.reportText) }]
+            : []),
+          ...(template.directions ?? []).flatMap((direction) => {
+            const reportText = record.directions?.[direction.id]?.reportText;
+            return reportText && Object.keys(reportText).length > 0
+              ? [{ key: direction.id, heading: direction.label, lines: orderedReportText(template, reportText) }]
+              : [];
+          }),
+        ]
+      : [];
 
   const handleRowsChange = (nextRows: CalibrationRecord['rows']) => {
     setRows(nextRows);
     liveRecalc.handleRowsChange(nextRows);
-  };
-
-  const handleEnvironmentChange = (nextEnvironment: RoundEnvironment[]) => {
-    setEnvironment(nextEnvironment);
-    liveRecalc.handleEnvironmentChange(nextEnvironment);
   };
 
   /**
@@ -572,24 +932,44 @@ export default function RecordEntryPage() {
 
   const handleRestoreBackup = () => {
     if (!recoverable) return;
+    // Phase 49E: a backup may hold a round whose box has since been unticked.
+    const restoredEnvironment = keepRequiredRounds(recoverable.environment, requiredRounds);
     setRows(recoverable.rows);
-    setEnvironment(recoverable.environment);
+    setEnvironment(restoredEnvironment);
     liveRecalc.handleRowsChange(recoverable.rows);
-    liveRecalc.handleEnvironmentChange(recoverable.environment);
+    liveRecalc.handleEnvironmentChange(restoredEnvironment);
+    // Phase 49F2: the backup's direction rows, with each grid remounted to show them.
+    if (hasDirections && recoverable.directions) {
+      directionsRef.current = recoverable.directions;
+      setDirections(recoverable.directions);
+      setDirectionsResetKey((n) => n + 1);
+    }
     setRecoverable(null);
   };
+
+  // Phase 50C2: the draft's fields as they are on screen — what Commit saves
+  // before it commits. The draft certificate preview is built from the same
+  // ones, so the two cannot drift.
+  const onScreenDraftFields = (): Parameters<typeof calibrationRecordService.updateDraftRecord>[1] => ({
+    rows: liveRecalc.getLatestRows(),
+    environment,
+    recordInputs: record.recordInputs ?? {},
+    ...(hasDirections ? { directions: latestDirections() } : {}),
+    ...(record.environmentInstrumentId !== undefined ? { environmentInstrumentId: record.environmentInstrumentId } : {}),
+  });
 
   const handleCommit = async () => {
     if (!currentUser) return;
     setActionError(null);
     setIsSubmitting(true);
     try {
-      await calibrationRecordService.updateDraftRecord(record.id, { rows: liveRecalc.getLatestRows(), environment });
+      await calibrationRecordService.updateDraftRecord(record.id, onScreenDraftFields());
       await calibrationRecordService.commitRecord(record.id, currentUser.uid);
       const refreshed = await calibrationRecordService.getRecordById(record.id);
       if (refreshed) {
         setState({ ...state, record: refreshed });
         setRows(refreshed.rows);
+        if (hasDirections) setDirections(refreshed.directions ?? {});
       }
       setActionError(null);
     } catch (error) {
@@ -760,8 +1140,81 @@ export default function RecordEntryPage() {
         </div>
       )}
 
+      <RecordInputsBlock
+        fields={template.recordInputs ?? []}
+        values={record.recordInputs ?? {}}
+        isReadOnly={isReadOnly}
+        onChange={handleRecordInputChange}
+        onTextBlur={handleRecordInputsBlur}
+      />
+
+      {/*
+        Phase 49H: the record's temperature instrument (H1: one per record,
+        Equipment Control category TMP only). Commit refuses a record with a
+        required round and no pick (H2). Its device warnings use the same
+        rules as a reference standard's, and never block.
+      */}
+      {template.roundCount > 0 && (
+        <div className="flex items-start gap-4" data-testid="temperature-instrument">
+          <div className="flex-shrink-0 min-w-[150px] pt-1">
+            {isReadOnly ? (
+              <p className="text-sm font-bold text-gray-900">Temperature instrument</p>
+            ) : (
+              <label htmlFor="temperature-instrument-select" className="text-sm font-bold text-gray-900">
+                Temperature instrument
+              </label>
+            )}
+          </div>
+          {isReadOnly ? (
+            <p className="text-sm text-gray-800 pt-1" data-testid="temperature-instrument-frozen">
+              {record.environmentInstrument
+                ? `${record.environmentInstrument.equipmentId} — ${record.environmentInstrument.name}`
+                : '—'}
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              <select
+                id="temperature-instrument-select"
+                value={record.environmentInstrumentId ?? ''}
+                onChange={(e) => void handleEnvironmentInstrumentChange(e.target.value)}
+                className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+              >
+                <option value="">— select —</option>
+                {temperatureInstruments.map((eq) => (
+                  <option key={eq.id} value={eq.id}>{`${eq.id} — ${eq.name}`}</option>
+                ))}
+                {/* A saved pick that is no longer a TMP item still shows, so the screen never claims "none". */}
+                {record.environmentInstrumentId &&
+                  !temperatureInstruments.some((eq) => eq.id === record.environmentInstrumentId) && (
+                    <option value={record.environmentInstrumentId}>
+                      {`${record.environmentInstrumentId} — not in the temperature instrument list`}
+                    </option>
+                  )}
+              </select>
+              {temperatureInstrumentsError && (
+                <p className="text-xs text-red-600">{temperatureInstrumentsError}</p>
+              )}
+              {(() => {
+                const chosen = temperatureInstruments.find((eq) => eq.id === record.environmentInstrumentId);
+                const warnings = chosen ? checkEquipmentWarnings(chosen, `${chosen.id} — ${chosen.name}`) : [];
+                return warnings.length > 0 ? (
+                  <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg space-y-1" data-testid="temperature-instrument-warnings">
+                    {warnings.map((warning, i) => (
+                      <p key={i} className="text-xs text-amber-800">{warning.message}</p>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
+            </div>
+          )}
+        </div>
+      )}
+
       <EnvironmentBlock
+        key={`env-${requiredRoundsKey}`}
         roundCount={template.roundCount}
+        requiredRounds={requiredRounds}
+        roundSettings={template.environmentRounds}
         value={environment}
         onChange={handleEnvironmentChange}
         isReadOnly={isReadOnly}
@@ -780,23 +1233,26 @@ export default function RecordEntryPage() {
           rest of the record (ADR-005), since changing it would move every
           computed force retroactively.
         */}
-        <div className="flex items-center gap-2 text-sm">
-          <label className="font-medium text-gray-700">Reporting unit</label>
-          {isReadOnly ? (
-            <span className="text-gray-600">{record.reportUnit ?? 'Not set'}</span>
-          ) : (
-            <select
-              value={record.reportUnit ?? ''}
-              onChange={(e) => void handleReportUnitChange(e.target.value)}
-              className="border border-gray-300 rounded-lg px-2 py-1 text-sm"
-            >
-              <option value="">— Select —</option>
-              {FORCE_UNITS.map((u) => (
-                <option key={u} value={u}>{u}</option>
-              ))}
-            </select>
-          )}
-        </div>
+        {/* Phase 49F2: with directions, each DirectionPanel has its own. */}
+        {!hasDirections && (
+          <div className="flex items-center gap-2 text-sm">
+            <label className="font-medium text-gray-700">Reporting unit</label>
+            {isReadOnly ? (
+              <span className="text-gray-600">{record.reportUnit ?? 'Not set'}</span>
+            ) : (
+              <select
+                value={record.reportUnit ?? ''}
+                onChange={(e) => void handleReportUnitChange(e.target.value)}
+                className="border border-gray-300 rounded-lg px-2 py-1 text-sm"
+              >
+                <option value="">— Select —</option>
+                {FORCE_UNITS.map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
 
         {/*
           Phase 15 Task 1 (superseded): one compact <select> per 'selectable'
@@ -831,14 +1287,14 @@ export default function RecordEntryPage() {
           </div>
         )}
 
-        {!isReadOnly && !record.reportUnit && templateReferencesReportUnit(template) && (
+        {!hasDirections && !isReadOnly && !record.reportUnit && templateReferencesReportUnit(template) && (
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
             This template's formulas use REPORT_TO_N, but no reporting unit is set yet — those columns will show
             "awaiting input" until one is chosen above.
           </div>
         )}
 
-        {columnUnitMismatches.length > 0 && (
+        {!hasDirections && columnUnitMismatches.length > 0 && (
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1">
             {columnUnitMismatches.map((m, i) => (
               <p key={i} className="text-sm text-amber-800">{m.message}</p>
@@ -848,189 +1304,260 @@ export default function RecordEntryPage() {
       </div>
 
       {/*
-        Phase 22 Task 2: one button per section, scrolling the grid to that
-        section's first column — the cheaper alternative to splitting
-        sections into separate sheets (owner decision: sections share one
-        row axis, so a per-sheet split risks misaligning a calibration
-        point from its own results). Hidden for a single-section template,
-        where there is nothing to jump between.
+        Phase 49F2: a template with directions has one DirectionPanel per
+        direction instead of the single grid below (with its own Jump to,
+        View calculation, warnings and Add/Delete row). Without directions,
+        the single grid renders exactly as before.
       */}
-      {template.sections.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-sm">
-          <span className="text-gray-500">Jump to:</span>
-          {template.sections.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              onClick={() => gridRef.current?.scrollToSection(section.id)}
-              className="px-2 py-1 text-xs font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
-            >
-              {section.label || section.id}
-            </button>
+      {hasDirections && (
+        <div className="space-y-4">
+          {shownDirections.length === 0 && !isReadOnly && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-800" data-testid="no-direction-ticked">
+              Tick a direction above ({directionBoxLabels.join(', ')}) to start entering points.
+            </div>
+          )}
+          {shownDirections.map((direction) => (
+            <DirectionPanel
+              key={direction.id}
+              ref={(panel) => {
+                if (panel) directionPanelRefs.current.set(direction.id, panel);
+                else directionPanelRefs.current.delete(direction.id);
+              }}
+              direction={direction}
+              template={template}
+              data={directions[direction.id] ?? EMPTY_DIRECTION}
+              recordId={record.id}
+              recordStatus={record.status}
+              isReadOnly={isReadOnly}
+              environment={environment}
+              jobResolution={item.resolution}
+              jobUnit={item.unit}
+              directionIdsKey={directionIdsKey}
+              tickedRecordInputs={tickedRecordInputs}
+              recordCheckboxIdList={recordCheckboxIdList}
+              recordInputs={record.recordInputs}
+              standardsById={standardsById}
+              standardOptions={standardOptions}
+              standardSnapshotLabels={standardSnapshotLabels}
+              standardIdentityById={standardIdentityById}
+              traceNames={traceNames}
+              conversionEnabledColumns={conversionEnabledColumns}
+              columnUnits={record.columnUnits}
+              conversionRules={conversionRules}
+              resetKey={directionsResetKey}
+              onPatch={(id, patch, persist) => void handleDirectionPatch(id, patch, persist)}
+            />
           ))}
         </div>
       )}
 
-      <div className="border border-gray-200 rounded-lg overflow-hidden">
-        <RecordingGrid
-          // Status is part of the key, not just record/template identity: a
-          // status change (e.g. draft -> committed) must force TREB to
-          // remount with the new isReadOnly value — RecordingGrid only
-          // applies in_cell_editor at mount time (see its file header).
-          // standardOptions.length is included too: this component's own
-          // "mount once, seed once" contract means a later options load
-          // wouldn't otherwise reach an already-mounted grid — remounting on
-          // the 0 -> N transition (which happens at most once per session,
-          // right after the gate above resolves) picks it up correctly.
-          // conversionRules.length is joined for the identical reason
-          // (RecordingGrid's own conversionRules prop doc): the 0 -> N
-          // transition after this component's async load resolves must
-          // force a remount, or the grid would have mounted with no rule
-          // library and never pick one up.
-          //
-          // Phase 23 Task 1: columnUnits is DELIBERATELY NOT in this key
-          // anymore — handleColumnUnitChange calls the grid's imperative
-          // updateHeaders() instead (ADR-015 D1: a unit change is a
-          // display-only concern, so it no longer needs to destroy and
-          // rebuild the whole TREB instance, which was wiping whatever the
-          // technician had just typed). Re-adding columnUnits here would
-          // silently revert to remounting on every unit change again.
-          key={`${record.id}_${template.version}_${record.status}_${standardOptions.length}_${conversionRules.length}`}
-          ref={gridRef}
-          template={template}
-          rows={record.rows}
-          isReadOnly={isReadOnly}
-          onRowsChange={handleRowsChange}
-          standardOptions={isReadOnly ? [] : standardOptions}
-          standardLabels={isReadOnly ? standardSnapshotLabels : undefined}
-          columnUnits={record.columnUnits}
-          conversionRules={conversionRules}
-          // ADR-015 D7: a committed-or-later record's conversion snapshot is
-          // fixed forever the moment it's captured — no re-key needed beyond
-          // record.status already above (a draft has none; once committed it
-          // never changes again for this record.id).
-          conversionSnapshots={record.conversionSnapshots}
-          onCellSelect={setSelectedCell}
-          className="min-h-[400px] h-[500px] w-full"
-        />
-      </div>
-
-      {/*
-        Phase 33 Task 3: reachable from any computed cell, in any record
-        status — enabled only once a formula/summary cell is actually
-        selected (RecordingGrid's onCellSelect, above). Read-only: this
-        button only ever opens CalculationTraceModal, which itself performs
-        no write of any kind (see that component's own file header).
-      */}
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={handleViewCalculation}
-          disabled={!selectedCell}
-          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          View calculation
-        </button>
-        {!selectedCell && (
-          <span className="text-xs text-gray-400">Select a computed (formula or summary) cell first.</span>
+      {!hasDirections && (
+        <>
+        {/*
+          Phase 22 Task 2: one button per section, scrolling the grid to that
+          section's first column — the cheaper alternative to splitting
+          sections into separate sheets (owner decision: sections share one
+          row axis, so a per-sheet split risks misaligning a calibration
+          point from its own results). Hidden for a single-section template,
+          where there is nothing to jump between.
+        */}
+        {template.sections.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-sm">
+            <span className="text-gray-500">Jump to:</span>
+            {template.sections.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => gridRef.current?.scrollToSection(section.id)}
+                className="px-2 py-1 text-xs font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
+              >
+                {section.label || section.id}
+              </button>
+            ))}
+          </div>
         )}
-      </div>
-      {traceError && <p className="text-xs text-red-700">{traceError}</p>}
-      {traceView && (
-        <CalculationTraceModal
-          title={traceView.title}
-          node={traceView.node}
-          onClose={() => setTraceView(null)}
-          isConversionEnabled={(label) => conversionEnabledColumns.has(label)}
-        />
-      )}
 
-      {/*
-        ADR-014 Phase 13: out-of-range / past-due warnings for whatever
-        standard is currently selected on each row — shown here, at the
-        moment of selection, rather than buried on a settings page. Warn,
-        never block (ADR-013 D3/D6): the metrologist's choice always stands.
-      */}
-      {liveRecalc.standardWarnings.some((w) => w.length > 0) && (
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5">
-          {liveRecalc.standardWarnings.flatMap((warnings, rowIndex) =>
-            warnings.map((w, wIndex) => (
-              <p key={`${rowIndex}-${wIndex}`} className="text-xs text-amber-800">
-                <span className="font-semibold">Row {rowIndex + 1}:</span> {w.message}
-              </p>
-            )),
-          )}
+        <div className="border border-gray-200 rounded-lg overflow-hidden">
+          <RecordingGrid
+            // Status is part of the key, not just record/template identity: a
+            // status change (e.g. draft -> committed) must force TREB to
+            // remount with the new isReadOnly value — RecordingGrid only
+            // applies in_cell_editor at mount time (see its file header).
+            // standardOptions.length is included too: this component's own
+            // "mount once, seed once" contract means a later options load
+            // wouldn't otherwise reach an already-mounted grid — remounting on
+            // the 0 -> N transition (which happens at most once per session,
+            // right after the gate above resolves) picks it up correctly.
+            // conversionRules.length is joined for the identical reason
+            // (RecordingGrid's own conversionRules prop doc): the 0 -> N
+            // transition after this component's async load resolves must
+            // force a remount, or the grid would have mounted with no rule
+            // library and never pick one up.
+            //
+            // Phase 23 Task 1: columnUnits is DELIBERATELY NOT in this key
+            // anymore — handleColumnUnitChange calls the grid's imperative
+            // updateHeaders() instead (ADR-015 D1: a unit change is a
+            // display-only concern, so it no longer needs to destroy and
+            // rebuild the whole TREB instance, which was wiping whatever the
+            // technician had just typed). Re-adding columnUnits here would
+            // silently revert to remounting on every unit change again.
+            key={`${record.id}_${template.version}_${record.status}_${standardOptions.length}_${conversionRules.length}`}
+            ref={gridRef}
+            template={template}
+            rows={record.rows}
+            isReadOnly={isReadOnly}
+            onRowsChange={handleRowsChange}
+            standardOptions={isReadOnly ? [] : standardOptions}
+            standardLabels={isReadOnly ? standardSnapshotLabels : undefined}
+            columnUnits={record.columnUnits}
+            conversionRules={conversionRules}
+            // ADR-015 D7: a committed-or-later record's conversion snapshot is
+            // fixed forever the moment it's captured — no re-key needed beyond
+            // record.status already above (a draft has none; once committed it
+            // never changes again for this record.id).
+            conversionSnapshots={record.conversionSnapshots}
+            onCellSelect={setSelectedCell}
+            className="min-h-[400px] h-[500px] w-full"
+          />
         </div>
-      )}
 
-      {/*
-        ADR-021: a formula on this row asks its selected equipment for a
-        constant that equipment does not have.
-
-        RED, not amber, and deliberately so. Every warning above is advisory —
-        choosing a standard is the metrologist's judgement (ADR-013 D3/D6), so
-        an out-of-range point or a past-due device warns and lets them
-        proceed. This is not a judgement call: the number cannot be computed
-        at all, and the cell already reads as an error. What this adds is the
-        DIAGNOSIS — which equipment, and how many constants it actually has —
-        which the per-cell message cannot give.
-      */}
-      {missingConstantErrors.length > 0 && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-lg space-y-1.5">
-          {missingConstantErrors.map(({ rowIndex, warning }) => (
-            <p key={`${rowIndex}-${warning.message}`} className="text-xs text-red-800">
-              <span className="font-semibold">Row {rowIndex + 1}:</span> {warning.message}
-            </p>
-          ))}
-        </div>
-      )}
-
-      {/*
-        ADR-015 D6: cells where display-time unit conversion was needed but
-        could not be applied — the grid already marks each such cell (amber
-        fill), this names them explicitly so the reason (no rule, broken
-        expression, divide-by-zero, non-finite) is legible without hunting
-        for the marked cell. The RAW value is still shown in the grid; this
-        is purely informational, same non-blocking treatment as the warnings
-        above.
-      */}
-      {conversionFailures.length > 0 && (
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5">
-          {conversionFailures.map((f, i) => (
-            <p key={`${f.rowIndex}-${f.columnKey}-${i}`} className="text-xs text-amber-800">
-              <span className="font-semibold">Row {f.rowIndex + 1}, {f.columnLabel}:</span> {f.failure.message}
-            </p>
-          ))}
-        </div>
-      )}
-
-      {!isReadOnly && (
+        {/*
+          Phase 33 Task 3: reachable from any computed cell, in any record
+          status — enabled only once a formula/summary cell is actually
+          selected (RecordingGrid's onCellSelect, above). Read-only: this
+          button only ever opens CalculationTraceModal, which itself performs
+          no write of any kind (see that component's own file header).
+        */}
         <div className="flex items-center gap-2">
-          {template.allowRowAdd && (
-            <button
-              type="button"
-              onClick={() => gridRef.current?.addRow()}
-              className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-            >
-              + Add Row
-            </button>
-          )}
-          {/*
-            Phase 21 Task 3: select a data row in the grid first, then click
-            this — RecordingGrid itself confirms (naming the row number and
-            whether it holds data), refuses on a header row or the last
-            remaining row, and re-emits rows so this page's record state
-            stays in step. Not gated on allowRowAdd — a technician should be
-            able to remove a row they added even on a template that doesn't
-            allow adding more, and removing a stray blank row is always safe.
-          */}
           <button
             type="button"
-            onClick={() => gridRef.current?.deleteSelectedRow()}
-            className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+            onClick={handleViewCalculation}
+            disabled={!selectedCell}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            − Delete Selected Row
+            View calculation
           </button>
+          {!selectedCell && (
+            <span className="text-xs text-gray-400">Select a computed (formula or summary) cell first.</span>
+          )}
+        </div>
+        {traceError && <p className="text-xs text-red-700">{traceError}</p>}
+        {traceView && (
+          <CalculationTraceModal
+            title={traceView.title}
+            node={traceView.node}
+            onClose={() => setTraceView(null)}
+            isConversionEnabled={(label) => conversionEnabledColumns.has(label)}
+          />
+        )}
+
+        {/*
+          ADR-014 Phase 13: out-of-range / past-due warnings for whatever
+          standard is currently selected on each row — shown here, at the
+          moment of selection, rather than buried on a settings page. Warn,
+          never block (ADR-013 D3/D6): the metrologist's choice always stands.
+        */}
+        {liveRecalc.standardWarnings.some((w) => w.length > 0) && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5">
+            {liveRecalc.standardWarnings.flatMap((warnings, rowIndex) =>
+              warnings.map((w, wIndex) => (
+                <p key={`${rowIndex}-${wIndex}`} className="text-xs text-amber-800">
+                  <span className="font-semibold">Row {rowIndex + 1}:</span> {w.message}
+                </p>
+              )),
+            )}
+          </div>
+        )}
+
+        {/*
+          ADR-021: a formula on this row asks its selected equipment for a
+          constant that equipment does not have.
+
+          RED, not amber, and deliberately so. Every warning above is advisory —
+          choosing a standard is the metrologist's judgement (ADR-013 D3/D6), so
+          an out-of-range point or a past-due device warns and lets them
+          proceed. This is not a judgement call: the number cannot be computed
+          at all, and the cell already reads as an error. What this adds is the
+          DIAGNOSIS — which equipment, and how many constants it actually has —
+          which the per-cell message cannot give.
+        */}
+        {missingConstantErrors.length > 0 && (
+          <div className="p-3 bg-red-50 border border-red-200 rounded-lg space-y-1.5">
+            {missingConstantErrors.map(({ rowIndex, warning }) => (
+              <p key={`${rowIndex}-${warning.message}`} className="text-xs text-red-800">
+                <span className="font-semibold">Row {rowIndex + 1}:</span> {warning.message}
+              </p>
+            ))}
+          </div>
+        )}
+
+        {/*
+          ADR-015 D6: cells where display-time unit conversion was needed but
+          could not be applied — the grid already marks each such cell (amber
+          fill), this names them explicitly so the reason (no rule, broken
+          expression, divide-by-zero, non-finite) is legible without hunting
+          for the marked cell. The RAW value is still shown in the grid; this
+          is purely informational, same non-blocking treatment as the warnings
+          above.
+        */}
+        {conversionFailures.length > 0 && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5">
+            {conversionFailures.map((f, i) => (
+              <p key={`${f.rowIndex}-${f.columnKey}-${i}`} className="text-xs text-amber-800">
+                <span className="font-semibold">Row {f.rowIndex + 1}, {f.columnLabel}:</span> {f.failure.message}
+              </p>
+            ))}
+          </div>
+        )}
+
+        {!isReadOnly && (
+          <div className="flex items-center gap-2">
+            {template.allowRowAdd && (
+              <button
+                type="button"
+                onClick={() => gridRef.current?.addRow()}
+                className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+              >
+                + Add Row
+              </button>
+            )}
+            {/*
+              Phase 21 Task 3: select a data row in the grid first, then click
+              this — RecordingGrid itself confirms (naming the row number and
+              whether it holds data), refuses on a header row or the last
+              remaining row, and re-emits rows so this page's record state
+              stays in step. Not gated on allowRowAdd — a technician should be
+              able to remove a row they added even on a template that doesn't
+              allow adding more, and removing a stray blank row is always safe.
+            */}
+            <button
+              type="button"
+              onClick={() => gridRef.current?.deleteSelectedRow()}
+              className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+            >
+              − Delete Selected Row
+            </button>
+          </div>
+        )}
+        </>
+      )}
+
+      {/*
+        Phase 50D2: the certificate sentences as frozen at commit — read-only
+        (D4), right above the lifecycle buttons so the approver reads them
+        before Approve. A marker is bold red, never grey.
+      */}
+      {certificateTextBoxes.length > 0 && (
+        <div className="space-y-2" data-testid="certificate-text">
+          <p className="text-sm font-bold text-gray-900">Certificate text</p>
+          {certificateTextBoxes.map((box) => (
+            <div key={box.key} className="border border-gray-200 rounded-lg p-3 space-y-1" data-testid={`certificate-text-${box.key}`}>
+              {box.heading && <p className="text-sm font-semibold text-gray-700">{box.heading}</p>}
+              {box.lines.map(([blockId, text]) => (
+                <CertificateTextLine key={blockId} blockId={blockId} text={text} />
+              ))}
+            </div>
+          ))}
         </div>
       )}
 
@@ -1064,8 +1591,16 @@ export default function RecordEntryPage() {
         {record.status === 'draft' && (
           <button
             type="button"
-            disabled={!canCommit || !environmentReady || isSubmitting}
-            title={!canCommit ? "You don't have permission to commit records" : !environmentReady ? 'Environmental conditions are not complete yet' : undefined}
+            disabled={!canCommit || noDirectionTicked || !environmentReady || isSubmitting}
+            title={
+              !canCommit
+                ? "You don't have permission to commit records"
+                : noDirectionTicked
+                  ? 'Tick at least one direction'
+                  : !environmentReady
+                    ? 'Environmental conditions are not complete yet'
+                    : undefined
+            }
             onClick={handleCommit}
             className="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -1076,28 +1611,40 @@ export default function RecordEntryPage() {
           <div className="flex flex-col items-start gap-1">
             <button
               type="button"
-              disabled={!!reviewGateReason}
-              title={reviewGateReason ?? undefined}
+              disabled={!!reviewGateReason || !!positionGateReason}
+              title={[reviewGateReason, positionGateReason].filter(Boolean).join('\n') || undefined}
               onClick={() => setShowReview(true)}
               className="px-4 py-2 text-sm font-medium text-white bg-purple-600 rounded-lg hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Review
             </button>
             {reviewGateReason && <p className="text-xs text-gray-500">{reviewGateReason}</p>}
+            {/* Phase 50E: a blank Position stops signing — the same sentence as the title. */}
+            {positionGateReason && (
+              <p className="text-xs text-gray-500" data-testid="review-position-reason">{positionGateReason}</p>
+            )}
           </div>
         )}
         {record.status === 'reviewed' && (
           <div className="flex flex-col items-start gap-1">
             <button
               type="button"
-              disabled={!!approveGateReason}
-              title={approveGateReason ?? undefined}
+              disabled={!!approveGateReason || !!positionGateReason || !!certificateTextReason}
+              title={[approveGateReason, positionGateReason, certificateTextReason].filter(Boolean).join('\n') || undefined}
               onClick={() => setShowApprove(true)}
               className="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Approve
             </button>
             {approveGateReason && <p className="text-xs text-gray-500">{approveGateReason}</p>}
+            {/* Phase 50E: a blank Position stops signing — the same sentence as the title. */}
+            {positionGateReason && (
+              <p className="text-xs text-gray-500" data-testid="approve-position-reason">{positionGateReason}</p>
+            )}
+            {/* Phase 50D2 (D3): after the permission reason, in red, one line per marker. */}
+            {certificateTextReason && (
+              <p className="text-xs text-red-700 whitespace-pre-line" data-testid="approve-text-reason">{certificateTextReason}</p>
+            )}
           </div>
         )}
         {isReadOnly && record.status !== 'superseded' && (
@@ -1123,18 +1670,44 @@ export default function RecordEntryPage() {
             Void Record
           </button>
         )}
-        {record.status !== 'draft' && (
-          <TemplateBasedRecordPdfGenerator
-            record={record}
-            trigger={
-              <button
-                type="button"
-                className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                Print Certificate
-              </button>
-            }
-          />
+        {/*
+          Phase 50C2 (P1): at every status except voided. A draft opens a
+          DRAFT-watermarked preview, evaluated from the screen as Commit would;
+          nothing is saved. Phase 50F: a voided record never prints or previews
+          (assertPrintable refuses it too); its data stays viewable here.
+          Phase 54B: the data record prints beside the certificate, with its own
+          template module, layout lock and watermark.
+        */}
+        {record.status !== 'voided' ? (
+          <>
+            <TemplateBasedRecordPdfGenerator
+              record={record}
+              getDraft={record.status === 'draft' ? () => ({ ...record, ...onScreenDraftFields() }) : undefined}
+              trigger={
+                <button
+                  type="button"
+                  className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+                >
+                  {record.status === 'draft' ? 'Preview Certificate (Draft)' : 'Print Certificate'}
+                </button>
+              }
+            />
+            <TemplateBasedRecordPdfGenerator
+              record={record}
+              document="dataRecord"
+              getDraft={record.status === 'draft' ? () => ({ ...record, ...onScreenDraftFields() }) : undefined}
+              trigger={
+                <button
+                  type="button"
+                  className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+                >
+                  {record.status === 'draft' ? 'Preview Data Record (Draft)' : 'Print Data Record'}
+                </button>
+              }
+            />
+          </>
+        ) : (
+          <span className="text-xs text-gray-500" data-testid="voided-no-print">A voided record cannot be printed.</span>
         )}
       </div>
 
@@ -1142,6 +1715,7 @@ export default function RecordEntryPage() {
         <RecordSignOffModal
           title="Review Record"
           signerName={signerDisplayName}
+          signerPosition={signerPosition}
           isSubmitting={isSubmitting}
           onCancel={() => setShowReview(false)}
           onConfirm={handleReview}
@@ -1151,6 +1725,7 @@ export default function RecordEntryPage() {
         <RecordSignOffModal
           title="Approve Record"
           signerName={signerDisplayName}
+          signerPosition={signerPosition}
           isSubmitting={isSubmitting}
           onCancel={() => setShowApprove(false)}
           onConfirm={handleApprove}

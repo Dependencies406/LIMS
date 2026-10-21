@@ -126,13 +126,13 @@ describe('STD_RESOLUTION documents that it may read awaiting-input even though n
 });
 
 describe('ENV_PATTERN_DOCS covers both generated patterns, matching the validator\'s own shape', () => {
-  // The validator's ENV_PATTERN is /^ENV_(TEMP|RH)_R(\d+)$/ — checked here by
-  // shape (TEMP and RH, both with an R{n} suffix) rather than importing a
+  // The validator's ENV_PATTERN is /^ENV_(TEMP)_R(\d+)$/ (Phase 49E retired RH) — checked here by
+  // shape (TEMP, with an R{n} suffix) rather than importing a
   // private regex, so this test would fail if a third ENV_ kind were ever
   // added to the validator without a matching doc entry.
-  it('documents exactly TEMP and RH', () => {
+  it('documents exactly TEMP (Phase 49E: RH is no longer recorded)', () => {
     const kinds = ENV_PATTERN_DOCS.map((d) => d.pattern);
-    expect(kinds.sort()).toEqual(['ENV_RH_R{n}', 'ENV_TEMP_R{n}'].sort());
+    expect(kinds.sort()).toEqual(['ENV_TEMP_R{n}'].sort());
   });
 
   it('every pattern follows the ENV_{KIND}_R{n} shape the validator expects', () => {

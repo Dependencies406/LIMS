@@ -109,13 +109,13 @@ describe('buildRowFormulaVariables — the formula column\'s OWN name is unavail
 });
 
 describe('buildRowFormulaVariables — Environment group uses the template\'s real round count', () => {
-  it('lists ENV_TEMP_R{n} / ENV_RH_R{n} for exactly roundCount rounds', () => {
+  it('lists ENV_TEMP_R{n} for exactly roundCount rounds (Phase 49E: no ENV_RH_R{n})', () => {
     const template = fixtureTemplate({ roundCount: 3 });
     const groups = buildRowFormulaVariables(template, 'CAL', 'ERR', false);
     const envGroup = groups.find((g) => g.label === 'Environment')!;
     const names = envGroup.entries.map((e) => e.name).sort();
     expect(names).toEqual(
-      ['ENV_TEMP_R1', 'ENV_RH_R1', 'ENV_TEMP_R2', 'ENV_RH_R2', 'ENV_TEMP_R3', 'ENV_RH_R3'].sort(),
+      ['ENV_TEMP_R1', 'ENV_TEMP_R2', 'ENV_TEMP_R3'].sort(),
     );
   });
 });
@@ -190,7 +190,7 @@ describe('buildSummaryFormulaVariables — summary context', () => {
     const template = fixtureTemplate({ roundCount: 1 });
     const groups = buildSummaryFormulaVariables(template, 'MAXDEV');
     expect(groups.find((g) => g.label === 'Environment')?.entries.map((e) => e.name)).toEqual(
-      expect.arrayContaining(['ENV_TEMP_R1', 'ENV_RH_R1']),
+      expect.arrayContaining(['ENV_TEMP_R1']),
     );
     expect(groups.find((g) => g.label === 'Reporting')?.entries.map((e) => e.name)).toContain('REPORT_TO_N');
   });

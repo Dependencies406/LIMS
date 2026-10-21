@@ -134,6 +134,13 @@ Negative and accepted:
 
 - Column widths must still be computed or declared proportionally, since the
   column count varies with round count.
+  - **2026-10-19 (Phase 51):** a record table may now *declare* its widths
+    proportionally: `columnWidthMode` 'equal' (each printed column gets the same
+    share of the table width) or 'custom' (a % of the table width per column key,
+    scaled to fill the table). The default ('auto', or the field absent) is still
+    computed from content, so an existing table prints unchanged. The declared
+    widths are applied inside `computeRecordTableLayout`, which both the draw pass
+    and `measureRecordTableHeights` call, so measure and draw cannot differ.
 - The slice model is row-wise only. A record table too **wide** for the page will
   not split across pages; it must fit, be scaled, or use landscape. Worth
   confirming against your widest real template before Phase 6.

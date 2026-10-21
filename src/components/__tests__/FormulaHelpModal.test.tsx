@@ -85,7 +85,7 @@ describe('FormulaHelpModal — the variable list is GENERATED from STANDARD_VARI
     renderModal();
     fireEvent.click(screen.getByRole('button', { name: 'Variables' }));
     expect(screen.getByText('ENV_TEMP_R{n}')).toBeTruthy();
-    expect(screen.getByText('ENV_RH_R{n}')).toBeTruthy();
+    expect(screen.queryByText('ENV_RH_R{n}')).toBeNull(); // Phase 49E: RH retired
   });
 });
 

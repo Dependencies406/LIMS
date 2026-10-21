@@ -1,16 +1,31 @@
 import type jsPDF from 'jspdf';
-import type { RecordTableElement, RecordTableOverflowMode } from '../../modules/pdf-template-builder/types';
+import type {
+  RecordTableColumnAlign,
+  RecordTableColumnNumberFormat,
+  RecordTableColumnWidthMode,
+  RecordTableElement,
+  RecordTableOverflowMode,
+} from '../../modules/pdf-template-builder/types';
 import type { CalibrationRecord, ConversionCellSnapshot, ConversionRule, RecorderTemplate, RecordColumn } from '../../types';
 import { computeSafeLineHeight } from '../pdfTextLayoutService';
 import { joinLabelAndUnit, resolveColumnUnitMap, formatColumnValueForDisplay } from '../recordingGridDocument';
 import { convertColumnDisplayValue } from '../columnConversion';
+import { excelFixedText, excelScientificText } from './excelNumberText';
+import { recordStandardLabels } from './recordStandardLabel';
 import type { RendererHelpers } from './rendererHelpers';
 
 /** One column resolved for rendering: its key, label, section, and the RecordColumn it came from. */
 export interface RecordTableColumnPlan {
   key: string;
   label: string;
-  align: 'left' | 'right';
+  /** Body-cell alignment: the element's `columnAlign` entry, else the type rule (Phase 51). */
+  align: RecordTableColumnAlign;
+  /**
+   * Phase 54C1: the element's `columnNumberFormat` entry for this column, as
+   * stored (checked by `formatRecordValueForPdf`). The key is absent when the
+   * element has none, so a table without the field resolves exactly as before.
+   */
+  numberFormat?: RecordTableColumnNumberFormat;
   sectionId: string;
   sectionLabel: string;
   column: RecordColumn;
@@ -47,6 +62,28 @@ export interface RecordTableSectionSpan {
 }
 
 /**
+ * Phase 51: the element's own alignment for one column, or undefined when it
+ * has none (or a value that is not one of the three), so the type rule applies.
+ */
+function recordTableColumnAlignOverride(element: RecordTableElement, key: string): RecordTableColumnAlign | undefined {
+  const map = element.columnAlign;
+  const value = map && Object.hasOwn(map, key) ? map[key] : undefined;
+  return value === 'left' || value === 'center' || value === 'right' ? value : undefined;
+}
+
+/** Phase 54C1: the element's own number format entry for one column, as stored, or undefined. */
+function recordTableColumnNumberFormatEntry(element: RecordTableElement, key: string): RecordTableColumnNumberFormat | undefined {
+  const map = element.columnNumberFormat;
+  return map && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+/** Phase 54C1: an entry the renderer uses — an object whose `decimals` is an integer 0–10. */
+function isUsableColumnNumberFormat(entry: RecordTableColumnNumberFormat | undefined): entry is RecordTableColumnNumberFormat {
+  return typeof entry === 'object' && entry !== null
+    && Number.isInteger(entry.decimals) && entry.decimals >= 0 && entry.decimals <= 10;
+}
+
+/**
  * Resolves which columns to render, in order (Phase 27, Phase 29):
  *   1. `element.sections` (an ordered list of section ids) filters WHICH
  *      sections appear, in the order given.
@@ -75,10 +112,13 @@ export function getRecordTableColumns(
   for (const section of template.sections) {
     for (const column of section.columns) {
       const key = `${section.id}_${column.id}`;
+      const numberFormat = recordTableColumnNumberFormatEntry(element, key);
       all.push({
         key,
         label: joinLabelAndUnit(column, unitByKey[key]),
-        align: column.type === 'number' || column.type === 'formula' ? 'right' : 'left',
+        align: recordTableColumnAlignOverride(element, key)
+          ?? (column.type === 'number' || column.type === 'formula' ? 'right' : 'left'),
+        ...(numberFormat !== undefined ? { numberFormat } : {}),
         sectionId: section.id,
         sectionLabel: section.label || section.id,
         column,
@@ -100,6 +140,42 @@ export function getRecordTableColumns(
 
   const byKey = new Map(bySections.map((c) => [c.key, c]));
   return selection.map((key) => byKey.get(key)).filter((c): c is RecordTableColumnPlan => Boolean(c));
+}
+
+/** The rows and frozen conversions one record-table element prints. */
+export interface RecordTableSource {
+  rows: CalibrationRecord['rows'];
+  conversionSnapshots: CalibrationRecord['conversionSnapshots'];
+}
+
+/**
+ * Phase 50B: the ONE place that decides which rows a record table prints.
+ * `renderRecordTable` (draw) and `measureRecordTableHeights`
+ * (pdfTemplateRenderer.ts, which plans the page slices) both call it, so the
+ * rows measured, sliced and drawn can never differ.
+ *
+ *   - Pinned template WITHOUT directions: the record's own rows and snapshots,
+ *     exactly as before; `element.directionId` is ignored.
+ *   - Pinned template WITH directions: the record keeps `rows: []` and holds
+ *     its points in `directions[id]` (types/index.ts, 49F). The element prints
+ *     the direction it names. No direction chosen, or one the record does not
+ *     hold (a direction that was not ticked is never committed), gives no
+ *     rows, so the table draws nothing.
+ */
+export function recordTableSource(
+  element: RecordTableElement,
+  record: CalibrationRecord,
+  template: RecorderTemplate,
+): RecordTableSource {
+  if ((template.directions ?? []).length === 0) {
+    return { rows: record.rows, conversionSnapshots: record.conversionSnapshots };
+  }
+  const id = element.directionId;
+  const data = id !== undefined && record.directions && Object.hasOwn(record.directions, id)
+    ? record.directions[id]
+    : undefined;
+  if (!data) return { rows: [], conversionSnapshots: undefined };
+  return { rows: data.rows ?? [], conversionSnapshots: data.conversionSnapshots };
 }
 
 /** Groups a resolved column list into contiguous section-header spans, for the spanning header row. */
@@ -145,13 +221,33 @@ export function computeSectionSpans(columns: RecordTableColumnPlan[]): RecordTab
  * `measureRecordTableHeights` (pdfTemplateRenderer.ts) and the drawing pass
  * below both call it, so row heights are always measured from what actually
  * gets drawn.
+ *
+ * Phase 54C1: `numberFormat` is the element's own entry for this column
+ * (`RecordTableColumnPlan.numberFormat`). When the value to print is a finite
+ * number — after conversion, as above — and the entry is usable (integer
+ * `decimals` 0–10), it is written with Excel TEXT rules (excelNumberText.ts)
+ * instead of the recorder template's format. Anything else takes exactly the
+ * path below, so a table without the field prints as before.
+ *
+ * Phase 54C3A: `standardLabels` is `recordStandardLabels(record)` of the
+ * record being printed. A 'standard' cell holds the key
+ * `<equipmentId>::<equationId>`; when the record froze that standard, the
+ * cell prints its name ("CAL-FRC-003 - Tensile 2-20 kN") instead. A key with
+ * no snapshot still prints the key, as the grid does. Its own parameter, not
+ * part of `conversion`: a label is not a unit conversion, and the call sites
+ * that pass no conversion must still be able to pass it.
  */
 export function formatRecordValueForPdf(
   value: string | number | null | undefined,
   column: RecordColumn,
   conversion?: RecordTableConversionContext,
+  numberFormat?: RecordTableColumnNumberFormat,
+  standardLabels?: Record<string, string>,
 ): string {
   if (value === null || value === undefined) return '';
+  if (column.type === 'standard' && typeof value === 'string' && standardLabels && Object.hasOwn(standardLabels, value)) {
+    return standardLabels[value];
+  }
   let display: string | number = value;
   let marker = '';
   if (column.type === 'formula' && column.conversionEnabled && typeof value === 'number' && conversion) {
@@ -186,6 +282,12 @@ export function formatRecordValueForPdf(
   // display-converted (ADR-015) it is the CONVERTED number that gets rounded,
   // never the raw one — rounding first would compound two roundings into the
   // printed figure.
+  if (typeof display === 'number' && Number.isFinite(display) && isUsableColumnNumberFormat(numberFormat)) {
+    const text = numberFormat.scientific
+      ? excelScientificText(display, numberFormat.decimals)
+      : excelFixedText(display, numberFormat.decimals);
+    return text + marker;
+  }
   if (typeof display === 'number') {
     return formatColumnValueForDisplay(display, column) + marker;
   }
@@ -198,8 +300,11 @@ export function formatRecordValueForPdf(
  * or number on one line and falls back to character-by-character splitting
  * — the Phase 27 bug. 36pt leaves ~28pt of content width after padding,
  * enough for a handful of characters even at `RECORD_TABLE_FONT_FLOOR`.
- * Columns are NEVER narrower than this (see `distributeRecordTableColumnWidths`);
- * when there isn't even this much room, text degrades by font-shrink then
+ * In 'auto' width mode columns are NEVER narrower than this (see
+ * `distributeRecordTableColumnWidths`); 'equal' and 'custom' widths (Phase 51,
+ * `declaredRecordTableColumnWidths`) are the author's choice and skip it, and
+ * the Properties Panel names any custom column that falls below it.
+ * In 'auto', when there isn't even this much room, text degrades by font-shrink then
  * ellipsis truncation instead (Task 2), and the layout is reported as
  * impossible in the Properties Panel (Task 3) rather than silently breaking.
  */
@@ -262,6 +367,39 @@ export function distributeRecordTableColumnWidths(
     return naturalWidths.map(() => minColWidth + share);
   }
   return extraNeed.map((need) => minColWidth + (extraBudget * need) / sumExtraNeed);
+}
+
+/**
+ * Phase 51: the widths an author DECLARED for the printed columns, or `null`
+ * when the mode is 'auto' or absent (widths then come from content, as before).
+ * `computeRecordTableLayout` calls it for both the draw and the measure pass,
+ * and the Properties Panel calls it for its narrow-column note, so all three
+ * use one calculation.
+ *
+ *   - 'equal':  `totalWidth / n` each.
+ *   - 'custom': weight = the column's percent when it is above 0, otherwise
+ *     100 / n; width = totalWidth × weight / Σweights, so the printed columns
+ *     always fill `totalWidth` whatever the percents add up to.
+ *
+ * No 36pt floor here: font-shrink and `overflowMode` handle a narrow column.
+ */
+export function declaredRecordTableColumnWidths(
+  columnKeys: string[],
+  totalWidth: number,
+  mode: RecordTableColumnWidthMode | undefined,
+  percents: Record<string, number> | undefined,
+): number[] | null {
+  if (mode !== 'equal' && mode !== 'custom') return null;
+  const n = columnKeys.length;
+  if (n === 0) return [];
+  if (mode === 'equal') return columnKeys.map(() => totalWidth / n);
+
+  const weights = columnKeys.map((key) => {
+    const percent = percents && Object.hasOwn(percents, key) ? percents[key] : undefined;
+    return typeof percent === 'number' && Number.isFinite(percent) && percent > 0 ? percent : 100 / n;
+  });
+  const sum = weights.reduce((a, b) => a + b, 0);
+  return weights.map((weight) => (totalWidth * weight) / sum);
 }
 
 export interface RecordTableColumnFitWarning {
@@ -336,12 +474,17 @@ export function evaluateRecordTableOverflowFit(
  * width }` pair fits on one line. jsPDF's standard-font text width scales
  * linearly with font size, so the exact required size is solved directly
  * (from the worst-case cell) rather than searched for.
+ *
+ * `applyFontFor` (Phase 50B) selects the font for one text right before it is
+ * measured, so a Thai cell is measured in the Thai font and the Latin cell
+ * after it is back in Helvetica.
  */
 function shrinkFontToFit(
   pdf: jsPDF,
   cells: Array<{ text: string; width: number }>,
   baseFontSize: number,
   floor: number,
+  applyFontFor: (text: string) => void,
 ): number {
   pdf.setFontSize(baseFontSize);
   let minRatio = 1;
@@ -351,6 +494,7 @@ function shrinkFontToFit(
       minRatio = 0;
       continue;
     }
+    applyFontFor(text);
     const w = pdf.getTextWidth(text);
     if (w > width) minRatio = Math.min(minRatio, width / w);
   }
@@ -495,6 +639,244 @@ export function resolveRecordTableCellLines(
   return wrapTextForCell(resolved, width, fontSize, pdf);
 }
 
+/**
+ * Phase 50B: selects the font for ONE text, right before that text is
+ * measured or drawn. The table's family is 'Helvetica'; the font manager
+ * switches to the Thai font when `text` contains Thai (and fails loudly if
+ * that font is not loaded). Every measure and draw pass of the record table
+ * goes through this, with the same normalised text it measures or draws —
+ * an empty sample would leave Thai in Helvetica, which prints garbage.
+ * Exported so `measureRecordTableHeights` (pdfTemplateRenderer.ts) applies
+ * the identical rule.
+ */
+export function applyRecordTableFont(
+  pdf: jsPDF,
+  helpers: RendererHelpers,
+  text: string,
+  bold: boolean,
+  size: number,
+  family: string = 'Helvetica',
+): void {
+  helpers.applyContentFont(pdf, text, family, bold ? 'bold' : 'normal', size);
+}
+
+/**
+ * Phase 50H2A: the font family of each band — the header cells, the data
+ * cells and the section-header cells — from that band's style. Absent =
+ * 'Helvetica', the only family before this phase. Read by `renderRecordTable`
+ * and `measureRecordTableHeights` alike, so both measure in the same font.
+ */
+export function recordTableFonts(element: RecordTableElement): {
+  headerFont: string;
+  cellFont: string;
+  sectionHeaderFont: string;
+} {
+  return {
+    headerFont: element.headerStyle?.font || 'Helvetica',
+    cellFont: element.cellStyle?.font || 'Helvetica',
+    sectionHeaderFont: element.sectionHeaderStyle?.font || 'Helvetica',
+  };
+}
+
+// ── Phase 50H2A: printed header rows ─────────────────────────────────────
+
+/** The marker a printed header cell uses for the reporting unit. */
+export const RECORD_TABLE_DIR_UNIT_MARKER = '{DIR_UNIT}';
+
+/** Thrown when a Record Table's printed header does not fill its printed columns. Stops the print. */
+export class RecordTableHeaderError extends Error {
+  constructor(columnCount: number) {
+    super(`The printed header of this Record Table does not fit its ${columnCount} columns.`);
+    this.name = 'RecordTableHeaderError';
+  }
+}
+
+/** True when the element carries printed header rows (absent or [] = today's header). */
+export function hasRecordTableHeaderRows(element: RecordTableElement): boolean {
+  return Array.isArray(element.headerRows) && element.headerRows.length > 0;
+}
+
+/** One printed header cell placed on the grid; `text` is the final text (unit replaced, normalised). */
+export interface RecordTableHeaderGridCell {
+  text: string;
+  row: number;
+  col: number;
+  colSpan: number;
+  rowSpan: number;
+}
+
+/** The printed header placed on a grid of `rowCount` rows by `columnCount` printed columns. */
+export interface RecordTableHeaderGrid {
+  rowCount: number;
+  columnCount: number;
+  /** In listing order: row by row, left to right. */
+  cells: RecordTableHeaderGridCell[];
+}
+
+/**
+ * What "{DIR_UNIT}" prints: the reporting unit of the direction the element
+ * names, otherwise the record's own. "" when there is none.
+ */
+export function recordTableReportUnit(element: RecordTableElement, record: CalibrationRecord): string {
+  if (element.directionId) {
+    const id = element.directionId;
+    const data = record.directions && Object.hasOwn(record.directions, id) ? record.directions[id] : undefined;
+    return data?.reportUnit ?? '';
+  }
+  return record.reportUnit ?? '';
+}
+
+const spanOf = (value: unknown): number | null => {
+  if (value === undefined || value === null) return 1;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : null;
+};
+
+/**
+ * Places the element's printed header rows on the grid, like an HTML table:
+ * each row lists its cells left to right and skips grid places a rowSpan from
+ * above already takes. Every grid row must be filled exactly to `columnCount`
+ * (the PRINTED columns); a cell that runs past the last column or the last
+ * row, an invalid span, or a row left short throws `RecordTableHeaderError`.
+ * Called before anything of the table is measured or drawn.
+ */
+export function placeRecordTableHeaderGrid(
+  element: RecordTableElement,
+  record: CalibrationRecord,
+  columnCount: number,
+  normalizePdfText: (text: string) => string,
+): RecordTableHeaderGrid {
+  const rows = element.headerRows ?? [];
+  const rowCount = rows.length;
+  const unit = recordTableReportUnit(element, record);
+  const taken: boolean[][] = rows.map(() => new Array<boolean>(columnCount).fill(false));
+  const cells: RecordTableHeaderGridCell[] = [];
+
+  for (let r = 0; r < rowCount; r++) {
+    const listed = Array.isArray(rows[r]?.cells) ? rows[r].cells : [];
+    let c = 0;
+    for (const cell of listed) {
+      while (c < columnCount && taken[r][c]) c++;
+      const colSpan = spanOf(cell?.colSpan);
+      const rowSpan = spanOf(cell?.rowSpan);
+      if (colSpan === null || rowSpan === null || c + colSpan > columnCount || r + rowSpan > rowCount) {
+        throw new RecordTableHeaderError(columnCount);
+      }
+      for (let rr = r; rr < r + rowSpan; rr++) {
+        for (let cc = c; cc < c + colSpan; cc++) {
+          if (taken[rr][cc]) throw new RecordTableHeaderError(columnCount);
+          taken[rr][cc] = true;
+        }
+      }
+      const raw = String(cell?.text ?? '').split(RECORD_TABLE_DIR_UNIT_MARKER).join(unit);
+      cells.push({ text: normalizePdfText(raw), row: r, col: c, colSpan, rowSpan });
+      c += colSpan;
+    }
+    if (taken[r].some((t) => !t)) throw new RecordTableHeaderError(columnCount);
+  }
+
+  return { rowCount, columnCount, cells };
+}
+
+/** A header cell's text split at its forced line breaks — before any word wrap. */
+function headerParagraphs(text: string): string[] {
+  return text.split(/\r?\n/);
+}
+
+/** One printed header cell, laid out. `x` / `y` are offsets from the table's left edge / header top. */
+export interface RecordTableHeaderLayoutCell extends RecordTableHeaderGridCell {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  lines: string[];
+}
+
+export interface RecordTableHeaderLayout {
+  cells: RecordTableHeaderLayoutCell[];
+  rowHeights: number[];
+  /** The whole printed header's height: what pagination reserves and what is drawn. */
+  height: number;
+}
+
+/**
+ * Phase 50H2A: the ONE layout of a printed header — each cell's position,
+ * size and lines, and each grid row's height. `renderRecordTable` (draw) and
+ * `measureRecordTableHeights` (pdfTemplateRenderer.ts, pagination) both call
+ * it, so the header measured is the header drawn.
+ *
+ *   - Lines: split at "\n", then each part wrapped at words to the cell's
+ *     width. Never truncated, whatever `overflowMode` is.
+ *   - A grid row's height is the tallest cell that starts in it with rowSpan
+ *     1 (at least `minRowHeight`). A rowSpan cell that needs more room grows
+ *     the last row it spans.
+ *   - A cell spanning columns starts at its first column and is as wide as
+ *     the sum of its columns.
+ */
+export function layoutRecordTableHeader(params: {
+  pdf: jsPDF;
+  helpers: RendererHelpers;
+  grid: RecordTableHeaderGrid;
+  colWidths: number[];
+  fontSize: number;
+  bold: boolean;
+  family: string;
+  cellPadding: number;
+  minRowHeight: number;
+}): RecordTableHeaderLayout {
+  const { pdf, helpers, grid, colWidths, fontSize, bold, family, cellPadding, minRowHeight } = params;
+  const lineHeight = computeSafeLineHeight({ fontSize, text: '' });
+  const colOffset: number[] = [];
+  {
+    let acc = 0;
+    for (const w of colWidths) {
+      colOffset.push(acc);
+      acc += w;
+    }
+  }
+
+  const placed = grid.cells.map((cell) => {
+    const width = colWidths.slice(cell.col, cell.col + cell.colSpan).reduce((a, b) => a + b, 0);
+    const inner = Math.max(1, width - cellPadding * 2);
+    applyRecordTableFont(pdf, helpers, cell.text, bold, fontSize, family);
+    const lines = headerParagraphs(cell.text).flatMap((part) =>
+      helpers.wrapTextForCell(part, inner, fontSize, pdf),
+    );
+    const needed = lines.length * lineHeight + cellPadding * 2;
+    return { cell, width, lines, needed };
+  });
+
+  const rowHeights = new Array<number>(grid.rowCount).fill(minRowHeight);
+  for (const p of placed) {
+    if (p.cell.rowSpan === 1) rowHeights[p.cell.row] = Math.max(rowHeights[p.cell.row], p.needed);
+  }
+  for (const p of placed) {
+    if (p.cell.rowSpan === 1) continue;
+    const last = p.cell.row + p.cell.rowSpan - 1;
+    const have = rowHeights.slice(p.cell.row, last + 1).reduce((a, b) => a + b, 0);
+    if (p.needed > have) rowHeights[last] += p.needed - have;
+  }
+
+  const rowOffset: number[] = [];
+  {
+    let acc = 0;
+    for (const h of rowHeights) {
+      rowOffset.push(acc);
+      acc += h;
+    }
+  }
+
+  const cells = placed.map(({ cell, width, lines }) => ({
+    ...cell,
+    x: colOffset[cell.col],
+    y: rowOffset[cell.row],
+    width,
+    height: rowHeights.slice(cell.row, cell.row + cell.rowSpan).reduce((a, b) => a + b, 0),
+    lines,
+  }));
+
+  return { cells, rowHeights, height: rowHeights.reduce((a, b) => a + b, 0) };
+}
+
 export interface RecordTableLayout {
   /** One width (pt) per column, same order as the resolved column list. Sums to `totalWidth` unless Task 2 step 4's impossible case applies. */
   colWidths: number[];
@@ -521,6 +903,8 @@ export function computeRecordTableLayout(params: {
   rows: CalibrationRecord['rows'];
   conversionRules: ConversionRule[];
   conversionSnapshotFor: (rowIndex: number, columnKey: string) => ConversionCellSnapshot | undefined;
+  /** Phase 54C3A: `recordStandardLabels(record)`, passed by BOTH callers, so a standard cell measures as it draws. */
+  standardLabels?: Record<string, string>;
   totalWidth: number;
   fontSize: number;
   headerFontSize: number;
@@ -532,10 +916,39 @@ export function computeRecordTableLayout(params: {
   headerBold: boolean;
   sectionHeaderBold: boolean;
   helpers: RendererHelpers;
+  /** Phase 50H2A: each band's font family. Absent = 'Helvetica', as before. */
+  cellFont?: string;
+  headerFont?: string;
+  sectionHeaderFont?: string;
+  /**
+   * Phase 50H2A: the printed header, when the element has one. A column's
+   * header width is then the widest line of the colSpan-1 cells covering it
+   * (0 when only spanning cells cover it), and the header font shrink uses
+   * those same lines.
+   */
+  headerGrid?: RecordTableHeaderGrid;
+  /**
+   * Phase 51: the element's `columnWidthMode` / `columnWidthPercents`, passed
+   * by BOTH callers so the draw and measure passes cannot get different
+   * widths. Absent = 'auto', today's content-based widths.
+   */
+  columnWidthMode?: RecordTableColumnWidthMode;
+  columnWidthPercents?: Record<string, number>;
 }): RecordTableLayout {
   const {
     pdf, columns, rows, conversionRules, conversionSnapshotFor, totalWidth, cellPadding, helpers,
   } = params;
+  const cellFont = params.cellFont ?? 'Helvetica';
+  const headerFont = params.headerFont ?? 'Helvetica';
+  const sectionHeaderFont = params.sectionHeaderFont ?? 'Helvetica';
+  const headerGrid = params.headerGrid;
+
+  // Phase 50H2A: each line of each colSpan-1 printed header cell, with its column.
+  const singleColumnHeaderLines = headerGrid
+    ? headerGrid.cells
+      .filter((cell) => cell.colSpan === 1)
+      .flatMap((cell) => headerParagraphs(cell.text).map((text) => ({ col: cell.col, text })))
+    : [];
 
   const cellTextFor = (ri: number, col: RecordTableColumnPlan) =>
     helpers.normalizePdfText(
@@ -543,29 +956,52 @@ export function computeRecordTableLayout(params: {
         targetUnit: col.unit,
         rules: conversionRules,
         snapshot: conversionSnapshotFor(ri, col.key),
-      }),
+      }, col.numberFormat, params.standardLabels),
     );
 
-  // ── Natural widths (Task 2 step 1) ─────────────────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', params.headerBold ? 'bold' : 'normal', params.headerFontSize);
-  pdf.setFontSize(params.headerFontSize);
-  const headerNatural = columns.map((col) => pdf.getTextWidth(helpers.normalizePdfText(col.label)));
+  // Phase 50B: the font is chosen from the real text, right before that text
+  // is measured. Thai selects the Thai font; anything else stays 'Helvetica',
+  // so a Latin-only table measures exactly as it did.
+  const fontFor = (text: string, bold: boolean, size: number, family: string) =>
+    applyRecordTableFont(pdf, helpers, text, bold, size, family);
 
-  helpers.applyContentFont(pdf, '', 'Helvetica', params.cellBold ? 'bold' : 'normal', params.fontSize);
-  pdf.setFontSize(params.fontSize);
+  // ── Natural widths (Task 2 step 1) ─────────────────────────────────────
+  const headerNatural = headerGrid
+    ? columns.map((_, ci) => {
+      let widest = 0;
+      for (const line of singleColumnHeaderLines) {
+        if (line.col !== ci) continue;
+        fontFor(line.text, params.headerBold, params.headerFontSize, headerFont);
+        pdf.setFontSize(params.headerFontSize);
+        widest = Math.max(widest, pdf.getTextWidth(line.text));
+      }
+      return widest;
+    })
+    : columns.map((col) => {
+      const label = helpers.normalizePdfText(col.label);
+      fontFor(label, params.headerBold, params.headerFontSize, headerFont);
+      pdf.setFontSize(params.headerFontSize);
+      return pdf.getTextWidth(label);
+    });
+
   const cellNatural = columns.map(() => 0);
   for (let ri = 0; ri < rows.length; ri++) {
     for (let ci = 0; ci < columns.length; ci++) {
-      const w = pdf.getTextWidth(cellTextFor(ri, columns[ci]));
+      const text = cellTextFor(ri, columns[ci]);
+      fontFor(text, params.cellBold, params.fontSize, cellFont);
+      pdf.setFontSize(params.fontSize);
+      const w = pdf.getTextWidth(text);
       if (w > cellNatural[ci]) cellNatural[ci] = w;
     }
   }
 
   const natural = columns.map((_, i) => Math.max(headerNatural[i], cellNatural[i]) + cellPadding * 2);
-  const colWidths = distributeRecordTableColumnWidths(natural, totalWidth, RECORD_TABLE_MIN_COLUMN_WIDTH);
+  // Phase 51: 'equal' / 'custom' replace steps 1-2 (and the floor); font-shrink below runs on them unchanged.
+  const colWidths = declaredRecordTableColumnWidths(
+    columns.map((col) => col.key), totalWidth, params.columnWidthMode, params.columnWidthPercents,
+  ) ?? distributeRecordTableColumnWidths(natural, totalWidth, RECORD_TABLE_MIN_COLUMN_WIDTH);
 
   // ── Font-shrink degradation, per band (Task 2 step 3a) ─────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', params.cellBold ? 'bold' : 'normal', params.fontSize);
   const cellFontSize = shrinkFontToFit(
     pdf,
     rows.flatMap((_, ri) => columns.map((col, ci) => ({
@@ -574,19 +1010,21 @@ export function computeRecordTableLayout(params: {
     }))),
     params.fontSize,
     RECORD_TABLE_FONT_FLOOR,
+    (text) => fontFor(text, params.cellBold, params.fontSize, cellFont),
   );
 
-  helpers.applyContentFont(pdf, '', 'Helvetica', params.headerBold ? 'bold' : 'normal', params.headerFontSize);
   const headerFontSize = shrinkFontToFit(
     pdf,
-    columns.map((col, ci) => ({ text: helpers.normalizePdfText(col.label), width: colWidths[ci] - cellPadding * 2 })),
+    headerGrid
+      ? singleColumnHeaderLines.map((line) => ({ text: line.text, width: colWidths[line.col] - cellPadding * 2 }))
+      : columns.map((col, ci) => ({ text: helpers.normalizePdfText(col.label), width: colWidths[ci] - cellPadding * 2 })),
     params.headerFontSize,
     RECORD_TABLE_FONT_FLOOR,
+    (text) => fontFor(text, params.headerBold, params.headerFontSize, headerFont),
   );
 
   let sectionHeaderFontSize = params.sectionHeaderFontSize;
   if (params.showSectionHeaders) {
-    helpers.applyContentFont(pdf, '', 'Helvetica', params.sectionHeaderBold ? 'bold' : 'normal', params.sectionHeaderFontSize);
     sectionHeaderFontSize = shrinkFontToFit(
       pdf,
       params.spans.map((span) => ({
@@ -595,6 +1033,7 @@ export function computeRecordTableLayout(params: {
       })),
       params.sectionHeaderFontSize,
       RECORD_TABLE_FONT_FLOOR,
+      (text) => fontFor(text, params.sectionHeaderBold, params.sectionHeaderFontSize, sectionHeaderFont),
     );
   }
 
@@ -620,6 +1059,12 @@ export function renderRecordTable(
   const columns = getRecordTableColumns(element, template, record.columnUnits ?? {});
   if (columns.length === 0) return;
 
+  // Phase 50H2A: a printed header that does not fill the printed columns
+  // throws here, before anything of the table is drawn.
+  const headerGrid = hasRecordTableHeaderRows(element)
+    ? placeRecordTableHeaderGrid(element, record, columns.length, helpers.normalizePdfText)
+    : undefined;
+
   // ADR-015 D2: the shared rule library, threaded through jobData by
   // recordTemplatePrintService.prepareRecordDataContext. Absent (e.g. an
   // older caller / test fixture that hasn't been updated) behaves exactly
@@ -627,19 +1072,28 @@ export function renderRecordTable(
   // "no rule" marker, never a crash.
   const conversionRules: ConversionRule[] = (jobData as any)?.conversionRules ?? [];
 
-  const rows = slice ? record.rows.slice(slice.rowStart, slice.rowEnd) : record.rows;
+  // Phase 50B: the rows (and their frozen conversions) of the direction this
+  // element names, or the record's own when the template has no directions.
+  // `measureRecordTableHeights` reads the same helper.
+  const source = recordTableSource(element, record, template);
+  const rows = slice ? source.rows.slice(slice.rowStart, slice.rowEnd) : source.rows;
   if (rows.length === 0) return;
 
+  // Phase 54C3A: the frozen standards' names; `measureRecordTableHeights` builds the same.
+  const standardLabels = recordStandardLabels(record);
+
   // `conversionSnapshots` is keyed by `${rowIndex}:${columnKey}` against the
-  // record's FULL, unsliced row array (see calibrationRecordService's
+  // source's FULL, unsliced row array (see calibrationRecordService's
   // buildConversionSnapshots) — a slice offsets `ri` below, so every lookup
   // must add it back to land on the same key commit-time wrote.
   const rowIndexOffset = slice?.rowStart ?? 0;
   const conversionSnapshotFor = (ri: number, columnKey: string): ConversionCellSnapshot | undefined =>
-    record.conversionSnapshots?.[`${rowIndexOffset + ri}:${columnKey}`];
+    source.conversionSnapshots?.[`${rowIndexOffset + ri}:${columnKey}`];
 
-  const showSectionHeaders = element.showSectionHeaders ?? true;
+  // A printed header replaces the section row, so showSectionHeaders applies only without one.
+  const showSectionHeaders = headerGrid ? false : (element.showSectionHeaders ?? true);
   const spans = showSectionHeaders ? computeSectionSpans(columns) : [];
+  const { headerFont, cellFont, sectionHeaderFont } = recordTableFonts(element);
 
   const x = element.x ?? 0;
   const y = element.y ?? 0;
@@ -674,10 +1128,13 @@ export function renderRecordTable(
   // `measureRecordTableHeights` (pdfTemplateRenderer.ts) exactly, or
   // pagination slices against a layout that doesn't match what's drawn.
   const layout = computeRecordTableLayout({
-    pdf, columns, rows: record.rows, conversionRules, conversionSnapshotFor: (ri, key) =>
-      record.conversionSnapshots?.[`${ri}:${key}`],
+    pdf, columns, rows: source.rows, conversionRules, conversionSnapshotFor: (ri, key) =>
+      source.conversionSnapshots?.[`${ri}:${key}`],
+    standardLabels,
     totalWidth, fontSize, headerFontSize, sectionHeaderFontSize,
     showSectionHeaders, spans, cellPadding, cellBold, headerBold, sectionHeaderBold, helpers,
+    cellFont, headerFont, sectionHeaderFont, headerGrid,
+    columnWidthMode: element.columnWidthMode, columnWidthPercents: element.columnWidthPercents,
   });
   const { colWidths } = layout;
   const colX: number[] = [];
@@ -699,32 +1156,43 @@ export function renderRecordTable(
   // ── Pass 1: section header row height (if shown) ──────────────────────
   let sectionHeaderHeight = 0;
   if (showSectionHeaders) {
-    helpers.applyContentFont(pdf, '', 'Helvetica', sectionHeaderBold ? 'bold' : 'normal', layout.sectionHeaderFontSize);
     sectionHeaderHeight = minRowHeight;
     for (const span of spans) {
       const width = Math.max(1, spanWidth(span) - cellPadding * 2);
+      const sectionText = helpers.normalizePdfText(span.sectionLabel);
+      applyRecordTableFont(pdf, helpers, sectionText, sectionHeaderBold, layout.sectionHeaderFontSize, sectionHeaderFont);
       const lines = resolveRecordTableCellLines(
-        pdf, helpers.normalizePdfText(span.sectionLabel), width, layout.sectionHeaderFontSize,
+        pdf, sectionText, width, layout.sectionHeaderFontSize,
         overflowMode, maxWrapLines, helpers.wrapTextForCell,
       );
       sectionHeaderHeight = Math.max(sectionHeaderHeight, lines.length * sectionHeaderLineHeight + cellPadding * 2);
     }
   }
 
+  // ── Pass 1: printed header (Phase 50H2A) — the same layout measureRecordTableHeights uses
+  const printedHeader = headerGrid
+    ? layoutRecordTableHeader({
+      pdf, helpers, grid: headerGrid, colWidths, fontSize: layout.headerFontSize,
+      bold: headerBold, family: headerFont, cellPadding, minRowHeight,
+    })
+    : undefined;
+
   // ── Pass 1: column header row height ──────────────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', headerBold ? 'bold' : 'normal', layout.headerFontSize);
+  // (none when a printed header replaces it)
+  const columnNameRow = printedHeader ? [] : columns;
   let headerHeight = minRowHeight;
-  for (let i = 0; i < columns.length; i++) {
+  for (let i = 0; i < columnNameRow.length; i++) {
     const width = Math.max(1, colWidths[i] - cellPadding * 2);
+    const labelText = helpers.normalizePdfText(columns[i].label);
+    applyRecordTableFont(pdf, helpers, labelText, headerBold, layout.headerFontSize, headerFont);
     const lines = resolveRecordTableCellLines(
-      pdf, helpers.normalizePdfText(columns[i].label), width, layout.headerFontSize,
+      pdf, labelText, width, layout.headerFontSize,
       overflowMode, maxWrapLines, helpers.wrapTextForCell,
     );
     headerHeight = Math.max(headerHeight, lines.length * headerLineHeight + cellPadding * 2);
   }
 
   // ── Pass 1: data row heights, from the FORMATTED cell string (ADR-011) ─
-  helpers.applyContentFont(pdf, '', 'Helvetica', cellBold ? 'bold' : 'normal', layout.cellFontSize);
   const rowHeights: number[] = rows.map((row, ri) => {
     let rh = minRowHeight;
     for (let i = 0; i < columns.length; i++) {
@@ -735,8 +1203,9 @@ export function renderRecordTable(
           targetUnit: col.unit,
           rules: conversionRules,
           snapshot: conversionSnapshotFor(ri, col.key),
-        }),
+        }, col.numberFormat, standardLabels),
       );
+      applyRecordTableFont(pdf, helpers, raw, cellBold, layout.cellFontSize, cellFont);
       const lines = resolveRecordTableCellLines(pdf, raw, width, layout.cellFontSize, overflowMode, maxWrapLines, helpers.wrapTextForCell);
       rh = Math.max(rh, lines.length * cellLineHeight + cellPadding * 2);
     }
@@ -751,7 +1220,6 @@ export function renderRecordTable(
 
   // ── Pass 2: section header band ───────────────────────────────────────
   if (showSectionHeaders) {
-    helpers.applyContentFont(pdf, '', 'Helvetica', sectionHeaderBold ? 'bold' : 'normal', layout.sectionHeaderFontSize);
     pdf.setFontSize(layout.sectionHeaderFontSize);
     for (const span of spans) {
       const sx = spanX(span);
@@ -763,8 +1231,10 @@ export function renderRecordTable(
       pdf.rect(sx, curY, sw, sectionHeaderHeight);
       pdf.setTextColor('#111827');
       const width = Math.max(1, sw - cellPadding * 2);
+      const sectionText = helpers.normalizePdfText(span.sectionLabel);
+      applyRecordTableFont(pdf, helpers, sectionText, sectionHeaderBold, layout.sectionHeaderFontSize, sectionHeaderFont);
       const lines = resolveRecordTableCellLines(
-        pdf, helpers.normalizePdfText(span.sectionLabel), width, layout.sectionHeaderFontSize,
+        pdf, sectionText, width, layout.sectionHeaderFontSize,
         overflowMode, maxWrapLines, helpers.wrapTextForCell,
       );
       if (lines.length <= 1) {
@@ -789,10 +1259,33 @@ export function renderRecordTable(
     curY += sectionHeaderHeight;
   }
 
+  // ── Pass 2: printed header (Phase 50H2A) ──────────────────────────────
+  // Every cell centred both ways; lines are already wrapped to the cell, so
+  // no maxWidth (jsPDF would re-wrap them onto one baseline).
+  if (printedHeader) {
+    pdf.setFontSize(layout.headerFontSize);
+    for (const cell of printedHeader.cells) {
+      const cx = x + cell.x;
+      const cy = curY + cell.y;
+      pdf.setFillColor(headerBg);
+      pdf.rect(cx, cy, cell.width, cell.height, 'F');
+      pdf.setDrawColor(borderColor);
+      pdf.setLineWidth(borderWidth);
+      pdf.rect(cx, cy, cell.width, cell.height);
+      pdf.setTextColor('#111827');
+      applyRecordTableFont(pdf, helpers, cell.text, headerBold, layout.headerFontSize, headerFont);
+      let lineY = cy + (cell.height - cell.lines.length * headerLineHeight) / 2 + layout.headerFontSize;
+      for (const line of cell.lines) {
+        pdf.text(line, cx + cell.width / 2, lineY, { align: 'center' });
+        lineY += headerLineHeight;
+      }
+    }
+    curY += printedHeader.height;
+  }
+
   // ── Pass 2: column header band ────────────────────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', headerBold ? 'bold' : 'normal', layout.headerFontSize);
-  pdf.setFontSize(layout.headerFontSize);
-  for (let i = 0; i < columns.length; i++) {
+  if (!printedHeader) pdf.setFontSize(layout.headerFontSize);
+  for (let i = 0; i < columnNameRow.length; i++) {
     const cx = colX[i];
     const cw = colWidths[i];
     pdf.setFillColor(headerBg);
@@ -802,8 +1295,10 @@ export function renderRecordTable(
     pdf.rect(cx, curY, cw, headerHeight);
     pdf.setTextColor('#111827');
     const width = Math.max(1, cw - cellPadding * 2);
+    const labelText = helpers.normalizePdfText(columns[i].label);
+    applyRecordTableFont(pdf, helpers, labelText, headerBold, layout.headerFontSize, headerFont);
     const lines = resolveRecordTableCellLines(
-      pdf, helpers.normalizePdfText(columns[i].label), width, layout.headerFontSize,
+      pdf, labelText, width, layout.headerFontSize,
       overflowMode, maxWrapLines, helpers.wrapTextForCell,
     );
     let lineY = curY + cellPadding + layout.headerFontSize;
@@ -815,10 +1310,9 @@ export function renderRecordTable(
       lineY += headerLineHeight;
     }
   }
-  curY += headerHeight;
+  if (!printedHeader) curY += headerHeight;
 
   // ── Pass 2: data rows ──────────────────────────────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', cellBold ? 'bold' : 'normal', layout.cellFontSize);
   pdf.setFontSize(layout.cellFontSize);
   for (let ri = 0; ri < rows.length; ri++) {
     if (curY >= bottomBoundary) break; // remaining rows belong on the next sub-page
@@ -840,11 +1334,14 @@ export function renderRecordTable(
           targetUnit: col.unit,
           rules: conversionRules,
           snapshot: conversionSnapshotFor(ri, col.key),
-        }),
+        }, col.numberFormat, standardLabels),
       );
       const align = col.align;
-      const textX = align === 'right' ? cx + cw - cellPadding : cx + cellPadding;
+      const textX = align === 'right'
+        ? cx + cw - cellPadding
+        : align === 'center' ? cx + cw / 2 : cx + cellPadding;
       pdf.setTextColor('#374151');
+      applyRecordTableFont(pdf, helpers, raw, cellBold, layout.cellFontSize, cellFont);
       const lines = resolveRecordTableCellLines(pdf, raw, width, layout.cellFontSize, overflowMode, maxWrapLines, helpers.wrapTextForCell);
       let lineY = curY + cellPadding + layout.cellFontSize;
       for (const line of lines) {

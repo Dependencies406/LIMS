@@ -111,6 +111,7 @@ export type {
 export {
   RESERVED_FUNCTION_NAMES,
   REPORT_VARIABLES,
+  UUC_VARIABLES,
   topologicalSort,
   validateColumnFormulas,
   validateCustomFunctions,

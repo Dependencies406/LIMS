@@ -71,6 +71,8 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { recalculateRecord } from '../../../services/recordRecalculation';
+import { directionInputsFromKey, valuesFromTickedKey } from '../../../services/recordEnvironment';
+import { recordCheckboxIds } from '../../../services/recorderTemplateValidation';
 import type { StandardsById } from '../../../services/recorderTemplateMockup';
 import type { MockupCellResult } from '../../../services/recorderTemplateMockup';
 import {
@@ -180,6 +182,38 @@ export function useLiveRecalculation(
    * Empty by default for templates with no `standard` column.
    */
   options: StandardOption[] = [],
+  /**
+   * Phase 49B: the Job item's resolution and unit text, exposed to formulas
+   * as UUC_RES / UUC_TO_N. PRIMITIVE strings on purpose — they are `recalc`
+   * dependencies, and an object or array built fresh by the caller on every
+   * render would rebuild `recalc` every render too (the freeze class in
+   * docs/reference/BUG_REPORT_RECORD_LOAD_FREEZE.md). The `{ uucResolution,
+   * uucUnit }` object is built inside `recalc` instead.
+   */
+  uucResolution?: string | null,
+  uucUnit?: string | null,
+  /**
+   * Phase 49D: which record-input checkboxes are ticked, as the stable string
+   * `tickedCheckboxKey` builds (e.g. 'INSP1,REV'). A string for the same reason
+   * as the two above: it changes only when a box is ticked or unticked.
+   */
+  tickedRecordInputs: string = '',
+  /**
+   * Phase 49F2: for one direction's grid, the template's direction ids as a
+   * comma-joined string ('T,C') and the id of the direction this grid shows
+   * ('T'). Strings for the same reason as the parameters above; the
+   * `{ directionIds, current }` object is built inside `recalc`. With
+   * `currentDirection` unset, the hook recalculates exactly as before 49F2.
+   */
+  directionIdsKey: string = '',
+  currentDirection?: string,
+  /**
+   * Phase 49G2: what is typed in this direction's input boxes, as the stable
+   * string `directionInputsKey` builds. A string for the same reason as the
+   * parameters above; `DirectionEnv.inputs` is built inside `recalc`. Unset
+   * (or `''`), there is no DIR_IN_* and the hook behaves exactly as before.
+   */
+  directionInputsKey: string = '',
 ): UseLiveRecalculationResult {
   const [rowResults, setRowResults] = useState<Array<Record<string, MockupCellResult>>>([]);
   const [summary, setSummary] = useState<Record<string, MockupCellResult>>({});
@@ -198,7 +232,22 @@ export function useLiveRecalculation(
 
   const recalc = useCallback(
     (rows: RecordRow[], env: RoundEnvironment[]) => {
-      const result = recalculateRecord(template, rows, env, standards, reportUnit);
+      const result = recalculateRecord(
+        template,
+        rows,
+        env,
+        standards,
+        reportUnit,
+        { uucResolution, uucUnit },
+        { checkboxIds: recordCheckboxIds(template), values: valuesFromTickedKey(tickedRecordInputs) },
+        currentDirection
+          ? {
+              directionIds: directionIdsKey ? directionIdsKey.split(',') : [],
+              current: currentDirection,
+              ...(directionInputsKey ? { inputs: directionInputsFromKey(directionInputsKey) } : {}),
+            }
+          : undefined,
+      );
       gridRef.current?.updateComputedValues(result.rowResults, rows);
       // Phase 21 Task 4a: push freshly-computed summary values into the
       // grid's own Summary tab (a no-op when the template has none).
@@ -207,7 +256,7 @@ export function useLiveRecalculation(
       setSummary(result.summary);
       setStandardWarnings(computeStandardWarnings(template, rows, result.rowResults, options, reportUnit));
     },
-    [template, gridRef, standards, reportUnit, options],
+    [template, gridRef, standards, reportUnit, options, uucResolution, uucUnit, tickedRecordInputs, directionIdsKey, currentDirection, directionInputsKey],
   );
 
   const handleRowsChange = useCallback(

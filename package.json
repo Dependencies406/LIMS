@@ -12,7 +12,11 @@
     "report:certificate-configs": "tsx scripts/reportCertificateNumberConfigs.ts",
     "report:record-permission-rollout": "tsx scripts/reportRecordPermissionRolloutReadiness.ts",
     "backfill:equipment-ids": "tsx scripts/backfillEquipmentIds.ts",
-    "migrate:std-constants": "tsx scripts/migrateStandardUncertaintyToConstants.ts"
+    "migrate:std-constants": "tsx scripts/migrateStandardUncertaintyToConstants.ts",
+    "import:template": "tsx scripts/importRecorderTemplate.ts",
+    "create:test-pdf-template": "tsx scripts/createDirectionTestPdfTemplate.ts",
+    "create:force-certificate": "tsx scripts/createForceCertificatePdfTemplate.ts",
+    "create:force-data-record": "tsx scripts/createForceDataRecordPdfTemplate.ts"
   },
   "dependencies": {
     "@trebco/treb": "^38.6.2",

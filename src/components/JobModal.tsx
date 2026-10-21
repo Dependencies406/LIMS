@@ -133,6 +133,38 @@ const WORK_AUTH_TERMS_AND_CONDITIONS = [
   'No Urgent Service: Express or urgent service is not available. Standard turnaround time will be confirmed at contract review. This policy is in line with current operational capacity.',
 ].join('\n\n');
 
+/** A value as stable JSON: keys sorted, undefined left out, toJSON applied (Dates, Timestamps). */
+function stableFormJson(value: unknown): string {
+  const normalise = (v: unknown): unknown => {
+    if (v !== null && typeof v === 'object' && typeof (v as { toJSON?: unknown }).toJSON === 'function') {
+      return normalise((v as { toJSON: () => unknown }).toJSON());
+    }
+    if (Array.isArray(v)) return v.map(normalise);
+    if (v !== null && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(v as Record<string, unknown>).sort()) {
+        const item = (v as Record<string, unknown>)[key];
+        if (item !== undefined) out[key] = normalise(item);
+      }
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(normalise(value)) ?? '';
+}
+
+/**
+ * Phase 48C — does the form hold changes that are not saved? Both arguments
+ * are what `getJobForPreview()` returns: `snapshot` taken when the form was
+ * last filled from the saved job or last saved, `current` taken now.
+ * `createdAt` and `updatedAt` are left out: the form does not edit them.
+ */
+export function hasUnsavedJobFormChanges(snapshot: Job, current: Job): boolean {
+  const { createdAt: _sc, updatedAt: _su, ...savedForm } = snapshot;
+  const { createdAt: _cc, updatedAt: _cu, ...currentForm } = current;
+  return stableFormJson(savedForm) !== stableFormJson(currentForm);
+}
+
 export const JobModal: React.FC<JobModalProps> = ({
   job,
   customers,
@@ -197,6 +229,28 @@ export const JobModal: React.FC<JobModalProps> = ({
    * them; closing without saving deletes nothing.
    */
   const removedNoteFilesRef = useRef<FileAttachment[]>([]);
+  /**
+   * Phase 48C — the PDF prints the saved job only. This is the form (as
+   * `getJobForPreview()` returns it) when last filled from the saved job or
+   * last saved; the PDF button compares the form with it. Null until taken.
+   */
+  const savedFormSnapshotRef = useRef<Job | null>(null);
+  /** The form as of the last commit: was it clean before a change that came from the database? */
+  const lastFormJobRef = useRef<Job | null>(null);
+  /**
+   * Taking the snapshot takes two commits: the one that shows the request,
+   * whose effects (signer names, a late users list) may still change the form,
+   * then the next, where those changes have been applied.
+   */
+  const [formSnapshotRequest, setFormSnapshotRequest] = useState(0);
+  const [formSnapshotSettle, setFormSnapshotSettle] = useState(0);
+  const requestFormSnapshot = useCallback(() => setFormSnapshotRequest((n) => n + 1), []);
+  /** No unsaved edits as of the last commit — or no snapshot yet, while the form is being filled. */
+  const formWasClean = () => {
+    const snapshot = savedFormSnapshotRef.current;
+    const last = lastFormJobRef.current;
+    return !snapshot || !last || !hasUnsavedJobFormChanges(snapshot, last);
+  };
 
   const [activeJobTab, setActiveJobTab] = useState<JobModalTab>('job');
   const [customerSuggestOpen, setCustomerSuggestOpen] = useState(false);
@@ -390,12 +444,17 @@ export const JobModal: React.FC<JobModalProps> = ({
     const target = currentJob ? currentJob.id : null;
     if (formFilledForRef.current === target) {
       if (currentJob) {
+        // Item files and a SoC PDF come from the database, which already
+        // holds them: a form with no unsaved edits stays so (Phase 48C).
+        const wasClean = formWasClean();
         setEquipment((prev) => withServerAttachments(prev, storedItems(currentJob)));
+        if (wasClean) requestFormSnapshot();
       }
       return;
     }
     formFilledForRef.current = target;
     removedNoteFilesRef.current = [];
+    savedFormSnapshotRef.current = null;
 
     if (currentJob) {
       setForm({
@@ -476,6 +535,9 @@ export const JobModal: React.FC<JobModalProps> = ({
       setCustomerSignature(currentJob.workAuthorization?.customerSignature);
       setStaffSignature(currentJob.workAuthorization?.staffSignature);
       setTechnicalReviewerSignature(currentJob.workAuthorization?.technicalReviewerSignature);
+
+      // The form now shows the saved job (Phase 48C).
+      requestFormSnapshot();
     } else {
       // Reset form for new job creation
       setForm({
@@ -566,6 +628,12 @@ export const JobModal: React.FC<JobModalProps> = ({
     });
   }, [users]);
 
+  // That mapping is not an edit: a form with no unsaved edits stays so (Phase 48C).
+  useEffect(() => {
+    if (formWasClean()) requestFormSnapshot();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [users]);
+
   // Auto-update customer signer name when contact name changes
   useEffect(() => {
     if (form.customerContact && customerSignature) {
@@ -602,7 +670,10 @@ export const JobModal: React.FC<JobModalProps> = ({
     }
   }, [currentJob]);
 
-  /** Live Job snapshot from the form for template-based PDF. */
+  /**
+   * The form as a Job. Phase 48C: the PDF prints `currentJob` (the saved job);
+   * this is what the unsaved-changes check compares.
+   */
   const getJobForPreview = (): Job => {
     const serviceInformation = {
       serviceRequested: form.serviceRequested,
@@ -654,6 +725,34 @@ export const JobModal: React.FC<JobModalProps> = ({
     };
   };
 
+  // Phase 48C snapshot, step 1: the commit that shows the request has run its
+  // effects — any change they make lands in the next commit, with step 2.
+  useEffect(() => {
+    if (formSnapshotRequest > 0) setFormSnapshotSettle((n) => n + 1);
+  }, [formSnapshotRequest]);
+
+  // Step 2: the form has settled; take the snapshot.
+  useEffect(() => {
+    if (formSnapshotSettle > 0) savedFormSnapshotRef.current = getJobForPreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formSnapshotSettle]);
+
+  // The form as of this commit, for formWasClean(). Declared after the fill
+  // and users effects, so they read the commit before.
+  useEffect(() => {
+    lastFormJobRef.current = getJobForPreview();
+  });
+
+  /** PDF button (Phase 48C): the PDF prints the saved job, so unsaved edits must be saved first. */
+  const handleOpenTemplatePdfPreview = () => {
+    const snapshot = savedFormSnapshotRef.current;
+    if (snapshot && hasUnsavedJobFormChanges(snapshot, getJobForPreview())) {
+      setError('Save the job first. The PDF shows the saved job only.');
+      return;
+    }
+    setShowTemplatePdfPreview(true);
+  };
+
   // Function to refresh job data from Firestore
   const refreshJobData = async (jobId: string) => {
     try {
@@ -678,8 +777,11 @@ export const JobModal: React.FC<JobModalProps> = ({
    * survive, and "Received by" and the other displays read the form.
    */
   const handleAssigned = async ({ assignedStaff, assigneeName }: JobAssignmentResult) => {
+    // Assign has saved the person: a form with no unsaved edits stays so (Phase 48C).
+    const wasClean = formWasClean();
     setForm((prev) => ({ ...prev, assignedStaff }));
     if (currentJob) await refreshJobData(currentJob.id);
+    if (wasClean) requestFormSnapshot();
     setSuccessMessage(`Job assigned to ${assigneeName}`);
     setShowSuccess(true);
     setTimeout(() => {
@@ -1253,6 +1355,8 @@ export const JobModal: React.FC<JobModalProps> = ({
         equipmentIndex
       );
 
+      // The number is saved below: a form with no unsaved edits stays so (Phase 48C).
+      const wasClean = formWasClean();
       const next = [...equipment];
       next[equipmentIndex] = { ...next[equipmentIndex], certificateNumber };
       setEquipment(next);
@@ -1274,6 +1378,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       });
 
       await refreshJobData(currentJob.id);
+      if (wasClean) requestFormSnapshot();
     } catch (err: any) {
       setActiveJobTab('items');
       setError(err?.message || 'Failed to generate certificate number.');
@@ -1414,6 +1519,8 @@ export const JobModal: React.FC<JobModalProps> = ({
 
         // Refresh job data to get the latest from Firestore
         await refreshJobData(currentJob.id);
+        // The form is saved: it is the new snapshot (Phase 48C).
+        requestFormSnapshot();
       } else {
         // Creating new job — the server issues the number (Phase 46C). Leaving
         // "Request No." as shown (or blank) asks for the next number; anything
@@ -1807,7 +1914,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                   className="inline-flex items-center justify-center h-9 w-9 rounded-md border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                   disabled={loading}
                   title="Template PDF preview"
-                  onClick={() => setShowTemplatePdfPreview(true)}
+                  onClick={handleOpenTemplatePdfPreview}
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
                     <path
@@ -1877,7 +1984,7 @@ export const JobModal: React.FC<JobModalProps> = ({
           <TemplateBasedPdfPreviewModal
             isOpen={showTemplatePdfPreview}
             onClose={() => setShowTemplatePdfPreview(false)}
-            job={getJobForPreview()}
+            job={currentJob}
             defaultTemplateId={linkedPdfTemplateId}
             onTemplateSelected={handlePdfTemplateSelected}
           />
@@ -2291,11 +2398,11 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </div>
               </div>
 
-              {/* Start Date */}
+              {/* Received Date (Phase 50H3: stored as startDate) */}
               <div className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div className="w-full min-w-0 sm:flex-1">
-                  <label className="text-sm font-medium text-gray-700">Start Date</label>
-                  <p className="text-xs text-gray-500">When the job begins</p>
+                  <label className="text-sm font-medium text-gray-700">Received Date</label>
+                  <p className="text-xs text-gray-500">Item received at the lab, or arrival on site — printed on certificates</p>
                 </div>
                 <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
                   <input
@@ -2776,8 +2883,19 @@ export const JobModal: React.FC<JobModalProps> = ({
                         : <ExcelIcon className="w-4 h-4" />
                       }
                     </button>
-                    {/* Recording sheet feature paused (freeze bug, docs/BUG_REPORT_RECORD_LOAD_FREEZE.md) —
-                        button hidden until development resumes. */}
+                    {/* Admin-only while the recorder is in development (owner decision 2026-10-08). */}
+                    {isAdmin && currentJob?.id && eq.id ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/jobs/${currentJob.id}/items/${eq.id}/record`)}
+                        title="Open calibration recording sheet for this item"
+                        className="shrink-0 p-1.5 rounded-lg border border-gray-200 bg-white text-gray-500 hover:text-primary-600 hover:bg-primary-50 hover:border-primary-200 transition-colors"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M9 12h6m-6 4h6m-9 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => {

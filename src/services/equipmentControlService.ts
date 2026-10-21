@@ -71,6 +71,7 @@ function mapEquipment(id: string, data: Record<string, unknown>): EquipmentRecor
     externalProvider: Boolean(data.externalProvider),
     isReferenceStandard: Boolean(data.isReferenceStandard),
     capacity: data.capacity as string | undefined,
+    traceability: typeof data.traceability === 'string' ? data.traceability : undefined,
     usageRange: data.usageRange as string | undefined,
     usageCriteria: data.usageCriteria as string | undefined,
     usagePeriodStart: data.usagePeriodStart as string | undefined,
@@ -163,6 +164,8 @@ export interface EquipmentInput {
   /** Selectable as a reference standard in a record's `standard` column (ADR-014 D3). */
   isReferenceStandard?: boolean;
   capacity?: string;
+  /** Phase 49H: printed on certificates; "" clears it. */
+  traceability?: string;
   usageRange?: string;
   usageCriteria?: string;
   usagePeriodStart?: string;

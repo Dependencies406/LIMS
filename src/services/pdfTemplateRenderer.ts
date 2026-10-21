@@ -10,6 +10,7 @@ import jsPDF from 'jspdf';
 import type { Job, CompanyInfo, ConversionRule, DocumentIndexItem, DocumentSource, CalibrationRecord, RecorderTemplate } from '../types';
 import type {
   PdfTemplate,
+  PdfPage,
   PdfElement,
   TextElement,
   ImageElement,
@@ -22,23 +23,29 @@ import type {
   TrebTableElement,
   TrainingTableElement,
   RecordTableElement,
+  StandardsTableElement,
   RecordTableOverflowMode,
 } from '../modules/pdf-template-builder/types';
 import { assertNever } from '../modules/pdf-template-builder/types';
-import { renderEquipmentTable, resolveEquipmentCellText } from './pdf-renderers/renderEquipmentTable';
-import { renderDocumentsTable } from './pdf-renderers/renderDocumentsTable';
-import { renderTrainingTable } from './pdf-renderers/renderTrainingTable';
-import { renderRecordTable, getRecordTableColumns, computeSectionSpans, formatRecordValueForPdf, computeRecordTableLayout, resolveRecordTableCellLines, clampRecordTableMaxWrapLines } from './pdf-renderers/renderRecordTable';
+import { renderEquipmentTable, computeEquipmentTableLayout, measureEquipmentTableRows } from './pdf-renderers/renderEquipmentTable';
+import { renderDocumentsTable, computeDocumentsTableLayout, measureDocumentsTableRows } from './pdf-renderers/renderDocumentsTable';
+import { renderTrainingTable, computeTrainingTableLayout, measureTrainingTableRows } from './pdf-renderers/renderTrainingTable';
+import { renderStandardsTable } from './pdf-renderers/renderStandardsTable';
+import { renderRecordTable, getRecordTableColumns, computeSectionSpans, formatRecordValueForPdf, computeRecordTableLayout, resolveRecordTableCellLines, clampRecordTableMaxWrapLines, recordTableSource, applyRecordTableFont, recordTableFonts, hasRecordTableHeaderRows, placeRecordTableHeaderGrid, layoutRecordTableHeader } from './pdf-renderers/renderRecordTable';
 import type { RendererHelpers } from './pdf-renderers/rendererHelpers';
 import { documentIndexService } from './documentIndexService';
-import { pdfDataResolver, type MissingDataReport } from './pdfDataResolver';
+import { pdfDataResolver, isRecordSignatureKey, isRecordDirectionRemarkKey, type MissingDataReport } from './pdfDataResolver';
+import { recordStandardLabels } from './pdf-renderers/recordStandardLabel';
 import { getCompanyInfo, formatCompanyAddress } from './companyInfoService';
+import { resolveCompanyLogo } from './companyLogo';
 import { customerService } from './customerService';
 import { userService } from './userService';
 import { getDataSourceDiscovery } from './dataSourceDiscoveryService';
 import { spreadsheetTemplateService } from './spreadsheetTemplateService';
 import { computeSafeLineHeight, layoutTextToLines } from './pdfTextLayoutService';
 import { pdfFontManager } from './pdfFontManager';
+import { directionRuleMet, visibleElements } from './pdf-renderers/directionRule';
+import { certificateTextFor } from './pdf-renderers/certificateTextSource';
 import { formatDateForDisplay } from '../utils/dateDisplayFormatter';
 import { evaluateSpreadsheet } from '../modules/spreadsheet/services/spreadsheetEngine';
 import type { TREBDocument } from '@trebco/treb';
@@ -70,6 +77,13 @@ export interface PdfRenderJobData {
 export interface RenderResult {
   pdf: jsPDF;
   missingData: MissingDataReport[];
+}
+
+/** Phase 54C1: the element names its own words for true / false (both must be text). */
+function hasBooleanText(element: TextElement): element is TextElement & { booleanText: { true: string; false: string } } {
+  const words = element.booleanText;
+  return typeof words === 'object' && words !== null
+    && typeof words.true === 'string' && typeof words.false === 'string';
 }
 
 /** Generic element slices for template-page overflow continuation. */
@@ -236,7 +250,7 @@ export class PdfTemplateRenderer {
     preparedDataContext: PdfRenderJobData,
     options: RenderOptions = {}
   ): Promise<RenderResult> {
-    const pages = template.pages && template.pages.length > 0
+    const templatePages: PdfPage[] = template.pages && template.pages.length > 0
       ? template.pages
       : [{
           id: 'page_1',
@@ -246,6 +260,16 @@ export class PdfTemplateRenderer {
           elements: template.elements || [],
           backgroundPdf: template.backgroundPdf,
         }];
+
+    // Phase 50D1: a page or element whose direction rule is not met is dropped
+    // here, before planning, counting and drawing, so it adds no sub-page and
+    // "Page x of y" counts only the pages that print. No rule = always prints.
+    const pages = templatePages
+      .filter((page) => directionRuleMet(page.directionRule, preparedDataContext))
+      .map((page) => ({ ...page, elements: visibleElements(page.elements || [], preparedDataContext) }));
+    if (pages.length === 0) {
+      throw new Error('No page of this PDF template applies to this record.');
+    }
 
     const firstPageSize = pages[0]?.pageSize || template.pageSize;
     const firstOrientation = pages[0]?.orientation ?? template.orientation ?? 'portrait';
@@ -326,11 +350,15 @@ export class PdfTemplateRenderer {
   private getPaginationMode(el: PdfElement): 'static' | 'dynamic' {
     if (el.paginationMode) return el.paginationMode;
     if (el.overflowRole) return el.overflowRole;
-    // Tables that render variable-length data default to dynamic so they paginate
-    // automatically. All other elements (text, line, rectangle, image, checkbox,
-    // chart, training-table) default to static — the user must opt in via the
+    // Tables that render variable-length data (equipment, documents, training,
+    // treb, record) default to dynamic so they paginate automatically — Phase
+    // 48B added training-table, so an older saved training table with no
+    // paginationMode no longer loses the rows past the page bottom. An explicit
+    // 'static' still wins above. All other elements (text, line, rectangle,
+    // image, checkbox, chart) default to static — the user must opt in via the
     // Overflow Pagination control in the properties panel.
-    return el.type === 'equipment-table' || el.type === 'documents-table' || el.type === 'treb-table' || el.type === 'record-table'
+    return el.type === 'equipment-table' || el.type === 'documents-table' || el.type === 'training-table'
+      || el.type === 'treb-table' || el.type === 'record-table'
       ? 'dynamic'
       : 'static';
   }
@@ -533,9 +561,8 @@ export class PdfTemplateRenderer {
         });
         return;
       }
-      if (this.shouldRepeatOnOverflowPages(element)) {
-        this.renderEquipmentTableElement(pdf, element as EquipmentTableElement, jobData);
-      }
+      // Phase 48B: a split table that has printed all its slices is finished —
+      // drawing it again in full here reprinted every row.
       return;
     }
 
@@ -553,9 +580,7 @@ export class PdfTemplateRenderer {
         });
         return;
       }
-      if (this.shouldRepeatOnOverflowPages(element)) {
-        this.renderDocumentsTableElement(pdf, element as DocumentsTableElement, jobData);
-      }
+      // Phase 48B: finished split table — nothing to draw on later sub-pages.
       return;
     }
 
@@ -573,9 +598,7 @@ export class PdfTemplateRenderer {
         });
         return;
       }
-      if (this.shouldRepeatOnOverflowPages(element)) {
-        this.renderTrainingTableElement(pdf, element as TrainingTableElement, jobData);
-      }
+      // Phase 48B: finished split table — nothing to draw on later sub-pages.
       return;
     }
 
@@ -677,6 +700,9 @@ export class PdfTemplateRenderer {
         break;
       case 'record-table':
         this.renderRecordTableElement(pdf, element as RecordTableElement, jobData);
+        break;
+      case 'standards-table':
+        renderStandardsTable(pdf, element as StandardsTableElement, jobData, this.getRendererHelpers());
         break;
       default:
         // If TypeScript raises an error here, a new PdfElementType was added
@@ -782,6 +808,10 @@ export class PdfTemplateRenderer {
     s = s.replace(/\u2103/g, '°C');
     // Normalize non-breaking space to regular space
     s = s.replace(/\u00A0/g, ' ');
+    // Phase 50H2A (owner decision): Sarabun has no subscript n or i, so they
+    // print as plain letters (Fn, Fi). Stored text keeps the subscripts.
+    s = s.replace(/\u2099/g, 'n');
+    s = s.replace(/\u1D62/g, 'i');
     return s;
   }
 
@@ -886,7 +916,11 @@ export class PdfTemplateRenderer {
     checked?: boolean;
   } | null {
     let text = '';
-    if (element.dataSource?.key) {
+    if (element.certificateText) {
+      // Phase 50D2B: the sentence frozen on the record; missing = as a missing data source.
+      const sentence = certificateTextFor(element.certificateText, jobData);
+      text = sentence.missing ? (options.showMissingDataAsNA ? this.MISSING_DATA_LABEL : '') : sentence.text;
+    } else if (element.dataSource?.key) {
       const resolved = pdfDataResolver.resolveDataSource(element.dataSource.key, jobData, options.selectedEquipmentIndex);
       if (resolved.isValid) {
         let dataSourceType = element.dataSource.type;
@@ -895,8 +929,29 @@ export class PdfTemplateRenderer {
           const ds = discovery.getDataSource(element.dataSource.key);
           if (ds?.type && (ds.type === 'date' || ds.type === 'number')) dataSourceType = ds.type;
         }
-        if (dataSourceType === 'date' && element.dateFormat) text = this.formatDate(resolved.value, element.dateFormat);
+        // Dates print DD/MM/YYYY unless the element names its own format (Phase 48C). A value is a
+        // date when it is a Date, a Firestore Timestamp or an exact ISO date / date-time string; a
+        // 'date' data source with an explicit format is formatted as before. Any other string in a
+        // 'date' field (e.g. '06/10/2026') prints as stored: new Date() would read it month-first.
+        const value: unknown = resolved.value;
+        const isDateValue =
+          value instanceof Date ||
+          (typeof value === 'object' && value !== null && typeof (value as { toDate?: unknown }).toDate === 'function') ||
+          (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(value));
+        if (isDateValue || (dataSourceType === 'date' && element.dateFormat)) {
+          // A plain yyyy-mm-dd is that calendar day here; new Date('yyyy-mm-dd') would be UTC midnight,
+          // the previous day on a computer west of UTC.
+          const dayOnly = typeof value === 'string' ? value.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+          const dateValue = dayOnly
+            ? new Date(Number(dayOnly[1]), Number(dayOnly[2]) - 1, Number(dayOnly[3]))
+            : (value as Date | string);
+          text = this.formatDate(dateValue, element.dateFormat || 'DD/MM/YYYY');
+        }
         else if (dataSourceType === 'number' && element.numberFormat) text = this.formatNumber(resolved.value, element.numberFormat);
+        else if (typeof resolved.value === 'boolean' && hasBooleanText(element)) {
+          // Phase 54C1: the element's own words, in a box of any size; never the drawn checkbox.
+          text = resolved.value ? element.booleanText.true : element.booleanText.false;
+        }
         else if (typeof resolved.value === 'boolean') {
           // If this looks like a checkbox cell, render it with vector drawing (font-independent).
           const w = element.width ?? 0;
@@ -920,7 +975,13 @@ export class PdfTemplateRenderer {
         }
         else text = String(resolved.value);
       } else {
-        text = options.showMissingDataAsNA ? this.MISSING_DATA_LABEL : '';
+        // Phase 50E: a record signature nobody has signed yet prints nothing
+        // at all — never "-", even with Continue (see isRecordSignatureKey).
+        // Phase 54C3A: so does a direction's blank free remark.
+        text = options.showMissingDataAsNA && !isRecordSignatureKey(element.dataSource.key)
+          && !isRecordDirectionRemarkKey(element.dataSource.key)
+          ? this.MISSING_DATA_LABEL
+          : '';
       }
     } else if (element.staticText !== undefined) {
       text = element.staticText || '';
@@ -972,7 +1033,11 @@ export class PdfTemplateRenderer {
       const resolved = pdfDataResolver.resolveDataSource(element.dataSource.key, jobData, options.selectedEquipmentIndex);
       
       if (!resolved.isValid) {
-        if (options.showMissingDataAsNA) {
+        // Phase 50E: an unsigned record signature leaves the block empty —
+        // never the missing-data label (see isRecordSignatureKey); Phase
+        // 54C3A: nor does an image bound to a direction's blank remark.
+        if (options.showMissingDataAsNA && !isRecordSignatureKey(element.dataSource.key)
+          && !isRecordDirectionRemarkKey(element.dataSource.key)) {
           // Render "N/A" text instead
           pdf.setFontSize(12);
           pdf.setTextColor('#999999');
@@ -1156,7 +1221,7 @@ export class PdfTemplateRenderer {
       pdf.setFontSize(fontSize);
       pdf.setTextColor('#000000');
       const fontStyle = element.labelBold ? 'bold' : 'normal';
-      pdf.setFont('Helvetica', fontStyle);
+      this.applyContentFont(pdf, element.label, 'Helvetica', fontStyle, fontSize);
 
       // Vertically centre the text baseline with the box
       const labelY = y + size * 0.78;
@@ -1221,60 +1286,17 @@ export class PdfTemplateRenderer {
     jobData: any
   ): { headerHeight: number; rowHeights: number[] } {
     const equipment: any[] = Array.isArray(jobData.equipment) ? jobData.equipment : [];
-    const columns = (element.columns || [])
-      .filter((c: any) => c.visible !== false)
-      .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
-    if (columns.length === 0) return { headerHeight: 0, rowHeights: [] };
-
-    const fontSize = element.fontSize ?? element.cellStyle?.fontSize ?? 9;
-    const headerFontSize = element.headerFontSize ?? element.headerStyle?.fontSize ?? 10;
-    const headerStyle = element.headerStyle || {};
-    const headerSample = columns.map((c: any) => String(c.label || c.id || '')).join(' ');
-    const bodySample = equipment
-      .map((eq: any, i: number) => columns.map((c: any) => resolveEquipmentCellText(eq, c, i, 0)).join(' '))
-      .join(' ');
-    const lineHeight = computeSafeLineHeight({ fontSize, text: bodySample });
-    const headerLineHeight = computeSafeLineHeight({ fontSize: headerFontSize, text: headerSample });
-    const cellPadding = 4;
-    const defaultRowHeight = 18;
-
-    // Phase 30 Task 1: must match renderEquipmentTable.ts's own default
-    // (`totalWidth / columns.length`) — a fixed 60pt default here would
-    // measure against widths that don't match what's actually drawn
-    // whenever a column has no explicit `width`.
-    const totalWidth = element.width ?? 100;
-    const equalWidth = totalWidth / columns.length;
-    const colWidths = columns.map((c: any) => c.width ?? equalWidth);
-
-    this.applyContentFont(pdf, columns.map((c: any) => c.label || c.id).join(' '), undefined, headerStyle.bold ? 'bold' : 'normal', headerFontSize);
-    let headerHeight = defaultRowHeight;
-    for (let idx = 0; idx < columns.length; idx++) {
-      const col = columns[idx];
-      const cellWidth = colWidths[idx] - cellPadding * 2;
-      const lines = this.wrapTextForCell(col.label || col.id, cellWidth, headerFontSize, pdf);
-      const cellHeight =
-        lines.length > 0 ? lines.length * headerLineHeight + cellPadding * 2 : defaultRowHeight;
-      headerHeight = Math.max(headerHeight, cellHeight);
-    }
-
-    // Phase 30 Task 1: this function measures the FULL (unsliced) equipment
-    // list — like `measureRecordTableHeights`/`record.rows` (Phase 27) —
-    // so the `no` ordinal's offset here is always 0; the DRAW pass
-    // (renderEquipmentTable.ts) adds its slice's own `rowStart` on top of
-    // the same per-row index for the same absolute row number.
-    const rowHeights: number[] = [];
-    this.applyContentFont(pdf, bodySample, undefined, (element.cellStyle || {}).bold ? 'bold' : 'normal', fontSize);
-    equipment.forEach((eq: any, i: number) => {
-      const cellTexts: string[][] = columns.map((col: any, idx: number) => {
-        const val = resolveEquipmentCellText(eq, col, i, 0);
-        return this.wrapTextForCell(val, colWidths[idx] - cellPadding * 2, fontSize, pdf);
-      });
-      let rowHeight = defaultRowHeight;
-      for (const lines of cellTexts) {
-        rowHeight = Math.max(rowHeight, lines.length * lineHeight + cellPadding * 2);
-      }
-      rowHeights.push(rowHeight);
-    });
+    // Phase 48B: the SAME layout + measuring helpers renderEquipmentTable.ts
+    // draws with (fonts/line heights from the full list, draw defaults for
+    // header size and weight, widths fitted to the table) — so the slice plan
+    // matches what is drawn.
+    // Phase 30 Task 1: this measures the FULL (unsliced) list, so the `no`
+    // ordinal's offset here is always 0; the DRAW pass adds its slice's own
+    // `rowStart` on top of the same per-row index for the same absolute row.
+    const helpers = this.getRendererHelpers();
+    const layout = computeEquipmentTableLayout(element, equipment, helpers);
+    if (layout.columns.length === 0) return { headerHeight: 0, rowHeights: [] };
+    const { headerHeight, rowHeights } = measureEquipmentTableRows(pdf, layout, equipment, 0, helpers);
     return { headerHeight, rowHeights };
   }
 
@@ -1299,13 +1321,21 @@ export class PdfTemplateRenderer {
     const columns = getRecordTableColumns(element, template, record.columnUnits ?? {});
     if (columns.length === 0) return { headerHeight: 0, rowHeights: [] };
 
+    // Phase 50H2A: the same printed-header grid renderRecordTable places —
+    // a header that does not fit its printed columns throws here, before
+    // any page is drawn.
+    const headerGrid = hasRecordTableHeaderRows(element)
+      ? placeRecordTableHeaderGrid(element, record, columns.length, (text) => this.normalizePdfText(text))
+      : undefined;
+
     // ADR-015 D2 — must match renderRecordTable's own read of the same
     // jobData field exactly, or measured heights would diverge from what
     // actually gets drawn (this function's own file-header contract).
     const conversionRules: ConversionRule[] = (jobData as any)?.conversionRules ?? [];
 
-    const showSectionHeaders = element.showSectionHeaders ?? true;
+    const showSectionHeaders = headerGrid ? false : (element.showSectionHeaders ?? true);
     const spans = showSectionHeaders ? computeSectionSpans(columns) : [];
+    const { headerFont, cellFont, sectionHeaderFont } = recordTableFonts(element);
 
     const totalWidth = element.width ?? 400;
 
@@ -1320,7 +1350,15 @@ export class PdfTemplateRenderer {
     const overflowMode: RecordTableOverflowMode = element.overflowMode ?? 'ellipsis';
     const maxWrapLines = clampRecordTableMaxWrapLines(element.maxWrapLines);
 
-    const { wrapTextForCell } = this.getRendererHelpers();
+    const helpers = this.getRendererHelpers();
+    const { wrapTextForCell } = helpers;
+
+    // Phase 50B: the SAME row source `renderRecordTable` draws from (the
+    // direction this element names, or the record's own rows), so the rows
+    // measured, sliced and drawn are always the same rows.
+    const source = recordTableSource(element, record, template);
+    // Phase 54C3A: the same standards' names renderRecordTable prints.
+    const standardLabels = recordStandardLabels(record);
 
     // Task 2 (Phase 27): same width/font-degradation computation
     // `renderRecordTable` uses for drawing, run here against the FULL
@@ -1328,11 +1366,13 @@ export class PdfTemplateRenderer {
     // mirror the draw pass exactly, or `computeTableRowSlices` slices
     // against heights that don't match what actually gets drawn.
     const layout = computeRecordTableLayout({
-      pdf, columns, rows: record.rows, conversionRules,
-      conversionSnapshotFor: (ri, key) => record.conversionSnapshots?.[`${ri}:${key}`],
+      pdf, columns, rows: source.rows, conversionRules,
+      conversionSnapshotFor: (ri, key) => source.conversionSnapshots?.[`${ri}:${key}`],
+      standardLabels,
       totalWidth, fontSize, headerFontSize, sectionHeaderFontSize,
       showSectionHeaders, spans, cellPadding, cellBold, headerBold, sectionHeaderBold,
-      helpers: this.getRendererHelpers(),
+      helpers, cellFont, headerFont, sectionHeaderFont, headerGrid,
+      columnWidthMode: element.columnWidthMode, columnWidthPercents: element.columnWidthPercents,
     });
     const { colWidths } = layout;
 
@@ -1342,32 +1382,42 @@ export class PdfTemplateRenderer {
 
     let sectionHeaderHeight = 0;
     if (showSectionHeaders) {
-      this.applyContentFont(pdf, '', 'Helvetica', sectionHeaderBold ? 'bold' : 'normal', layout.sectionHeaderFontSize);
       sectionHeaderHeight = minRowHeight;
       for (const span of spans) {
         const spanWidth = colWidths.slice(span.startIndex, span.endIndex + 1).reduce((a, b) => a + b, 0);
         const width = Math.max(1, spanWidth - cellPadding * 2);
+        const sectionText = this.normalizePdfText(span.sectionLabel);
+        applyRecordTableFont(pdf, helpers, sectionText, sectionHeaderBold, layout.sectionHeaderFontSize, sectionHeaderFont);
         const lines = resolveRecordTableCellLines(
-          pdf, this.normalizePdfText(span.sectionLabel), width, layout.sectionHeaderFontSize,
+          pdf, sectionText, width, layout.sectionHeaderFontSize,
           overflowMode, maxWrapLines, wrapTextForCell,
         );
         sectionHeaderHeight = Math.max(sectionHeaderHeight, lines.length * sectionHeaderLineHeight + cellPadding * 2);
       }
     }
 
-    this.applyContentFont(pdf, '', 'Helvetica', headerBold ? 'bold' : 'normal', layout.headerFontSize);
+    // Phase 50H2A: a printed header is measured by the ONE layout renderRecordTable draws.
+    const printedHeaderHeight = headerGrid
+      ? layoutRecordTableHeader({
+        pdf, helpers, grid: headerGrid, colWidths, fontSize: layout.headerFontSize,
+        bold: headerBold, family: headerFont, cellPadding, minRowHeight,
+      }).height
+      : undefined;
+
     let columnHeaderHeight = minRowHeight;
-    for (let i = 0; i < columns.length; i++) {
+    const columnNameRow = printedHeaderHeight !== undefined ? [] : columns;
+    for (let i = 0; i < columnNameRow.length; i++) {
       const width = Math.max(1, colWidths[i] - cellPadding * 2);
+      const labelText = this.normalizePdfText(columns[i].label);
+      applyRecordTableFont(pdf, helpers, labelText, headerBold, layout.headerFontSize, headerFont);
       const lines = resolveRecordTableCellLines(
-        pdf, this.normalizePdfText(columns[i].label), width, layout.headerFontSize,
+        pdf, labelText, width, layout.headerFontSize,
         overflowMode, maxWrapLines, wrapTextForCell,
       );
       columnHeaderHeight = Math.max(columnHeaderHeight, lines.length * headerLineHeight + cellPadding * 2);
     }
 
-    this.applyContentFont(pdf, '', 'Helvetica', cellBold ? 'bold' : 'normal', layout.cellFontSize);
-    const rowHeights: number[] = record.rows.map((row, ri) => {
+    const rowHeights: number[] = source.rows.map((row, ri) => {
       let rh = minRowHeight;
       for (let i = 0; i < columns.length; i++) {
         const col = columns[i];
@@ -1376,15 +1426,17 @@ export class PdfTemplateRenderer {
           formatRecordValueForPdf(row[col.key], col.column, {
             targetUnit: col.unit,
             rules: conversionRules,
-            snapshot: record.conversionSnapshots?.[`${ri}:${col.key}`],
-          }),
+            snapshot: source.conversionSnapshots?.[`${ri}:${col.key}`],
+          }, col.numberFormat, standardLabels),
         );
+        applyRecordTableFont(pdf, helpers, raw, cellBold, layout.cellFontSize, cellFont);
         const lines = resolveRecordTableCellLines(pdf, raw, width, layout.cellFontSize, overflowMode, maxWrapLines, wrapTextForCell);
         rh = Math.max(rh, lines.length * cellLineHeight + cellPadding * 2);
       }
       return rh;
     });
 
+    if (printedHeaderHeight !== undefined) return { headerHeight: printedHeaderHeight, rowHeights };
     return { headerHeight: sectionHeaderHeight + columnHeaderHeight, rowHeights };
   }
 
@@ -1457,46 +1509,13 @@ export class PdfTemplateRenderer {
     const items: DocumentIndexItem[] = Array.isArray(jobData.documentIndexItems)
       ? (jobData.documentIndexItems as DocumentIndexItem[])
       : [];
-    const columns = (element.columns || [])
-      .filter((c: any) => c.visible !== false)
-      .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
-    if (columns.length === 0) return { headerHeight: 0, rowHeights: [] };
-
-    const fontSize = element.fontSize ?? element.cellStyle?.fontSize ?? 9;
-    const headerFontSize = element.headerFontSize ?? element.headerStyle?.fontSize ?? 10;
-    const headerStyle = element.headerStyle || {};
-    const headerSample = columns.map((c: any) => String(c.label || c.id || '')).join(' ');
-    const bodySample = items.map((it) => columns.map((c: any) => this.getDocumentsTableCellText(it, c.id)).join(' ')).join(' ');
-    const lineHeight = computeSafeLineHeight({ fontSize, text: bodySample });
-    const headerLineHeight = computeSafeLineHeight({ fontSize: headerFontSize, text: headerSample });
-    const cellPadding = 4;
-    const defaultRowHeight = 18;
-    const colWidths = columns.map((c: any) => c.width ?? 60);
-
-    this.applyContentFont(pdf, columns.map((c: any) => c.label || c.id).join(' '), undefined, headerStyle.bold ? 'bold' : 'normal', headerFontSize);
-    let headerHeight = defaultRowHeight;
-    for (let idx = 0; idx < columns.length; idx++) {
-      const col = columns[idx];
-      const cellWidth = colWidths[idx] - cellPadding * 2;
-      const lines = this.wrapTextForCell(col.label || col.id, cellWidth, headerFontSize, pdf);
-      const cellHeight =
-        lines.length > 0 ? lines.length * headerLineHeight + cellPadding * 2 : defaultRowHeight;
-      headerHeight = Math.max(headerHeight, cellHeight);
-    }
-
-    const rowHeights: number[] = [];
-    this.applyContentFont(pdf, items.map((it) => columns.map((c: any) => this.getDocumentsTableCellText(it, c.id)).join(' ')).join(' '), undefined, (element.cellStyle || {}).bold ? 'bold' : 'normal', fontSize);
-    for (const item of items) {
-      const cellTexts: string[][] = columns.map((col: any) => {
-        const val = this.getDocumentsTableCellText(item, col.id);
-        return this.wrapTextForCell(val, colWidths[columns.indexOf(col)] - cellPadding * 2, fontSize, pdf);
-      });
-      let rowHeight = defaultRowHeight;
-      for (const lines of cellTexts) {
-        rowHeight = Math.max(rowHeight, lines.length * lineHeight + cellPadding * 2);
-      }
-      rowHeights.push(rowHeight);
-    }
+    // Phase 48B: the SAME layout + measuring helpers renderDocumentsTable.ts
+    // draws with (header bold by default, full-list font samples, the
+    // element's header/cell font, widths fitted to the table).
+    const helpers = this.getRendererHelpers();
+    const layout = computeDocumentsTableLayout(element, items, helpers);
+    if (layout.columns.length === 0) return { headerHeight: 0, rowHeights: [] };
+    const { headerHeight, rowHeights } = measureDocumentsTableRows(pdf, layout, items, helpers);
     return { headerHeight, rowHeights };
   }
 
@@ -1537,7 +1556,7 @@ export class PdfTemplateRenderer {
 
   /**
    * Measures header and per-row heights for a training-table element.
-   * Formula mirrors renderTrainingTable.ts exactly so slice boundaries align with rendering.
+   * Uses renderTrainingTable.ts's own layout + measuring helpers so slice boundaries align with rendering.
    */
   private measureTrainingTableHeights(
     pdf: jsPDF,
@@ -1547,43 +1566,13 @@ export class PdfTemplateRenderer {
     const records: any[] = Array.isArray((jobData as any).training?.records)
       ? (jobData as any).training!.records
       : [];
-    const columns = (element.columns || [])
-      .filter((c: any) => c.visible !== false)
-      .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
-    if (columns.length === 0) return { headerHeight: 0, rowHeights: [] };
-
-    const fontSize       = element.fontSize       ?? element.cellStyle?.fontSize   ?? 9;
-    const headerFontSize = element.headerFontSize  ?? element.headerStyle?.fontSize ?? 9;
-    const cellPadding    = 3;
-    const defaultRowHeight = 16;
-
-    const totalColWidth = columns.reduce((sum: number, c: any) => sum + (c.width ?? 60), 0);
-    const tableWidth    = element.width ?? totalColWidth;
-    const scale         = totalColWidth > 0 ? tableWidth / totalColWidth : 1;
-
-    const headerSample     = columns.map((c: any) => String(c.label || c.id || '')).join(' ');
-    const headerLineHeight = computeSafeLineHeight({ fontSize: headerFontSize, text: headerSample });
-    // Mirror renderTrainingTable.ts height formula exactly
-    const headerHeight     = headerLineHeight * headerFontSize * 0.3528 + cellPadding * 2;
-
-    const bodySample = records
-      .map((r) => columns.map((c: any) => this.getTrainingTableCellText(r, c.id)).join(' '))
-      .join(' ');
-    const lineHeight = computeSafeLineHeight({ fontSize, text: bodySample });
-
-    this.applyContentFont(pdf, bodySample, undefined, (element.cellStyle || {}).bold ? 'bold' : 'normal', fontSize);
-    const rowHeights: number[] = records.map((record) => {
-      let maxLines = 1;
-      for (const col of columns) {
-        const colWidth = (col.width ?? 60) * scale;
-        const text = this.getTrainingTableCellText(record, col.id);
-        const lines = this.wrapTextForCell(text, Math.max(1, colWidth - cellPadding * 2), fontSize, pdf);
-        if (lines.length > maxLines) maxLines = lines.length;
-      }
-      // Mirror renderTrainingTable.ts formula exactly
-      return Math.max(defaultRowHeight, maxLines * lineHeight * fontSize * 0.3528 + cellPadding * 2);
-    });
-
+    // Phase 48B: the SAME layout + measuring helpers renderTrainingTable.ts
+    // draws with — line heights are already in pt (no `* fontSize * 0.3528`),
+    // header labels wrap, and fonts come from the full record list.
+    const helpers = this.getRendererHelpers();
+    const layout = computeTrainingTableLayout(element, records, helpers);
+    if (layout.columns.length === 0) return { headerHeight: 0, rowHeights: [] };
+    const { headerHeight, rowHeights } = measureTrainingTableRows(pdf, layout, records, helpers);
     return { headerHeight, rowHeights };
   }
 
@@ -2127,7 +2116,10 @@ export class PdfTemplateRenderer {
     // Resolve user IDs to names
     const assignedStaffName = job.assignedStaff ? await this.getUserNameById(job.assignedStaff) : '';
 
-    const base = this.prepareJobData(job, companyInfo, customerName, assignedStaffName);
+    // Phase 52A: prepareJobData is synchronous, so the logo is downloaded here.
+    const logo = await resolveCompanyLogo(companyInfo);
+
+    const base = this.prepareJobData(job, companyInfo, customerName, assignedStaffName, logo);
     let documentIndexItems: DocumentIndexItem[] = [];
     try {
       documentIndexItems = await documentIndexService.list();
@@ -3471,7 +3463,7 @@ export class PdfTemplateRenderer {
    * Prepare job data with company info (internal method)
    * Maps CompanyInfo from settings to company.* data sources for PDF templates
    */
-  private prepareJobData(job: Job, companyInfo: CompanyInfo | null, customerName: string, assignedStaffName: string): any {
+  private prepareJobData(job: Job, companyInfo: CompanyInfo | null, customerName: string, assignedStaffName: string, logo: string): any {
     // Format company address as string
     const companyAddress = companyInfo?.address 
       ? formatCompanyAddress(companyInfo.address)
@@ -3526,7 +3518,7 @@ export class PdfTemplateRenderer {
         email: companyInfo?.contactInfo?.email || '',
         website: companyInfo?.contactInfo?.website || '',
         fax: companyInfo?.contactInfo?.fax || '',
-        logo: companyInfo?.logoBase64 || '',
+        logo,
         // Additional company info (non-sensitive)
         taxId: companyInfo?.additionalInfo?.taxId || '',
         registrationNumber: companyInfo?.additionalInfo?.registrationNumber || '',

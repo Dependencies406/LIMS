@@ -9,8 +9,8 @@ describe('buildEnvironmentDrafts', () => {
 
   it('pre-fills drafts from already-saved rounds', () => {
     const drafts = buildEnvironmentDrafts(2, [{ roundIndex: 2, temperatureC: 21.5, relativeHumidity: 45 }]);
-    expect(drafts[0]).toEqual({ roundIndex: 1, temperatureC: '', relativeHumidity: '' });
-    expect(drafts[1]).toEqual({ roundIndex: 2, temperatureC: '21.5', relativeHumidity: '45' });
+    expect(drafts[0]).toEqual({ roundIndex: 1, temperatureC: '' });
+    expect(drafts[1]).toEqual({ roundIndex: 2, temperatureC: '21.5' });
   });
 
   it('produces zero drafts for a zero roundCount', () => {
@@ -20,51 +20,52 @@ describe('buildEnvironmentDrafts', () => {
 
 describe('buildEnvironmentFromDrafts', () => {
   it('excludes a round where both fields are blank', () => {
-    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '', relativeHumidity: '' }]);
+    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '' }]);
     expect(result).toEqual([]);
   });
 
   it('excludes a round where only one field is filled', () => {
-    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '20', relativeHumidity: '' }]);
-    expect(result).toEqual([]);
+    // Phase 49E: there is only one field now (no RH), so a temperature alone counts as entered.
+    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '20' }]);
+    expect(result).toEqual([{ roundIndex: 1, temperatureC: 20 }]);
   });
 
   it('includes a round once both fields parse as numbers', () => {
-    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '20.5', relativeHumidity: '48' }]);
-    expect(result).toEqual([{ roundIndex: 1, temperatureC: 20.5, relativeHumidity: 48 }]);
+    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '20.5' }]);
+    expect(result).toEqual([{ roundIndex: 1, temperatureC: 20.5 }]);
   });
 
   it('preserves a real zero reading, distinct from blank', () => {
-    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '0', relativeHumidity: '0' }]);
-    expect(result).toEqual([{ roundIndex: 1, temperatureC: 0, relativeHumidity: 0 }]);
+    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: '0' }]);
+    expect(result).toEqual([{ roundIndex: 1, temperatureC: 0 }]);
   });
 
   it('excludes a round with non-numeric text', () => {
-    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: 'abc', relativeHumidity: '48' }]);
+    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: 'abc' }]);
     expect(result).toEqual([]);
   });
 
   it('handles multiple rounds independently, including gaps', () => {
     const result = buildEnvironmentFromDrafts([
-      { roundIndex: 1, temperatureC: '20', relativeHumidity: '48' },
-      { roundIndex: 2, temperatureC: '', relativeHumidity: '' },
-      { roundIndex: 3, temperatureC: '22', relativeHumidity: '50' },
+      { roundIndex: 1, temperatureC: '20' },
+      { roundIndex: 2, temperatureC: '' },
+      { roundIndex: 3, temperatureC: '22' },
     ]);
     expect(result).toEqual([
-      { roundIndex: 1, temperatureC: 20, relativeHumidity: 48 },
-      { roundIndex: 3, temperatureC: 22, relativeHumidity: 50 },
+      { roundIndex: 1, temperatureC: 20 },
+      { roundIndex: 3, temperatureC: 22 },
     ]);
   });
 
   it('trims surrounding whitespace before parsing', () => {
-    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: ' 20 ', relativeHumidity: ' 48 ' }]);
-    expect(result).toEqual([{ roundIndex: 1, temperatureC: 20, relativeHumidity: 48 }]);
+    const result = buildEnvironmentFromDrafts([{ roundIndex: 1, temperatureC: ' 20 ' }]);
+    expect(result).toEqual([{ roundIndex: 1, temperatureC: 20 }]);
   });
 });
 
 describe('isEnvironmentComplete', () => {
   it('is false when fewer rounds are filled than roundCount', () => {
-    expect(isEnvironmentComplete([{ roundIndex: 1, temperatureC: 20, relativeHumidity: 48 }], 2)).toBe(false);
+    expect(isEnvironmentComplete([{ roundIndex: 1, temperatureC: 20, relativeHumidity: 48 }], [1, 2])).toBe(false);
   });
 
   it('is true once every round is filled', () => {
@@ -72,25 +73,23 @@ describe('isEnvironmentComplete', () => {
       { roundIndex: 1, temperatureC: 20, relativeHumidity: 48 },
       { roundIndex: 2, temperatureC: 21, relativeHumidity: 49 },
     ];
-    expect(isEnvironmentComplete(env, 2)).toBe(true);
+    expect(isEnvironmentComplete(env, [1, 2])).toBe(true);
   });
 
   it('is true for a zero roundCount with an empty environment', () => {
-    expect(isEnvironmentComplete([], 0)).toBe(true);
+    expect(isEnvironmentComplete([], [])).toBe(true);
   });
 });
 
 describe('environmentToEnvMap', () => {
-  it('maps each round to ENV_TEMP_R{n} / ENV_RH_R{n} keys', () => {
+  it('maps each round to ENV_TEMP_R{n} keys (Phase 49E: a saved RH is ignored, no ENV_RH_*)', () => {
     const map = environmentToEnvMap([
       { roundIndex: 1, temperatureC: 20, relativeHumidity: 48 },
       { roundIndex: 2, temperatureC: 21.5, relativeHumidity: 50 },
     ]);
     expect(map).toEqual({
       ENV_TEMP_R1: 20,
-      ENV_RH_R1: 48,
       ENV_TEMP_R2: 21.5,
-      ENV_RH_R2: 50,
       // Record-scoped, and null because no reporting unit was supplied.
       REPORT_TO_N: null,
     });

@@ -29,11 +29,14 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ComputedTraceNode, TraceNode, TraceProvenance } from '../formula';
+// Type only: erased at build time, so this file still imports no service code.
+import type { RecordTraceNode, TraceRootCause } from '../../../services/recordCalculationTrace';
 
 export interface CalculationTraceModalProps {
   /** e.g. "CAL_ERR — Row 3" or "SUMMARY_MAXDEV" — identifies which cell this is. */
   title: string;
-  node: ComputedTraceNode;
+  /** Phase 49L: a row or summary cell from `traceRecord` carries `rootCause` when it has no value. */
+  node: RecordTraceNode;
   onClose: () => void;
 }
 
@@ -119,7 +122,7 @@ function TraceLine({ node, depth, isConversionEnabled }: TraceLineProps) {
         <span className="text-gray-400">=</span>
 
         {node.error ? (
-          <span className="text-sm font-medium text-red-700">
+          <span className={`text-sm font-medium ${node.error.kind === 'awaiting-input' ? 'text-gray-500' : 'text-red-700'}`}>
             [{node.error.kind === 'awaiting-input' ? 'awaiting input' : 'invalid'}] {node.error.message}
           </span>
         ) : (
@@ -165,6 +168,21 @@ function TraceLine({ node, depth, isConversionEnabled }: TraceLineProps) {
   );
 }
 
+/**
+ * Phase 49L (owner decision L2): one line above the tree saying why the cell
+ * has no value — grey for a wait, as the grid shows it, red for an error.
+ */
+function RootCauseLine({ cause }: { cause: TraceRootCause }) {
+  if (cause.kind === 'error') {
+    const text = cause.errors
+      .map((e) => `Error in ${e.label}${e.name ? ` (${e.name})` : ''}: ${e.message}`)
+      .join('; ');
+    return <p className="mb-2 text-sm font-medium text-red-700">{text}</p>;
+  }
+  const text = cause.kind === 'blank-row' ? 'This row has no data yet.' : `Waiting for: ${cause.waitingFor.join(', ')}`;
+  return <p className="mb-2 text-sm text-gray-500">{text}</p>;
+}
+
 export const CalculationTraceModal: React.FC<CalculationTraceModalProps & { isConversionEnabled?: (label: string) => boolean }> = ({
   title,
   node,
@@ -192,6 +210,7 @@ export const CalculationTraceModal: React.FC<CalculationTraceModalProps & { isCo
           Read-only. Shows where this value came from — its formula, the formula with each variable replaced by its
           value, and the origin of every input. Click − / + to expand an input that was itself computed.
         </p>
+        {node.error && node.rootCause && <RootCauseLine cause={node.rootCause} />}
         <div className="overflow-y-auto flex-1 border-t border-gray-200 pt-1">
           <TraceLine node={node} depth={0} isConversionEnabled={isConversionEnabled} />
         </div>

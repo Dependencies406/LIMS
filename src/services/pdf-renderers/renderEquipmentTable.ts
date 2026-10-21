@@ -30,6 +30,143 @@ export function resolveEquipmentCellText(
 }
 
 /**
+ * Column-width rule shared by the equipment and documents tables (Phase 48B).
+ * If the widths add up to MORE than the table width, scale them all down in
+ * proportion so they total the table width; otherwise return them unchanged.
+ * No table width (undefined / non-positive) → unchanged.
+ */
+export function fitColumnWidths(widths: number[], tableWidth: number | undefined): number[] {
+  if (typeof tableWidth !== 'number' || !(tableWidth > 0)) return widths;
+  const sum = widths.reduce((s, w) => s + w, 0);
+  if (!(sum > tableWidth)) return widths;
+  const scale = tableWidth / sum;
+  return widths.map((w) => w * scale);
+}
+
+export const EQUIPMENT_TABLE_CELL_PADDING = 4;
+export const EQUIPMENT_TABLE_MIN_ROW_HEIGHT = 18;
+
+/** Layout values shared by the draw pass and `measureEquipmentTableHeights`. */
+export interface EquipmentTableLayout {
+  /** Visible columns, sorted by `order`. */
+  columns: any[];
+  colWidths: number[];
+  fontSize: number;
+  headerFontSize: number;
+  headerBold: boolean;
+  cellBold: boolean;
+  /** Normalized header label per column (what is drawn). */
+  headerLabels: string[];
+  /** All header labels — font choice is driven by this. */
+  headerSample: string;
+  /** All cells of the FULL equipment list (never a slice) — font choice is driven by this. */
+  bodySample: string;
+  headerLineHeight: number;
+  bodyLineHeight: number;
+}
+
+/**
+ * Phase 48B: the ONE place the equipment table's layout is decided, so the
+ * measure pass (pdfTemplateRenderer.ts) and the draw pass cannot drift. The
+ * samples come from the FULL list so every page picks the same font and line
+ * height (a Thai name on page 2 must not change page 1's row heights).
+ */
+export function computeEquipmentTableLayout(
+  element: EquipmentTableElement,
+  equipment: any[],
+  helpers: Pick<RendererHelpers, 'normalizePdfText'>,
+): EquipmentTableLayout {
+  const columns = ((element as any).columns ?? [])
+    .filter((c: any) => c.visible !== false)
+    .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
+
+  const fontSize = (element as any).fontSize ?? (element as any).cellStyle?.fontSize ?? 9;
+  const headerFontSize = (element as any).headerFontSize ?? (element as any).headerStyle?.fontSize ?? fontSize;
+  const cellBold = !!((element as any).cellStyle?.bold);
+  const headerBold = !!((element as any).headerStyle?.bold ?? true);
+
+  const totalWidth = element.width ?? 100;
+  const equalW = columns.length > 0 ? totalWidth / columns.length : 0;
+  const colWidths = fitColumnWidths(
+    columns.map((c: any) => c.width ?? equalW),
+    element.width,
+  );
+
+  const headerLabels: string[] = columns.map((c: any) => helpers.normalizePdfText(c.label ?? c.id ?? ''));
+  const headerSample = headerLabels.join(' ');
+  const bodySample = equipment
+    .map((eq, i) => columns.map((c: any) => helpers.normalizePdfText(resolveEquipmentCellText(eq, c, i, 0))).join(' '))
+    .join(' ');
+
+  return {
+    columns,
+    colWidths,
+    fontSize,
+    headerFontSize,
+    headerBold,
+    cellBold,
+    headerLabels,
+    headerSample,
+    bodySample,
+    headerLineHeight: computeSafeLineHeight({ fontSize: headerFontSize, text: headerSample }),
+    bodyLineHeight: computeSafeLineHeight({ fontSize, text: bodySample }),
+  };
+}
+
+/**
+ * Wraps the header and the given rows exactly as they will be drawn and
+ * returns the heights plus the wrapped lines. The draw pass draws these very
+ * lines; `measureEquipmentTableHeights` calls this with the full list and
+ * offset 0 (same absolute ordinals as a slice with `rowStart` offset).
+ */
+export function measureEquipmentTableRows(
+  pdf: jsPDF,
+  layout: EquipmentTableLayout,
+  rows: any[],
+  rowNumberOffset: number,
+  helpers: RendererHelpers,
+): { headerHeight: number; rowHeights: number[]; headerLines: string[][]; rowLines: string[][][] } {
+  const { columns, colWidths } = layout;
+  const cellPadding = EQUIPMENT_TABLE_CELL_PADDING;
+
+  helpers.applyContentFont(pdf, layout.headerSample, 'Helvetica', layout.headerBold ? 'bold' : 'normal', layout.headerFontSize);
+  let headerHeight = EQUIPMENT_TABLE_MIN_ROW_HEIGHT;
+  const headerLines = columns.map((_c: any, i: number) => {
+    const lines = helpers.wrapTextForCell(
+      layout.headerLabels[i],
+      Math.max(1, colWidths[i] - cellPadding * 2),
+      layout.headerFontSize,
+      pdf
+    );
+    const needed = lines.length * layout.headerLineHeight + cellPadding * 2;
+    if (needed > headerHeight) headerHeight = needed;
+    return lines;
+  });
+
+  helpers.applyContentFont(pdf, layout.bodySample, 'Helvetica', layout.cellBold ? 'bold' : 'normal', layout.fontSize);
+  const rowHeights: number[] = [];
+  const rowLines = rows.map((eq, ri) => {
+    let rh = EQUIPMENT_TABLE_MIN_ROW_HEIGHT;
+    const cells = columns.map((col: any, i: number) => {
+      const text = helpers.normalizePdfText(resolveEquipmentCellText(eq, col, ri, rowNumberOffset));
+      const lines = helpers.wrapTextForCell(
+        text,
+        Math.max(1, colWidths[i] - cellPadding * 2),
+        layout.fontSize,
+        pdf
+      );
+      const needed = lines.length * layout.bodyLineHeight + cellPadding * 2;
+      if (needed > rh) rh = needed;
+      return lines;
+    });
+    rowHeights.push(rh);
+    return cells;
+  });
+
+  return { headerHeight, rowHeights, headerLines, rowLines };
+}
+
+/**
  * Renders the equipment table element onto a jsPDF document.
  * This function was extracted from PdfTemplateRenderer for maintainability.
  *
@@ -76,18 +213,15 @@ export function renderEquipmentTable(
   // continues correctly across continuation pages rather than restarting.
   const rowNumberOffset = slice?.rowStart ?? 0;
 
-  // Filter to visible columns only and sort by display order — must match
-  // measureEquipmentTableHeights in pdfTemplateRenderer.ts so layout is consistent.
-  const columns = ((element as any).columns ?? [])
-    .filter((c: any) => c.visible !== false)
-    .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
+  // Phase 48B: layout comes from the helper `measureEquipmentTableHeights`
+  // (pdfTemplateRenderer.ts) also uses — samples from the FULL list.
+  const layout = computeEquipmentTableLayout(element, equipment, helpers);
+  const { columns, colWidths, fontSize, headerFontSize, headerBold, cellBold, headerLineHeight, bodyLineHeight } = layout;
 
   if (columns.length === 0) return;
 
-  const fontSize = (element as any).fontSize ?? (element as any).cellStyle?.fontSize ?? 9;
-  const headerFontSize = (element as any).headerFontSize ?? (element as any).headerStyle?.fontSize ?? fontSize;
-  const cellPadding = 4;
-  const minRowHeight = 18;
+  const cellPadding = EQUIPMENT_TABLE_CELL_PADDING;
+  const minRowHeight = EQUIPMENT_TABLE_MIN_ROW_HEIGHT;
 
   const headerBg = (element as any).headerStyle?.backgroundColor
     ?? (element as any).headerBackgroundColor
@@ -95,54 +229,12 @@ export function renderEquipmentTable(
   const borderColor = (element as any).borderColor ?? '#d1d5db';
   const borderWidth = (element as any).borderWidth ?? 0.5;
 
-  const cellBold = !!((element as any).cellStyle?.bold);
-  const headerBold = !!((element as any).headerStyle?.bold ?? true);
-
-  // Per-column widths (matches measureEquipmentTableHeights).
-  const equalW = totalWidth / columns.length;
-  const colWidths: number[] = columns.map((c: any) => c.width ?? equalW);
-
-  const bodyLineHeight   = computeSafeLineHeight({ fontSize, text: '' });
-  const headerLineHeight = computeSafeLineHeight({ fontSize: headerFontSize, text: '' });
-
-  // ── Pass 1: compute header row height ────────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', headerBold ? 'bold' : 'normal', headerFontSize);
-  let headerHeight = minRowHeight;
-  for (let i = 0; i < columns.length; i++) {
-    const col = columns[i];
-    const cw = colWidths[i];
-    const lines = helpers.wrapTextForCell(
-      helpers.normalizePdfText(col.label ?? col.id ?? ''),
-      Math.max(1, cw - cellPadding * 2),
-      headerFontSize,
-      pdf
-    );
-    const needed = lines.length * headerLineHeight + cellPadding * 2;
-    if (needed > headerHeight) headerHeight = needed;
-  }
-
-  // ── Pass 1: compute each data row height ─────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', cellBold ? 'bold' : 'normal', fontSize);
-  const rowHeights: number[] = items.map((eq, ri) => {
-    let rh = minRowHeight;
-    for (let i = 0; i < columns.length; i++) {
-      const col = columns[i];
-      const cw = colWidths[i];
-      const text = helpers.normalizePdfText(resolveEquipmentCellText(eq, col, ri, rowNumberOffset));
-      const lines = helpers.wrapTextForCell(
-        text,
-        Math.max(1, cw - cellPadding * 2),
-        fontSize,
-        pdf
-      );
-      const needed = lines.length * bodyLineHeight + cellPadding * 2;
-      if (needed > rh) rh = needed;
-    }
-    return rh;
-  });
+  // ── Pass 1: header + row heights and their wrapped lines ─────────
+  const { headerHeight, rowHeights, headerLines, rowLines } =
+    measureEquipmentTableRows(pdf, layout, items, rowNumberOffset, helpers);
 
   // ── Pass 2: render header row ─────────────────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', headerBold ? 'bold' : 'normal', headerFontSize);
+  helpers.applyContentFont(pdf, layout.headerSample, 'Helvetica', headerBold ? 'bold' : 'normal', headerFontSize);
   pdf.setFontSize(headerFontSize);
 
   let curX = x;
@@ -157,7 +249,6 @@ export function renderEquipmentTable(
     pdf.rect(curX, y, cw, headerHeight);
 
     pdf.setTextColor('#111827');
-    const label = helpers.normalizePdfText(col.label ?? col.id ?? '');
     const align: 'left' | 'center' | 'right' = col.align ?? 'left';
     const textX = align === 'center'
       ? curX + cw / 2
@@ -165,7 +256,7 @@ export function renderEquipmentTable(
         ? curX + cw - cellPadding
         : curX + cellPadding;
 
-    const lines = helpers.wrapTextForCell(label, Math.max(1, cw - cellPadding * 2), headerFontSize, pdf);
+    const lines = headerLines[i];
     let lineY = y + cellPadding + headerFontSize;
     for (const line of lines) {
       pdf.text(line, textX, lineY, { align, maxWidth: cw - cellPadding * 2 });
@@ -176,7 +267,7 @@ export function renderEquipmentTable(
   }
 
   // ── Pass 2: render data rows ──────────────────────────────────────
-  helpers.applyContentFont(pdf, '', 'Helvetica', cellBold ? 'bold' : 'normal', fontSize);
+  helpers.applyContentFont(pdf, layout.bodySample, 'Helvetica', cellBold ? 'bold' : 'normal', fontSize);
   pdf.setFontSize(fontSize);
 
   // Hard clip: never render past element.y + element.height so we never
@@ -192,7 +283,6 @@ export function renderEquipmentTable(
   let curY = y + headerHeight;
   for (let ri = 0; ri < items.length; ri++) {
     if (curY >= bottomBoundary) break; // stop — remaining rows belong on the next sub-page
-    const eq = items[ri];
     const rowHeight = rowHeights[ri];
     curX = x;
 
@@ -206,7 +296,6 @@ export function renderEquipmentTable(
       pdf.setLineWidth(borderWidth);
       pdf.rect(curX, curY, cw, rowHeight);
 
-      const text = helpers.normalizePdfText(resolveEquipmentCellText(eq, col, ri, rowNumberOffset));
       const align: 'left' | 'center' | 'right' = col.align ?? 'left';
       const textX = align === 'center'
         ? curX + cw / 2
@@ -215,7 +304,7 @@ export function renderEquipmentTable(
           : curX + cellPadding;
 
       pdf.setTextColor('#374151');
-      const lines = helpers.wrapTextForCell(text, Math.max(1, cw - cellPadding * 2), fontSize, pdf);
+      const lines = rowLines[ri][i];
       let lineY = curY + cellPadding + fontSize;
       for (const line of lines) {
         pdf.text(line, textX, lineY, { align, maxWidth: cw - cellPadding * 2 });

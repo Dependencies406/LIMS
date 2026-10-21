@@ -36,28 +36,45 @@ export const StatementOfConformityPdfUpload: React.FC<StatementOfConformityPdfUp
     async (files: FileList | null) => {
       if (!files?.length || !currentUser) return;
       const file = files[0];
+      // The old file is deleted only after the Job points at the new one, so a failed
+      // replace never leaves the Job linked to a deleted file.
+      const oldId = attachment?.id;
       setUploading(true);
       try {
-        if (attachment?.id) {
-          await deleteJobAttachment(attachment.id);
-        }
         const meta = await uploadStatementOfConformityReferencePdf(
           jobId,
           file,
           currentUser.uid,
         );
-        await updateDoc(doc(db, 'jobs', jobId), {
-          'serviceInformation.statementOfConformityReferencePdf': {
-            id: meta.id,
-            name: meta.name,
-            size: meta.size,
-            type: meta.type,
-            url: meta.url,
-            uploadedAt: meta.uploadedAt,
-            uploadedBy: meta.uploadedBy,
-          },
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'jobs', jobId), {
+            'serviceInformation.statementOfConformityReferencePdf': {
+              id: meta.id,
+              name: meta.name,
+              size: meta.size,
+              type: meta.type,
+              url: meta.url,
+              uploadedAt: meta.uploadedAt,
+              uploadedBy: meta.uploadedBy,
+            },
+            updatedAt: serverTimestamp(),
+          });
+        } catch (e) {
+          // The Job still points at the old file: remove the new one so it is not orphaned.
+          try {
+            await deleteJobAttachment(meta.id);
+          } catch (cleanupError) {
+            console.warn('Could not delete the newly uploaded PDF after the Job update failed:', cleanupError);
+          }
+          throw e;
+        }
+        if (oldId) {
+          try {
+            await deleteJobAttachment(oldId);
+          } catch (deleteError) {
+            console.warn('The Job now uses the new PDF, but the old file could not be deleted:', deleteError);
+          }
+        }
         success('Statement of conformity reference PDF uploaded');
         onUpdated();
       } catch (e) {

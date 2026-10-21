@@ -199,25 +199,7 @@ export function checkOptionWarnings(
   calibrationDate: Date = new Date(),
 ): StandardWarning[] {
   const displayName = option.label;
-  const warnings: StandardWarning[] = [];
-
-  const status = option.equipment.status;
-  if (
-    status === 'retired' ||
-    status === 'out_of_service' ||
-    status === 'halted' ||
-    status === 'pending' ||
-    status === 'calibration'
-  ) {
-    warnings.push({
-      kind: 'status',
-      message: `${displayName} is "${equipmentControlService.getStatusLabel(status)}" in Equipment Control and should not normally be used as a reference standard.`,
-    });
-  }
-
-  const dueDateSource = { displayName, dueDate: parseIsoDate(option.equipment.nextCalibrationDate) };
-  const dueWarning = checkStandardDueDate(dueDateSource, calibrationDate);
-  if (dueWarning) warnings.push(dueWarning);
+  const warnings: StandardWarning[] = checkEquipmentWarnings(option.equipment, displayName, calibrationDate);
 
   const rangeSource = {
     displayName,
@@ -247,6 +229,40 @@ function parseIsoDate(iso: string | undefined): Date | undefined {
   if (!iso) return undefined;
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+/**
+ * The device-level rules of `checkOptionWarnings`, on their own: a status
+ * other than in service (retired / out of service / halted / pending /
+ * calibration) and a past due date. Phase 49H uses them for the record's
+ * temperature instrument, which has no equation. Warn only, never block.
+ */
+export function checkEquipmentWarnings(
+  equipment: Pick<EquipmentRecord, 'status' | 'nextCalibrationDate'>,
+  displayName: string,
+  calibrationDate: Date = new Date(),
+): StandardWarning[] {
+  const warnings: StandardWarning[] = [];
+
+  const status = equipment.status;
+  if (
+    status === 'retired' ||
+    status === 'out_of_service' ||
+    status === 'halted' ||
+    status === 'pending' ||
+    status === 'calibration'
+  ) {
+    warnings.push({
+      kind: 'status',
+      message: `${displayName} is "${equipmentControlService.getStatusLabel(status)}" in Equipment Control and should not normally be used as a reference standard.`,
+    });
+  }
+
+  const dueDateSource = { displayName, dueDate: parseIsoDate(equipment.nextCalibrationDate) };
+  const dueWarning = checkStandardDueDate(dueDateSource, calibrationDate);
+  if (dueWarning) warnings.push(dueWarning);
+
+  return warnings;
 }
 
 // ── Missing equipment constants, at record entry (ADR-021) ─────────────────

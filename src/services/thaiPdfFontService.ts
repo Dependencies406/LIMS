@@ -8,9 +8,7 @@
  *   2. Google Fonts GitHub CDN      — online fallback if not self-hosted
  *   3. Helvetica                    — ASCII-only last resort (Thai will be garbled)
  *
- * To self-host (recommended):
- *   node scripts/downloadFonts.mjs
- * This places the TTF files in public/fonts/ and is done once.
+ * The TTF files (and their OFL.txt licence) are committed in public/fonts/.
  *
  * Usage:
  *   const fontName = await registerThaiFont(pdf);
@@ -74,10 +72,15 @@ async function tryFetchFontBase64(urls: string[]): Promise<string | null> {
 
 function getFontData(): Promise<{ normal: string | null; bold: string | null }> {
   if (!fetchPromise) {
-    fetchPromise = Promise.all([
+    const attempt: Promise<{ normal: string | null; bold: string | null }> = Promise.all([
       tryFetchFontBase64(SOURCES.normal),
       tryFetchFontBase64(SOURCES.bold),
-    ]).then(([normal, bold]) => ({ normal, bold }));
+    ]).then(([normal, bold]) => {
+      // Don't cache a failure for the whole session — the next call retries.
+      if ((!normal || !bold) && fetchPromise === attempt) fetchPromise = null;
+      return { normal, bold };
+    });
+    fetchPromise = attempt;
   }
   return fetchPromise;
 }
@@ -94,10 +97,7 @@ export async function registerThaiFont(pdf: jsPDF): Promise<string> {
   const { normal, bold } = await getFontData();
 
   if (!normal || !bold) {
-    console.warn(
-      '[thaiPdfFontService] Thai font unavailable — falling back to Helvetica.\n' +
-      '  Run `node scripts/downloadFonts.mjs` to self-host the font files.'
-    );
+    console.warn('[thaiPdfFontService] Thai font unavailable — falling back to Helvetica.');
     return 'helvetica';
   }
 

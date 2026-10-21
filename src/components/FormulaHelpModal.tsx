@@ -150,8 +150,8 @@ const BasicsTab: React.FC<{ lang: HelpLanguage }> = ({ lang }) => (
       <h3 className="font-semibold text-gray-900 mb-1">{lang === 'th' ? 'ค่าสภาพแวดล้อมและช่องสรุปผลอื่น' : 'Environment values and other summary fields'}</h3>
       <p>
         {lang === 'th'
-          ? 'ENV_TEMP_R1, ENV_RH_R1 ... หนึ่งค่าต่อรอบ ใช้ร่วมกันทุกแถวในรอบนั้น SUMMARY_<id> อ้างอิงช่องสรุปผลอื่น ใช้ได้เฉพาะในช่องสรุปผลด้วยกันเท่านั้น'
-          : 'ENV_TEMP_R1, ENV_RH_R1, … one value per round, shared by every row of that round. SUMMARY_<id> refers to another summary field — valid only inside another summary field.'}
+          ? 'ENV_TEMP_R1, ENV_TEMP_R2 ... อุณหภูมิหนึ่งค่าต่อรอบ ใช้ร่วมกันทุกแถวในรอบนั้น (ไม่มีการบันทึกความชื้นแล้ว) SUMMARY_<id> อ้างอิงช่องสรุปผลอื่น ใช้ได้เฉพาะในช่องสรุปผลด้วยกันเท่านั้น'
+          : 'ENV_TEMP_R1, ENV_TEMP_R2, … one temperature per round, shared by every row of that round (humidity is no longer recorded). SUMMARY_<id> refers to another summary field — valid only inside another summary field.'}
       </p>
     </section>
     <section>

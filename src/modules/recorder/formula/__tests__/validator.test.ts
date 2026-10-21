@@ -162,7 +162,7 @@ describe('step 4 — context restrictions', () => {
 
 describe('step 6 — ENV_* round indices (ADR-009)', () => {
   it('accepts every round within roundCount', () => {
-    expect(rowIssues('ENV_TEMP_R1 + ENV_RH_R3')).toEqual([]);
+    expect(rowIssues('ENV_TEMP_R1 + ENV_TEMP_R3')).toEqual([]);
   });
 
   it('rejects a round beyond roundCount', () => {
@@ -173,7 +173,7 @@ describe('step 6 — ENV_* round indices (ADR-009)', () => {
 
   it('rejects a malformed ENV name', () => {
     expect(rowIssues('ENV_PRESSURE_R1')[0]).toBe(
-      "'ENV_PRESSURE_R1' is not a valid environment value. Use ENV_TEMP_R{n} or ENV_RH_R{n}.",
+      "'ENV_PRESSURE_R1' is not a valid environment value. Use ENV_TEMP_R{n}.",
     );
   });
 

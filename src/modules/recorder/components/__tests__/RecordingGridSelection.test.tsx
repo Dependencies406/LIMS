@@ -25,6 +25,8 @@ interface FakeSheet {
   SetRange: ReturnType<typeof vi.fn>;
   GetRange: ReturnType<typeof vi.fn>;
   ApplyStyle: ReturnType<typeof vi.fn>;
+  ApplyBorders: ReturnType<typeof vi.fn>;
+  RenameSheet: ReturnType<typeof vi.fn>;
   MergeCells: ReturnType<typeof vi.fn>;
   SetValidation: ReturnType<typeof vi.fn>;
   SetColumnWidth: ReturnType<typeof vi.fn>;
@@ -53,6 +55,8 @@ function createFakeSheet(): FakeSheet {
     SetRange: vi.fn(),
     GetRange: vi.fn(() => [[null, null]]),
     ApplyStyle: vi.fn(),
+    ApplyBorders: vi.fn(),
+    RenameSheet: vi.fn(),
     MergeCells: vi.fn(),
     SetValidation: vi.fn(),
     SetColumnWidth: vi.fn(),
@@ -71,6 +75,7 @@ function createFakeSheet(): FakeSheet {
     DeleteRows: vi.fn(),
     GetSheetID: vi.fn(() => nextFakeSheetId++),
     AddSheet: vi.fn(() => nextFakeSheetId++),
+    ActivateSheet: vi.fn(),
     ScrollTo: vi.fn(),
     __fireSelection: () => subscribed?.({ type: 'selection' }),
   };
@@ -129,6 +134,22 @@ describe('RecordingGrid selection tracking (Phase 33 Task 3)', () => {
     });
     // Column index 1 = CAL_ERR (formula), row 2 = FIRST_DATA_ROW (0-based) -> "B3"
     qualifiedLabel = 'Sheet1!B3';
+    plainLabel = 'B3';
+    act(() => {
+      lastSheet!.__fireSelection();
+    });
+    expect(onCellSelect).toHaveBeenCalledWith({
+      kind: 'row', sectionId: 'CAL', columnId: 'ERR', columnKey: 'CAL_ERR', rowIndex: 0,
+    });
+  });
+
+  it('reports a formula column selection on the main sheet by its tab name, \'Data Record\' (quoted: it has a space)', () => {
+    const onCellSelect = vi.fn();
+    act(() => {
+      mountGrid(false, onCellSelect);
+    });
+    expect(lastSheet!.RenameSheet).toHaveBeenCalledWith(0, 'Data Record');
+    qualifiedLabel = "'Data Record'!B3";
     plainLabel = 'B3';
     act(() => {
       lastSheet!.__fireSelection();

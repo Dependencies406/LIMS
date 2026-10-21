@@ -145,15 +145,15 @@ class DataSourceDiscovery {
     });
     this.addLegacyDataSource({
       key: 'job.date',
-      label: 'Job Date (Received)',
-      description: 'Job received date (when job was received)',
+      label: 'Job Date (not used)',
+      description: 'Old date field the Job form does not fill; use Received Date',
       category: 'Job',
       type: 'date',
     });
     this.addLegacyDataSource({
       key: 'job.startDate',
-      label: 'Start Date',
-      description: 'Date the job work was started',
+      label: 'Received Date',
+      description: 'Item received at the lab, or arrival on site',
       category: 'Job',
       type: 'date',
     });

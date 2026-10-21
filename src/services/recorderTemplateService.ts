@@ -121,6 +121,14 @@ const documentToTemplate = (docData: any, docId: string): RecorderTemplate => {
     // ADR-017 D2: normalised to [] on read so nothing downstream has to
     // distinguish "absent" (a pre-ADR-017 template) from "empty".
     reportBlocks: docData.reportBlocks || [],
+    // Phase 49D: normalised to [] on read, the same as reportBlocks.
+    recordInputs: docData.recordInputs || [],
+    // Phase 49E: normalised to [] on read, the same as recordInputs.
+    environmentRounds: docData.environmentRounds || [],
+    // Phase 49F: normalised to [] on read, the same as recordInputs.
+    directions: docData.directions || [],
+    // Phase 49G2: normalised to [] on read, the same as directions.
+    directionInputs: docData.directionInputs || [],
     status: docData.status || 'draft',
     version: docData.version ?? 0,
     createdAt: docData.createdAt?.toDate() || new Date(),
@@ -185,6 +193,18 @@ const templateToDocument = (
     // (ADR-005). `templateToDocument` is what publishTemplate freezes, so
     // this line is the pinning.
     reportBlocks: template.reportBlocks ?? [],
+    // Phase 49D: frozen into the published snapshot with everything else, so
+    // a record's inputs are defined by its pinned version (ADR-005).
+    recordInputs: template.recordInputs ?? [],
+    // Phase 49E: frozen into the published snapshot too, so which rounds a
+    // record needs is decided by its pinned version (ADR-005).
+    environmentRounds: template.environmentRounds ?? [],
+    // Phase 49F: frozen into the published snapshot too, so whether a record
+    // has directions is decided by its pinned version (ADR-005).
+    directions: template.directions ?? [],
+    // Phase 49G2: frozen into the published snapshot too, so which values a
+    // direction asks for is decided by its pinned version (ADR-005).
+    directionInputs: template.directionInputs ?? [],
     status: template.status,
     version: template.version,
     createdBy: template.createdBy,
@@ -356,6 +376,10 @@ export const recorderTemplateService = {
       if (updates.summaryFields !== undefined) updateData.summaryFields = updates.summaryFields;
       if (updates.customFunctions !== undefined) updateData.customFunctions = updates.customFunctions;
       if (updates.reportBlocks !== undefined) updateData.reportBlocks = updates.reportBlocks;
+      if (updates.recordInputs !== undefined) updateData.recordInputs = updates.recordInputs;
+      if (updates.environmentRounds !== undefined) updateData.environmentRounds = updates.environmentRounds;
+      if (updates.directions !== undefined) updateData.directions = updates.directions;
+      if (updates.directionInputs !== undefined) updateData.directionInputs = updates.directionInputs;
       if (updates.updatedBy !== undefined) updateData.updatedBy = updates.updatedBy;
 
       updateData.updatedAt = serverTimestamp();

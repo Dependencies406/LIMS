@@ -4,6 +4,7 @@ import { pdfDataResolver, type MissingDataReport } from './pdfDataResolver';
 import { documentIndexService } from './documentIndexService';
 import type { DocumentIndexItem } from '../types';
 import { getCompanyInfo, formatCompanyAddress } from './companyInfoService';
+import { resolveCompanyLogo } from './companyLogo';
 
 export type OpenPrintResult = 'printed' | 'downloaded-fallback' | 'failed';
 
@@ -46,7 +47,7 @@ export class DocumentsTemplatePrintService {
           email: companyInfo?.contactInfo?.email || '',
           website: companyInfo?.contactInfo?.website || '',
           fax: companyInfo?.contactInfo?.fax || '',
-          logo: companyInfo?.logoBase64 || '',
+          logo: await resolveCompanyLogo(companyInfo),
           taxId: companyInfo?.additionalInfo?.taxId || '',
           registrationNumber: companyInfo?.additionalInfo?.registrationNumber || '',
           businessLicense: companyInfo?.additionalInfo?.businessLicense || '',

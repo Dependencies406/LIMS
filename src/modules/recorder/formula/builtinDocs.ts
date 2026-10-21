@@ -126,6 +126,54 @@ export const BUILTIN_DOCS: Record<string, BuiltinDoc> = {
     ],
   },
 
+  INT: {
+    summary: {
+      en: 'Rounds DOWN to the nearest whole number, toward minus infinity — matching Excel INT.',
+      th: 'ปัดลงเป็นจำนวนเต็มที่ใกล้ที่สุด โดยปัด "ลงไปทางลบอนันต์" — เหมือน INT ของ Excel',
+    },
+    signature: 'INT(value)',
+    examples: [
+      {
+        formula: 'INT(2.7)',
+        result: '2',
+      },
+      {
+        formula: 'INT(-0.3)',
+        result: '-1',
+        note: {
+          en: 'Down means toward minus infinity, so a negative number gets MORE negative. TRUNC(-0.3) would give 0 instead.',
+          th: 'ปัดลงหมายถึงปัดไปทางลบอนันต์ ดังนั้นเลขลบจะมีค่า "ลบมากขึ้น" ส่วน TRUNC(-0.3) จะได้ 0 แทน',
+        },
+      },
+    ],
+    warning: {
+      en: 'INT is not TRUNC. For a negative non-whole number they differ by 1: INT(-0.3) is -1, TRUNC(-0.3) is 0. Use INT when reproducing an Excel formula that uses INT.',
+      th: 'INT ไม่เหมือน TRUNC สำหรับเลขลบที่ไม่ใช่จำนวนเต็ม ผลจะต่างกัน 1: INT(-0.3) ได้ -1 แต่ TRUNC(-0.3) ได้ 0 ให้ใช้ INT เมื่อต้องการทำซ้ำสูตร Excel ที่ใช้ INT',
+    },
+  },
+
+  LOG10: {
+    summary: {
+      en: 'The base-10 logarithm. Zero or a negative input is treated as an error, not a missing/blank result.',
+      th: 'ลอการิทึมฐาน 10 หากใส่ค่าศูนย์หรือค่าลบจะถือเป็นข้อผิดพลาด (error) ไม่ใช่ค่าว่าง',
+    },
+    signature: 'LOG10(value)',
+    examples: [
+      {
+        formula: 'LOG10(100)',
+        result: '2',
+      },
+      {
+        formula: 'ROUND(0.6123, 1-INT(LOG10(ABS(0.6123))))',
+        result: '0.61',
+        note: {
+          en: 'Rounds to 2 significant figures, the same pattern as Excel ROUND(x, 1-INT(LOG10(ABS(x)))). INT(LOG10(0.6123)) is -1, so this is ROUND(0.6123, 2).',
+          th: 'ปัดให้เหลือเลขนัยสำคัญ 2 ตัว ใช้รูปแบบเดียวกับ Excel ROUND(x, 1-INT(LOG10(ABS(x)))) โดย INT(LOG10(0.6123)) ได้ -1 จึงเท่ากับ ROUND(0.6123, 2)',
+        },
+      },
+    ],
+  },
+
   MAX: {
     summary: {
       en: 'The largest of two or more values.',

@@ -208,7 +208,7 @@ describe('test 3: block context resolves aggregates, SUMMARY_*, ENV_*, REPORT_TO
   });
 
   it('validates ENV_* and REPORT_TO_N', () => {
-    expect(ok('ENV_TEMP_R1 + ENV_RH_R2', 'block', BLOCK_SHAPE)).toBe(true);
+    expect(ok('ENV_TEMP_R1 + ENV_TEMP_R2', 'block', BLOCK_SHAPE)).toBe(true);
     expect(ok('REPORT_TO_N', 'block', BLOCK_SHAPE)).toBe(true);
   });
 

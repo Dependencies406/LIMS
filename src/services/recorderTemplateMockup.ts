@@ -5,6 +5,22 @@
  * way real recording will: formula columns row-by-row in dependency order,
  * then summary fields once over all rows, in dependency order.
  *
+ * Phase 49G: a summary field built only from typed data that a column formula
+ * reads (`preRowSummaryIds`) is evaluated FIRST, over the rows that hold data,
+ * so the rows can read it; the summary pass then reuses that same result.
+ *
+ * Phase 49K: every summary field and report block reads only the rows that
+ * hold data (`isRowEmpty`), as commit does, and a summary that fails only
+ * because another summary failed says so with that one's kind
+ * (`resolveSummaryError`). recordCalculationTrace.ts mirrors both.
+ *
+ * Phase 49L: a blank row's formula cells are `{ value: null }` — not
+ * evaluated, so they show nothing.
+ *
+ * Phase 50D2: report TEXT blocks are filled last, after the table blocks
+ * (`texts`), through the same evaluator in block context marked as a text
+ * placeholder.
+ *
  * This is the "template mockup / test harness" of draft requirement 3 — it
  * reuses the Phase 3 interpreter directly (parse, evaluate, topologicalSort,
  * walk) and contains no arithmetic or parsing of its own.
@@ -18,13 +34,15 @@ import {
   topologicalSort,
   validateColumnFormulas,
   walk,
+  type BlockEvaluationContext,
   type CellValue,
   type CustomFunctionBinding,
   type FormulaValue,
   type TemplateShape,
 } from '../modules/recorder/formula';
-import { customFunctionToSource } from './recorderTemplateValidation';
+import { customFunctionToSource, preRowSummaryIds, rowVisibleSummaryIds } from './recorderTemplateValidation';
 import { buildStandardVariables, type StandardVariableSource } from './referenceStandardVariables';
+import { interpolateBlockText, type InterpolationResult } from './reportBlockText';
 
 /**
  * The reference standards a record's rows may point at (ADR-013 D4), keyed by
@@ -86,10 +104,25 @@ export interface MockupResult {
    * for a template with no blocks, so every pre-ADR-017 caller is unaffected.
    */
   blocks: Record<string, Array<Record<string, MockupCellResult>>>;
+  /**
+   * Phase 50D2 — every report TEXT block, filled, keyed by block id: its text
+   * with each `{…}` replaced by a value or an `[unresolved: …]` marker, and
+   * the expressions that became markers. Absent for a template with no text
+   * block, so its result is exactly what it was before 50D2 (D7; the 49G
+   * byte-identical guard checks this).
+   */
+  texts?: Record<string, InterpolationResult>;
 }
 
 /** A block's typed cells, keyed by block id then `BLOCKID_COLUMNID`. */
 export type BlockRowsInput = Record<string, Array<Record<string, CellValue>>>;
+
+/**
+ * Phase 50D2: what the text blocks' DIR_NAME, DIR_UNIT and UUC_UNIT read —
+ * supplied by the caller, never put in the env map, so no column or summary
+ * formula can see them.
+ */
+export type ReportTextNames = NonNullable<BlockEvaluationContext['textPlaceholder']>;
 
 function buildCustomFunctions(template: RecorderTemplate): Record<string, CustomFunctionBinding> {
   const bindings: Record<string, CustomFunctionBinding> = {};
@@ -115,6 +148,7 @@ function buildShape(template: RecorderTemplate): TemplateShape {
     roundCount: template.roundCount,
     summaryFieldIds: template.summaryFields.map((f) => f.id),
     customFunctions: template.customFunctions.map((f) => ({ name: f.name, params: f.params })),
+    rowSummaryIds: rowVisibleSummaryIds(template),
   };
 }
 
@@ -157,31 +191,137 @@ function toCellError(error: unknown): MockupCellResult {
 // every composite column name fails to match.
 const UNKNOWN_COLUMN_PATTERN = /^'([A-Z][A-Z0-9_]*)' is not a known column\.$/;
 
+/**
+ * Phase 49G: the evaluator's `SUMMARY_FN has no value yet.` (readCell on the
+ * `null` a failed pre-row field leaves in the row's summary map). The same
+ * cascade as above, for a summary field instead of a formula column: the
+ * field's OWN error kind is what the row cell shows.
+ */
+const EMPTY_SUMMARY_PATTERN = /^(SUMMARY_[A-Z][A-Z0-9]*) has no value yet\.$/;
+
+/**
+ * Phase 49K: the evaluator's summary-context `'SUMMARY_X' is not a known
+ * summary field.` (evaluator.ts). Only ever true for a typo. For a field the
+ * template HAS, it means that field failed earlier in this same pass and so
+ * never reached `summaryValues` — the summary version of the column cascade
+ * above, resolved by `resolveSummaryError`.
+ */
+const UNKNOWN_SUMMARY_PATTERN = /^'(SUMMARY_[A-Z][A-Z0-9]*)' is not a known summary field\.$/;
+
+/**
+ * Phase 49K correction: the evaluator's aggregate saying a cell of a column is
+ * empty (evaluator.ts, evaluateColumnAggregate). For a formula column that
+ * FAILED in a filled row, the cell is empty because of that failure — see
+ * resolveSummaryError.
+ */
+const NOT_FILLED_PATTERN = /^([A-Z][A-Z0-9_]*) is not filled in for every row yet\.$/;
+
+type FailureKind = 'awaiting-input' | 'invalid-computation';
+
+/**
+ * Phase 49K: a summary field that fails only because it reads another
+ * summary field that failed gets that field's KIND (ADR-010: never upgraded
+ * or downgraded) and says which dependency has no value, as resolveRowError
+ * does for a column. A name the template does not have keeps the evaluator's
+ * own message. Exported for recordCalculationTrace.ts, which must say the same.
+ *
+ * Phase 49K correction: the same for an aggregate over a formula column that
+ * failed in the filled rows (`failedColumnKinds`, the worst kind per column).
+ * Absent from every filled row, the evaluator calls it "'X' is not a known
+ * column." — an authoring error — and a genuine error in SOME rows reaches the
+ * aggregate as a quiet "X is not filled in for every row yet.". Either way the
+ * summary takes the column's own failure kind and says
+ * `<FIELD> has no value because X has no value in every row yet.` An awaiting
+ * "not filled in" keeps the evaluator's message: it is already right.
+ */
+export function resolveSummaryError(
+  error: unknown,
+  label: string,
+  failedSummaries: Map<string, FailureKind>,
+  failedColumnKinds: Map<string, FailureKind> = new Map(),
+): MockupCellResult {
+  const message = error && typeof error === 'object' && 'message' in error ? String((error as { message: unknown }).message) : '';
+  const match = UNKNOWN_SUMMARY_PATTERN.exec(message);
+  const dependencyKind = match ? failedSummaries.get(match[1]) : undefined;
+  if (match && dependencyKind) {
+    return {
+      value: null,
+      error: {
+        kind: dependencyKind,
+        message: `${label} has no value because its dependency '${match[1]}' does not have a value.`,
+      },
+    };
+  }
+  const unknownColumn = UNKNOWN_COLUMN_PATTERN.exec(message);
+  const notFilled = NOT_FILLED_PATTERN.exec(message);
+  const column = unknownColumn?.[1] ?? notFilled?.[1];
+  const columnKind = column ? failedColumnKinds.get(column) : undefined;
+  if (column && columnKind && (unknownColumn || columnKind === 'invalid-computation')) {
+    return {
+      value: null,
+      error: { kind: columnKind, message: `${label} has no value because ${column} has no value in every row yet.` },
+    };
+  }
+  return toCellError(error);
+}
+
+/**
+ * The cascade rule for one row cell (Phase 21 / 49G), on an error's message:
+ * a formula column that fails only because it reads a formula column (or a
+ * pre-row summary field) that already failed in this row gets that
+ * dependency's KIND and names it. `null` when the error is not such a
+ * cascade. Exported (Phase 49K correction) so recordCalculationTrace.ts can
+ * tell which columns failed, and how, exactly as the cells do.
+ */
+export function resolveRowFailure(
+  message: string,
+  column: string,
+  sourceByColumn: Map<string, string>,
+  failedColumns: Map<string, FailureKind>,
+  failedSummaries: Map<string, FailureKind> = new Map(),
+): { kind: FailureKind; message: string } | null {
+  const summaryMatch = EMPTY_SUMMARY_PATTERN.exec(message);
+  const summaryKind = summaryMatch ? failedSummaries.get(summaryMatch[1]) : undefined;
+  if (summaryMatch && summaryKind) {
+    return {
+      kind: summaryKind,
+      message: `${column} has no value because its dependency '${summaryMatch[1]}' does not have a value.`,
+    };
+  }
+  const match = UNKNOWN_COLUMN_PATTERN.exec(message);
+  if (match) {
+    const dependency = match[1];
+    const dependencyKind = sourceByColumn.has(dependency) ? failedColumns.get(dependency) : undefined;
+    if (dependencyKind) {
+      // ADR-010: the failed dependency's own KIND propagates unchanged —
+      // awaiting-input stays awaiting-input (quiet), a genuine
+      // invalid-computation stays invalid-computation (prominent). Never
+      // upgraded or downgraded by passing through this column.
+      return {
+        kind: dependencyKind,
+        message: `${column} has no value because its dependency '${dependency}' does not have a value.`,
+      };
+    }
+  }
+  return null;
+}
+
+/** Phase 49K correction: merges `kind` in for `column` — a genuine error outranks a wait. */
+export function mergeFailureKind(kinds: Map<string, FailureKind>, column: string, kind: FailureKind): void {
+  if (kinds.get(column) !== 'invalid-computation') kinds.set(column, kind);
+}
+
 function resolveRowError(
   error: unknown,
   column: string,
   sourceByColumn: Map<string, string>,
-  failedColumns: Map<string, 'awaiting-input' | 'invalid-computation'>,
+  failedColumns: Map<string, FailureKind>,
+  /** Phase 49G: pre-row summary fields that failed, keyed `SUMMARY_<id>`. Rows only. */
+  failedSummaries: Map<string, FailureKind> = new Map(),
 ): MockupCellResult {
   if (error instanceof Error) {
-    const match = UNKNOWN_COLUMN_PATTERN.exec(error.message);
-    if (match) {
-      const dependency = match[1];
-      const dependencyKind = sourceByColumn.has(dependency) ? failedColumns.get(dependency) : undefined;
-      if (dependencyKind) {
-        // ADR-010: the failed dependency's own KIND propagates unchanged —
-        // awaiting-input stays awaiting-input (quiet), a genuine
-        // invalid-computation stays invalid-computation (prominent). Never
-        // upgraded or downgraded by passing through this column.
-        return {
-          value: null,
-          error: {
-            kind: dependencyKind,
-            message: `${column} has no value because its dependency '${dependency}' does not have a value.`,
-          },
-        };
-      }
-    }
+    const cascade = resolveRowFailure(error.message, column, sourceByColumn, failedColumns, failedSummaries);
+    if (cascade) return { value: null, error: cascade };
   }
   return toCellError(error);
 }
@@ -193,6 +333,8 @@ export function evaluateMockup(
   standardsById: StandardsById = {},
   /** ADR-017: the typed cells of each report block's own rows. */
   blockRows: BlockRowsInput = {},
+  /** Phase 50D2: DIR_NAME, DIR_UNIT and UUC_UNIT for the text blocks' placeholders. */
+  textNames: ReportTextNames = {},
 ): MockupResult {
   const customFunctions = buildCustomFunctions(template);
   const shape = buildShape(template);
@@ -205,50 +347,6 @@ export function evaluateMockup(
   );
   const { evaluationOrder } = validateColumnFormulas(formulaColumns, shape);
   const sourceByColumn = new Map(formulaColumns.map((f) => [f.column, f.source]));
-
-  const rowDataForSummary: Array<Record<string, CellValue>> = [];
-  const rowResults: Array<Record<string, MockupCellResult>> = rawRows.map((rawRow) => {
-    // rowData accumulates computed formula-column values so a later formula
-    // column can reference an earlier one, matching the row-context rule.
-    const rowData: Record<string, CellValue> = { ...rawRow };
-    const results: Record<string, MockupCellResult> = {};
-
-    // ADR-013 D4: STD_* is resolved PER ROW from that row's own standard.
-    // A row with no standard selected, or one naming a standard we were not
-    // given, gets `null` — every STD_* then raises awaiting-input, and the
-    // coefficient zero-default in buildStandardVariables is never reached.
-    const selectedStandardId = standardColumnKey ? rawRow[standardColumnKey] : null;
-    const selectedStandard =
-      typeof selectedStandardId === 'string' && selectedStandardId
-        ? standardsById[selectedStandardId]
-        : undefined;
-    const std = selectedStandard ? buildStandardVariables(selectedStandard) : null;
-
-    for (const key of Object.keys(rawRow)) {
-      results[key] = toCellResult(rawRow[key] as FormulaValue);
-    }
-
-    // Phase 21 Task 1b: which formula columns have already failed THIS row,
-    // and with which error kind — see resolveRowError's own comment.
-    const failedColumns = new Map<string, 'awaiting-input' | 'invalid-computation'>();
-
-    for (const column of evaluationOrder) {
-      const source = sourceByColumn.get(column);
-      if (!source) continue;
-      try {
-        const value = evaluate(parseExpression(source), { kind: 'row', row: rowData, env, std, customFunctions });
-        rowData[column] = value as CellValue;
-        results[column] = toCellResult(value);
-      } catch (error) {
-        const resolved = resolveRowError(error, column, sourceByColumn, failedColumns);
-        results[column] = resolved;
-        failedColumns.set(column, resolved.error!.kind);
-      }
-    }
-
-    rowDataForSummary.push(rowData);
-    return results;
-  });
 
   // Summary fields, topologically sorted on SUMMARY_* cross-references —
   // the same machinery Phase 3 uses for custom functions and column formulas.
@@ -274,13 +372,132 @@ export function evaluateMockup(
 
   const summaryValues: Record<string, CellValue> = {};
   const summaryResults: Record<string, MockupCellResult> = {};
+
+  // ── Phase 49G: summary fields the rows read, evaluated BEFORE the rows ──
+  //
+  // Only fields built from typed data (rowVisibleSummaryIds), so nothing here
+  // depends on a formula column and no loop is possible. Evaluated over the
+  // rows that hold data, so a blank row the technician has not used yet does
+  // not hold them at awaiting-input. Sorted on their own: they read only each
+  // other, so this order is complete even if some OTHER fields form a loop.
+  const preRowResults = new Map<string, MockupCellResult>();
+  // What every row sees: the value, or null for a field that failed.
+  const rowSummary: Record<string, CellValue> = {};
+  const failedSummaries = new Map<string, 'awaiting-input' | 'invalid-computation'>();
+  const preRowIds = preRowSummaryIds(template);
+  if (preRowIds.length > 0) {
+    const filledRows = rawRows.filter((row) => !isRowEmpty(template, row as RecordRow));
+    for (const fieldId of topologicalSort(preRowIds, summaryEdges).order) {
+      const field = template.summaryFields.find((f) => f.id === fieldId);
+      if (!field) continue;
+      const label = `SUMMARY_${fieldId}`;
+      try {
+        const value = evaluate(parseExpression(field.expression), {
+          kind: 'summary',
+          rows: filledRows,
+          env,
+          summary: summaryValues,
+          customFunctions,
+        });
+        summaryValues[label] = value as CellValue;
+        rowSummary[label] = value as CellValue;
+        preRowResults.set(fieldId, toCellResult(value));
+      } catch (error) {
+        const result = toCellError(error);
+        rowSummary[label] = null;
+        failedSummaries.set(label, result.error!.kind);
+        preRowResults.set(fieldId, result);
+      }
+    }
+  }
+
+  const rowDataForSummary: Array<Record<string, CellValue>> = [];
+  // Phase 49K correction: each formula column that failed in a filled row,
+  // with its worst kind — what an aggregate over it must report.
+  const failedColumnKinds = new Map<string, FailureKind>();
+  const rowResults: Array<Record<string, MockupCellResult>> = rawRows.map((rawRow) => {
+    // rowData accumulates computed formula-column values so a later formula
+    // column can reference an earlier one, matching the row-context rule.
+    const rowData: Record<string, CellValue> = { ...rawRow };
+    const results: Record<string, MockupCellResult> = {};
+
+    // ADR-013 D4: STD_* is resolved PER ROW from that row's own standard.
+    // A row with no standard selected, or one naming a standard we were not
+    // given, gets `null` — every STD_* then raises awaiting-input, and the
+    // coefficient zero-default in buildStandardVariables is never reached.
+    const selectedStandardId = standardColumnKey ? rawRow[standardColumnKey] : null;
+    const selectedStandard =
+      typeof selectedStandardId === 'string' && selectedStandardId
+        ? standardsById[selectedStandardId]
+        : undefined;
+    const std = selectedStandard ? buildStandardVariables(selectedStandard) : null;
+
+    for (const key of Object.keys(rawRow)) {
+      results[key] = toCellResult(rawRow[key] as FormulaValue);
+    }
+
+    // Phase 49L (owner decision L1): a row the technician has not used shows
+    // nothing — no value, no error — whether stored as `{}` or with null keys.
+    // Its formulas are not evaluated; nothing reads them (summaries, blocks
+    // and commit all skip blank rows).
+    if (isRowEmpty(template, rawRow as RecordRow)) {
+      for (const column of evaluationOrder) {
+        if (sourceByColumn.has(column)) results[column] = { value: null };
+      }
+      rowDataForSummary.push(rowData);
+      return results;
+    }
+
+    // Phase 21 Task 1b: which formula columns have already failed THIS row,
+    // and with which error kind — see resolveRowError's own comment.
+    const failedColumns = new Map<string, 'awaiting-input' | 'invalid-computation'>();
+
+    for (const column of evaluationOrder) {
+      const source = sourceByColumn.get(column);
+      if (!source) continue;
+      try {
+        const value = evaluate(parseExpression(source), {
+          kind: 'row',
+          row: rowData,
+          env,
+          std,
+          summary: rowSummary,
+          customFunctions,
+        });
+        rowData[column] = value as CellValue;
+        results[column] = toCellResult(value);
+      } catch (error) {
+        const resolved = resolveRowError(error, column, sourceByColumn, failedColumns, failedSummaries);
+        results[column] = resolved;
+        failedColumns.set(column, resolved.error!.kind);
+      }
+    }
+
+    for (const [column, kind] of failedColumns) mergeFailureKind(failedColumnKinds, column, kind);
+    rowDataForSummary.push(rowData);
+    return results;
+  });
+
+  // Phase 49K: summaries and report blocks read only the rows that hold data
+  // (`isRowEmpty`, the same rule commit and the pre-row fields use), so a
+  // blank row left in a draft never holds a summary at awaiting-input. Every
+  // row still has its own entry in `rowResults` above.
+  const filledRowData = rowDataForSummary.filter((_, i) => !isRowEmpty(template, rawRows[i] as RecordRow));
+
   for (const fieldId of summaryOrder) {
+    // Phase 49G: a pre-row field keeps the result the rows saw — evaluated
+    // once, never again over a different set of rows.
+    const preRow = preRowResults.get(fieldId);
+    if (preRow) {
+      summaryResults[fieldId] = preRow;
+      continue;
+    }
     const field = template.summaryFields.find((f) => f.id === fieldId);
     if (!field) continue;
     try {
       const value = evaluate(parseExpression(field.expression), {
         kind: 'summary',
-        rows: rowDataForSummary,
+        rows: filledRowData,
         env,
         summary: summaryValues,
         customFunctions,
@@ -288,8 +505,16 @@ export function evaluateMockup(
       summaryValues[`SUMMARY_${fieldId}`] = value as CellValue;
       summaryResults[fieldId] = toCellResult(value);
     } catch (error) {
-      summaryResults[fieldId] = toCellError(error);
+      const label = `SUMMARY_${fieldId}`;
+      const resolved = resolveSummaryError(error, label, failedSummaries, failedColumnKinds);
+      summaryResults[fieldId] = resolved;
+      failedSummaries.set(label, resolved.error!.kind);
     }
+  }
+  // A loop among OTHER summary fields cuts `summaryOrder` short; a pre-row
+  // field the rows already read is still reported.
+  for (const [fieldId, preRow] of preRowResults) {
+    if (!(fieldId in summaryResults)) summaryResults[fieldId] = preRow;
   }
 
   // ── Report blocks (ADR-017 D4) ─────────────────────────────────────────
@@ -331,7 +556,7 @@ export function evaluateMockup(
           const value = evaluate(parseExpression(source), {
             kind: 'block',
             block: blockData,
-            rows: rowDataForSummary,
+            rows: filledRowData,
             env,
             summary: summaryValues,
             customFunctions,
@@ -348,5 +573,35 @@ export function evaluateMockup(
     });
   }
 
-  return { rows: rowResults, summary: summaryResults, blocks: blockResults };
+  // ── Report text blocks (Phase 50D2, ADR-017 D6/D7) ─────────────────────
+  //
+  // After the table blocks, for the reason they come last: a placeholder
+  // reads SUMMARY_* and col_* aggregates, which must already be final. Each
+  // `{…}` is evaluated on its own in block context marked as a text
+  // placeholder, so FIXED, NUMTEXT, DECIMALS and the three caller-supplied
+  // names resolve there and nowhere else. One that throws becomes its
+  // `[unresolved: …]` marker and the rest of the sentence is untouched
+  // (interpolateBlockText). Table blocks are not affected.
+  const textBlocks = (template.reportBlocks ?? []).filter((block) => block.kind === 'text');
+  const textResults: Record<string, InterpolationResult> = {};
+  for (const block of textBlocks) {
+    textResults[block.id] = interpolateBlockText(block.text ?? '', (expression) =>
+      evaluate(parseExpression(expression), {
+        kind: 'block',
+        block: {},
+        rows: filledRowData,
+        env,
+        summary: summaryValues,
+        customFunctions,
+        textPlaceholder: textNames,
+      }),
+    );
+  }
+
+  return {
+    rows: rowResults,
+    summary: summaryResults,
+    blocks: blockResults,
+    ...(textBlocks.length > 0 ? { texts: textResults } : {}),
+  };
 }

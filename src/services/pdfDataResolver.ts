@@ -6,6 +6,8 @@
 import type { Job } from '../types';
 import type { PdfElement, PdfTemplate } from '../modules/pdf-template-builder/types';
 import { getDataSourceDiscovery } from './dataSourceDiscoveryService';
+import { directionRuleMet, visibleElements } from './pdf-renderers/directionRule';
+import { certificateTextFor } from './pdf-renderers/certificateTextSource';
 
 export interface MissingDataReport {
   elementId: string;
@@ -23,6 +25,39 @@ export interface ResolvedData {
   isNull: boolean;
   isEmpty: boolean;
   isValid: boolean;
+}
+
+/**
+ * Phase 50E. Is this data key reading one of a record's two sign-off
+ * signatures (`record.reviewerSignature…`, `record.approverSignature…`)?
+ *
+ * Such a key is never reported as missing data and never prints the "-"
+ * missing-data label, not even with Continue (`showMissingDataAsNA`): a record
+ * that has not been reviewed or approved YET simply has no signature, and a
+ * draft preview of it must show that block empty. A "-" where a signature,
+ * name, position or date belongs would read as an issued certificate whose
+ * signer is unknown, and the author would be asked to fill in data that only
+ * signing can produce.
+ *
+ * The one helper `validateTemplate` and the renderer's text and image paths
+ * all use, so the list and the page cannot disagree about it.
+ */
+export function isRecordSignatureKey(key: string | undefined | null): boolean {
+  if (!key) return false;
+  return key.startsWith('record.reviewerSignature') || key.startsWith('record.approverSignature');
+}
+
+/**
+ * Phase 54C3A (owner ruling 4A): a direction's free remark,
+ * `record.directions.<id>.remark` exactly. Commit stores it only when the
+ * technician typed one (types/index.ts RecordDirectionData.remark), so most
+ * records have none: a blank remark is not missing data and prints nothing,
+ * even with Continue — the same treatment as an unsigned signature, at the
+ * same places. Any other key under `directions` is checked as before.
+ */
+export function isRecordDirectionRemarkKey(key: string | undefined | null): boolean {
+  if (!key) return false;
+  return /^record\.directions\.[^.]+\.remark$/.test(key);
 }
 
 export class PdfDataResolver {
@@ -500,6 +535,7 @@ export class PdfDataResolver {
     if (value === null || value === undefined) return true;
     if (typeof value === 'string') return value.trim().length === 0;
     if (Array.isArray(value)) return value.length === 0;
+    if (value instanceof Date) return isNaN(value.getTime());
     if (typeof value === 'object') return Object.keys(value).length === 0;
     return false;
   }
@@ -515,16 +551,42 @@ export class PdfDataResolver {
     const missing: MissingDataReport[] = [];
     const discovery = getDataSourceDiscovery();
 
-    const elements = template.pages && template.pages.length > 0
-      ? template.pages.flatMap(page => page.elements || [])
-      : template.elements;
+    // Phase 50D1: data on a page or element that does not print (its direction
+    // rule is not met) is not reported. No rule = checked as before.
+    const elements = visibleElements(
+      template.pages && template.pages.length > 0
+        ? template.pages
+            .filter(page => directionRuleMet(page.directionRule, job))
+            .flatMap(page => page.elements || [])
+        : template.elements,
+      job,
+    );
 
     for (const element of elements) {
+      // Phase 50D2B: a certificate-text element whose frozen sentence is missing.
+      const certificateText = element.type === 'text' ? element.certificateText : undefined;
+      if (certificateText && certificateTextFor(certificateText, job).missing) {
+        missing.push({
+          elementId: element.id,
+          elementType: 'text',
+          elementName: 'Certificate text',
+          dataSource: `certificateText.${certificateText.blockId || '(no sentence chosen)'}`
+            + (certificateText.directionId ? ` (${certificateText.directionId})` : ''),
+          section: 'record',
+          reason: 'missing',
+        });
+      }
+
       if (!element.dataSource?.key) {
         continue; // Skip elements without data sources
       }
 
       const dataSource = element.dataSource.key;
+      // Phase 50E: a signer who has not signed yet is not missing data.
+      // Phase 54C3A: nor is a direction's blank free remark.
+      if (isRecordSignatureKey(dataSource) || isRecordDirectionRemarkKey(dataSource)) {
+        continue;
+      }
       const resolved = this.resolveDataSource(dataSource, job, equipmentIndex);
       const section = discovery.getSectionForDataSource(dataSource) || 'unknown';
 

@@ -7,7 +7,28 @@ import React, { useState, useEffect } from 'react';
 import { pdfTemplateService } from '../services/pdfTemplateService';
 import { PdfTemplateBuilderModal } from './PdfTemplateBuilderModal';
 import { useToast } from '../hooks/useToast';
-import type { PdfTemplate } from '../modules/pdf-template-builder/types';
+import { usePermissions } from '../contexts/PermissionContext';
+import { useAuth } from '../contexts/AuthContext';
+import { PdfTemplateHistoryModal } from './PdfTemplateHistoryModal';
+import { pdfTemplateActorOf, type PdfTemplate } from '../modules/pdf-template-builder/types';
+import type { User } from '../types';
+import { TEMPLATE_MODULES, isAssigned, moduleLabel } from '../modules/pdf-template-builder/templateModules';
+
+/** "Show:" filter value: 'all', one module's scope, or 'unassigned'. */
+type ModuleFilter = 'all' | 'unassigned' | (typeof TEMPLATE_MODULES)[number]['value'];
+
+/**
+ * The signed-in user, or null outside an AuthProvider. useAuth() always runs (same hook
+ * order every render); only its "no provider" throw is caught — the 48F/48G manager
+ * tests render this modal without one.
+ */
+function useOptionalCurrentUser(): User | null {
+  try {
+    return useAuth().currentUser;
+  } catch {
+    return null;
+  }
+}
 
 export interface PdfTemplateManagerModalProps {
   isOpen: boolean;
@@ -19,10 +40,30 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
   onClose,
 }) => {
   const { success, error: showError } = useToast();
+  // Each action shows only with its permission; firestore.rules enforces the same (Phase 48G).
+  const { can } = usePermissions();
+  const canCreate = can('pdfTemplates.create');
+  const canEdit = can('pdfTemplates.edit');
+  const canDuplicate = can('pdfTemplates.duplicate');
+  const canDelete = can('pdfTemplates.delete');
   const [templates, setTemplates] = useState<PdfTemplate[]>([]);
   const [loading, setLoading] = useState(false);
   const [showBuilder, setShowBuilder] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<string | undefined>();
+  const [moduleFilter, setModuleFilter] = useState<ModuleFilter>('all');
+  // Phase 50G1: Delete archives; this view lists only the archived templates.
+  const [showArchived, setShowArchived] = useState(false);
+  const [historyTemplate, setHistoryTemplate] = useState<PdfTemplate | null>(null);
+  const currentUser = useOptionalCurrentUser();
+  // Phase 50G3: the History Reset button. Same rule as AuthContext's isAdmin.
+  const isAdmin = currentUser?.role?.toLowerCase() === 'admin';
+
+  const visibleTemplates = templates.filter((t) => {
+    if (!!t.archived !== showArchived) return false;
+    if (moduleFilter === 'all') return true;
+    if (moduleFilter === 'unassigned') return !isAssigned(t);
+    return t.scope === moduleFilter;
+  });
 
   useEffect(() => {
     if (isOpen) {
@@ -66,16 +107,37 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
     }
   };
 
+  // "Delete" archives (Phase 50G1): nothing is deleted, and Restore brings it back.
   const handleDelete = async (templateId: string) => {
-    if (!confirm('Are you sure you want to delete this template?')) return;
+    if (!confirm("Archive this template? It will no longer be offered for printing. Certificates and forms already printed are not affected. You can restore it from 'Show archived templates'.")) return;
+    if (!currentUser) {
+      showError('Failed to archive template: not signed in');
+      return;
+    }
 
     try {
-      await pdfTemplateService.deleteTemplate(templateId);
+      await pdfTemplateService.archiveTemplate(templateId, pdfTemplateActorOf(currentUser));
       await loadTemplates();
-      success('Template deleted successfully');
+      success('Template archived');
     } catch (error) {
-      console.error('Failed to delete template:', error);
-      showError('Failed to delete template');
+      console.error('Failed to archive template:', error);
+      showError('Failed to archive template');
+    }
+  };
+
+  const handleRestore = async (templateId: string) => {
+    if (!currentUser) {
+      showError('Failed to restore template: not signed in');
+      return;
+    }
+
+    try {
+      await pdfTemplateService.restoreTemplate(templateId, pdfTemplateActorOf(currentUser));
+      await loadTemplates();
+      success('Template restored');
+    } catch (error) {
+      console.error('Failed to restore template:', error);
+      showError('Failed to restore template');
     }
   };
 
@@ -102,18 +164,20 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
               PDF Template Manager
             </h2>
             <div className="flex items-center gap-3">
-              <button
-                onClick={handleCreateNew}
-                className="px-4 py-2 rounded-md text-sm font-medium transition-colors"
-                style={{ 
-                  backgroundColor: '#0055FF',
-                  color: '#FFFFFF'
-                }}
-                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#0044CC'}
-                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#0055FF'}
-              >
-                + New Template
-              </button>
+              {canCreate && (
+                <button
+                  onClick={handleCreateNew}
+                  className="px-4 py-2 rounded-md text-sm font-medium transition-colors"
+                  style={{
+                    backgroundColor: '#0055FF',
+                    color: '#FFFFFF'
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#0044CC'}
+                  onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#0055FF'}
+                >
+                  + New Template
+                </button>
+              )}
               <button
                 onClick={onClose}
                 className="text-gray-400 hover:text-gray-600 text-2xl leading-none w-6 h-6 flex items-center justify-center"
@@ -138,27 +202,57 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
                   </svg>
                 </div>
                 <p className="text-sm text-gray-500 mb-4">No templates found</p>
-                <button
-                  onClick={handleCreateNew}
-                  className="px-4 py-2 rounded-md text-sm font-medium transition-colors"
-                  style={{ 
-                    backgroundColor: '#0055FF',
-                    color: '#FFFFFF'
-                  }}
-                  onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#0044CC'}
-                  onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#0055FF'}
-                >
-                  Create Your First Template
-                </button>
+                {canCreate && (
+                  <button
+                    onClick={handleCreateNew}
+                    className="px-4 py-2 rounded-md text-sm font-medium transition-colors"
+                    style={{
+                      backgroundColor: '#0055FF',
+                      color: '#FFFFFF'
+                    }}
+                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#0044CC'}
+                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#0055FF'}
+                  >
+                    Create Your First Template
+                  </button>
+                )}
               </div>
             ) : (
+              <>
+              <div className="flex items-center gap-6">
+              <label className="flex items-center gap-2 mb-4 text-sm text-gray-600">
+                Show:
+                <select
+                  value={moduleFilter}
+                  onChange={(e) => setModuleFilter(e.target.value as ModuleFilter)}
+                  className="text-sm border border-gray-300 rounded-md px-2 py-1 bg-white text-gray-900"
+                >
+                  <option value="all">All</option>
+                  {TEMPLATE_MODULES.map((m) => (
+                    <option key={m.value} value={m.value}>{m.label}</option>
+                  ))}
+                  <option value="unassigned">Not assigned</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 mb-4 text-sm text-gray-600">
+                <input
+                  type="checkbox"
+                  checked={showArchived}
+                  onChange={(e) => setShowArchived(e.target.checked)}
+                />
+                Show archived templates
+              </label>
+              </div>
+              {showArchived && visibleTemplates.length === 0 && (
+                <p className="text-sm text-gray-500 mb-4">No archived templates</p>
+              )}
               <div 
                 className="grid gap-4"
                 style={{
                   gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))'
                 }}
               >
-                {templates.map((template) => {
+                {visibleTemplates.map((template) => {
                   const updatedDate = template.metadata?.updatedAt 
                     ? new Date(template.metadata.updatedAt)
                     : null;
@@ -195,15 +289,44 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
                         <h3 className="font-semibold text-base text-gray-900 mb-1" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
                           {template.name || 'Untitled Template'}
                         </h3>
+                        <span
+                          className={`self-start text-xs px-2 py-0.5 rounded-full mb-1 ${isAssigned(template) ? 'bg-gray-100 text-gray-600' : 'bg-amber-100 text-amber-800'}`}
+                        >
+                          {moduleLabel(template)}
+                        </span>
                         {updatedDate && (
                           <p className="text-xs text-gray-500 mb-3">
                             Updated {updatedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                           </p>
                         )}
+                        {/* History: every card, every role that can open the manager. In the
+                            body, not the footer — a role with no action keeps no footer. */}
+                        <button
+                          onClick={() => setHistoryTemplate(template)}
+                          title="Template history"
+                          className="self-start mt-auto text-xs text-gray-500 hover:text-primary-600 underline"
+                        >
+                          History
+                        </button>
                       </div>
 
-                      {/* Footer with Actions */}
+                      {/* Archived card: Restore only (needs the Delete permission) */}
+                      {template.archived && canDelete && (
                       <div className="px-4 py-3 border-t border-gray-200 flex items-center justify-end gap-1" style={{ borderTopColor: '#E5E7EB' }}>
+                        <button
+                          onClick={() => template.id && handleRestore(template.id)}
+                          title="Restore template"
+                          className="px-2 py-1 rounded-lg text-sm text-gray-600 hover:text-primary-600 hover:bg-primary-50 transition-colors"
+                        >
+                          Restore
+                        </button>
+                      </div>
+                      )}
+
+                      {/* Footer with Actions: only the ones the role grants; none → no footer */}
+                      {!template.archived && (canEdit || (canDuplicate && canCreate) || canDelete) && (
+                      <div className="px-4 py-3 border-t border-gray-200 flex items-center justify-end gap-1" style={{ borderTopColor: '#E5E7EB' }}>
+                        {canEdit && (
                         <button
                           onClick={() => template.id && handleEdit(template.id)}
                           title="Edit template"
@@ -211,6 +334,8 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
                         </button>
+                        )}
+                        {canDuplicate && canCreate && (
                         <button
                           onClick={() => template.id && handleDuplicate(template.id)}
                           title="Duplicate template"
@@ -218,6 +343,8 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
                         </button>
+                        )}
+                        {canDelete && (
                         <button
                           onClick={() => template.id && handleDelete(template.id)}
                           title="Delete template"
@@ -227,15 +354,28 @@ export const PdfTemplateManagerModal: React.FC<PdfTemplateManagerModalProps> = (
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                           </svg>
                         </button>
+                        )}
                       </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
+              </>
             )}
           </div>
         </div>
       </div>
+
+      {historyTemplate && (
+        <PdfTemplateHistoryModal
+          template={historyTemplate}
+          onClose={() => setHistoryTemplate(null)}
+          isAdmin={isAdmin}
+          actor={currentUser ? pdfTemplateActorOf(currentUser) : undefined}
+          onReset={loadTemplates}
+        />
+      )}
 
       {/* Template Builder Modal */}
       {showBuilder && (

@@ -4,8 +4,16 @@
  */
 
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import type { PdfElement } from '../types';
+import type { PdfElement, StandardsTableElement } from '../types';
 import { getElementLabel } from '../models/PdfElement';
+import { selectionOnPress, pressUnit } from '../groups';
+import {
+  STANDARDS_TABLE_COLUMN_PERCENTS,
+  STANDARDS_TABLE_DATA_RECORD_HEADERS,
+  STANDARDS_TABLE_DATA_RECORD_PERCENTS,
+  STANDARDS_TABLE_HEADERS,
+  STANDARDS_TABLE_LINE_COUNT,
+} from '../../../services/pdf-renderers/renderStandardsTable';
 
 export interface PdfTemplateBuilderCanvasProps {
   elements: PdfElement[];
@@ -16,15 +24,44 @@ export interface PdfTemplateBuilderCanvasProps {
   selectedElementIds: string[];
   zoom?: number;
   onElementSelect?: (elementId: string | null, multiSelect?: boolean) => void;
+  /** The group the user double-clicked into (editor state only): its members select one at a time. */
+  enteredGroupId?: string | null;
+  /**
+   * Group-aware selection (Phase 48E): set at mouse-down, already expanded to whole groups.
+   * `anchorId` is the pressed element. Without it, a click selects through onElementSelect as before.
+   */
+  onSelectionChange?: (ids: string[], enteredGroupId: string | null, anchorId: string) => void;
   onElementMove?: (elementId: string, x: number, y: number) => void;
   /** Batched move for multi-element drag — called instead of onElementMove when >1 element is selected */
   onElementsMove?: (updates: Array<{ elementId: string; x: number; y: number }>) => void;
-  onElementResize?: (elementId: string, width: number, height: number) => void;
+  /** x/y are passed when the resize also moves the element (left or top handles) — one call, one update. */
+  onElementResize?: (elementId: string, width: number, height: number, x?: number, y?: number) => void;
   onElementAdd?: (element: PdfElement) => void;
   onElementDelete?: (elementId: string) => void;
+  /** Delete key: removes every selected element in one update. Falls back to onElementDelete per id. */
+  onSelectedElementsDelete?: () => void;
+  /** A drag or resize starts / ends — the parent groups the changes in between into one undo step. */
+  onInteractionStart?: () => void;
+  onInteractionEnd?: () => void;
   onBackgroundPdfChange?: (pdfUrl: string | null) => void;
   /** Called when the user Ctrl+Scrolls over the canvas so the parent can update zoom state */
   onZoomChange?: (zoom: number) => void;
+}
+
+/**
+ * True while focus is in a field the user types in (input, textarea, select,
+ * contenteditable). Builder keyboard shortcuts do nothing then, so the field's
+ * own undo / copy / paste / select-all / delete work as normal.
+ */
+export function isTypingInField(): boolean {
+  const activeElement = document.activeElement;
+  return !!activeElement && (
+    activeElement.tagName === 'INPUT' ||
+    activeElement.tagName === 'TEXTAREA' ||
+    activeElement.tagName === 'SELECT' ||
+    activeElement.getAttribute('contenteditable') === 'true' ||
+    activeElement.closest('input, textarea, select, [contenteditable="true"]') !== null
+  );
 }
 
 /**
@@ -47,6 +84,69 @@ function getPageDimensions(pageSize: 'A4' | 'Letter' | 'A3' | 'A5', orientation:
   return orientation === 'landscape' ? { width: d.height, height: d.width } : d;
 }
 
+/**
+ * Phase 50E. What a Reference Standards element looks like while authoring:
+ * the header row and the six line rows it always prints, empty — the lines
+ * themselves come from the record at print time, so there is nothing to show
+ * here but the shape the author is positioning.
+ */
+const StandardsTablePreview: React.FC<{ columnsLayout?: 'certificate' | 'dataRecord' }> = ({ columnsLayout }) => {
+  // Phase 54C1: the chosen layout's headers and widths.
+  const dataRecord = columnsLayout === 'dataRecord';
+  const headers: readonly string[] = dataRecord ? STANDARDS_TABLE_DATA_RECORD_HEADERS : STANDARDS_TABLE_HEADERS;
+  const percents: readonly number[] = dataRecord ? STANDARDS_TABLE_DATA_RECORD_PERCENTS : STANDARDS_TABLE_COLUMN_PERCENTS;
+  return (
+    <div className="w-full h-full overflow-hidden" data-testid="standards-table-preview">
+      <table className="w-full h-full table-fixed border-collapse text-[7px] leading-none">
+        <thead>
+          <tr>
+            {headers.map((header, i) => (
+              <th
+                key={header}
+                className="border border-gray-400 bg-gray-100 font-semibold text-gray-700 px-0.5 truncate"
+                style={{ width: `${percents[i]}%` }}
+              >
+                {header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: STANDARDS_TABLE_LINE_COUNT }, (_, row) => (
+            <tr key={row}>
+              {headers.map((header) => (
+                <td key={header} className="border border-gray-400 px-0.5">&nbsp;</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+/** The box an element is drawn in on this canvas (same defaults as the render below). */
+function canvasBounds(element: PdfElement): { left: number; top: number; right: number; bottom: number } {
+  if (element.type === 'line') {
+    const lineEl = element as any;
+    const x1 = lineEl.x1 || element.x;
+    const y1 = lineEl.y1 || element.y;
+    const x2 = lineEl.x2 || element.x + 200;
+    const y2 = lineEl.y2 || element.y;
+    return { left: Math.min(x1, x2), top: Math.min(y1, y2), right: Math.max(x1, x2), bottom: Math.max(y1, y2) };
+  }
+  if (element.type === 'treb-table') {
+    return { left: element.x, top: element.y, right: element.x + (element.width ?? 300), bottom: element.y + 60 };
+  }
+  const isTable = element.type === 'equipment-table' || element.type === 'documents-table'
+    || element.type === 'record-table' || element.type === 'standards-table';
+  const width = element.width ?? (element.type === 'text' ? 150 : isTable ? 500 : 200);
+  // Phase 50E: a standards table is header + 6 rows, 112pt — not a tall table.
+  const height = element.height
+    ?? (element.type === 'text' ? 30 : element.type === 'standards-table' ? 112 : isTable ? 200 : 100);
+  return { left: element.x, top: element.y, right: element.x + width, bottom: element.y + height };
+}
+
 export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> = ({
   elements,
   pageSize,
@@ -55,11 +155,16 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
   selectedElementIds,
   zoom = 1,
   onElementSelect,
+  enteredGroupId = null,
+  onSelectionChange,
   onElementMove,
   onElementsMove,
   onElementResize,
   onElementAdd,
   onElementDelete,
+  onSelectedElementsDelete,
+  onInteractionStart,
+  onInteractionEnd,
   onBackgroundPdfChange,
   onZoomChange,
 }) => {
@@ -68,6 +173,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
   const onElementMoveRef = useRef(onElementMove);
   const onElementsMoveRef = useRef(onElementsMove);
   const onElementResizeRef = useRef(onElementResize);
+  const onInteractionEndRef = useRef(onInteractionEnd);
   // Keep zoom and onZoomChange in refs so the wheel handler is never stale
   const zoomRef = useRef(zoom);
   const onZoomChangeRef = useRef(onZoomChange);
@@ -77,7 +183,8 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
     onElementMoveRef.current = onElementMove;
     onElementsMoveRef.current = onElementsMove;
     onElementResizeRef.current = onElementResize;
-  }, [onElementMove, onElementsMove, onElementResize]);
+    onInteractionEndRef.current = onInteractionEnd;
+  }, [onElementMove, onElementsMove, onElementResize, onInteractionEnd]);
 
   useEffect(() => { zoomRef.current = zoom; }, [zoom]);
   useEffect(() => { onZoomChangeRef.current = onZoomChange; }, [onZoomChange]);
@@ -101,14 +208,40 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
 
   const pageDimensions = getPageDimensions(pageSize, orientation);
 
+  /** Report a new selection only when it differs (ids or entered group). */
+  const emitSelection = useCallback((ids: string[], entered: string | null, anchorId: string) => {
+    const same = entered === enteredGroupId
+      && ids.length === selectedElementIds.length
+      && ids.every((id, i) => id === selectedElementIds[i]);
+    if (!same) onSelectionChange?.(ids, entered, anchorId);
+  }, [enteredGroupId, selectedElementIds, onSelectionChange]);
+
   // Handle element click
   const handleElementClick = useCallback((e: React.MouseEvent, elementId: string) => {
     e.stopPropagation();
     // Don't preventDefault - we want normal mouse behavior for dragging
     // Ctrl / Cmd / Shift all trigger multi-select (Shift is the primary UX)
     const multiSelect = e.ctrlKey || e.metaKey || e.shiftKey;
-    onElementSelect?.(elementId, multiSelect);
-  }, [onElementSelect]);
+    if (!onSelectionChange) {
+      onElementSelect?.(elementId, multiSelect);
+      return;
+    }
+    // Ctrl / Shift already toggled at mouse-down
+    if (multiSelect) return;
+    // A plain click selects the element (or its whole group unless entered), as before:
+    // a click on one element of a multi-selection narrows to it
+    const element = elements.find(el => el.id === elementId);
+    const entered = element?.groupId && element.groupId === enteredGroupId ? enteredGroupId : null;
+    emitSelection(pressUnit(elements, elementId, entered), entered, elementId);
+  }, [elements, enteredGroupId, onElementSelect, onSelectionChange, emitSelection]);
+
+  // Double-click a group member: enter its group and select only that member
+  const handleElementDoubleClick = useCallback((e: React.MouseEvent, elementId: string) => {
+    e.stopPropagation();
+    const element = elements.find(el => el.id === elementId);
+    if (!element?.groupId || !onSelectionChange) return;
+    emitSelection([elementId], element.groupId, elementId);
+  }, [elements, onSelectionChange, emitSelection]);
 
   // Handle canvas click (deselect)
   const handleCanvasClick = useCallback((e: React.MouseEvent) => {
@@ -129,6 +262,18 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
     e.stopPropagation();
     const element = elements.find(el => el.id === elementId);
     if (!element) return;
+
+    // Select at mouse-down (Phase 48E), so this same press drags what it selected:
+    // a group member brings its whole group unless that group is entered.
+    let dragIds = selectedElementIds;
+    if (onSelectionChange) {
+      const multiSelect = e.ctrlKey || e.metaKey || e.shiftKey;
+      const press = selectionOnPress(elements, selectedElementIds, elementId, multiSelect, enteredGroupId);
+      emitSelection(press.selection, press.enteredGroupId, elementId);
+      // Ctrl / Shift toggled it out: nothing to drag
+      if (!press.selection.includes(elementId)) return;
+      dragIds = press.selection;
+    }
 
     // Get canvas content container position for coordinate conversion
     const canvasContentRect = canvasRef.current?.querySelector('.canvas-content')?.getBoundingClientRect();
@@ -162,15 +307,16 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
     }
 
     // Store offset from mouse to element position (in canvas coordinates)
+    onInteractionStart?.();
     setIsDragging(true);
     setDragStart({ x: mouseXCanvas - elementX, y: mouseYCanvas - elementY });
     setDraggedElement(elementId);
 
     // If this element is part of a multi-selection, snapshot initial positions of
     // all selected elements so they can all move together.
-    if (selectedElementIds.length > 1 && selectedElementIds.includes(elementId)) {
+    if (dragIds.length > 1 && dragIds.includes(elementId)) {
       const positions: Record<string, { x: number; y: number }> = {};
-      for (const id of selectedElementIds) {
+      for (const id of dragIds) {
         const el = elements.find(e => e.id === id);
         if (!el) continue;
         if (el.type === 'line') {
@@ -188,7 +334,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
     } else {
       setMultiDragData(null);
     }
-  }, [elements, zoom, selectedElementIds]);
+  }, [elements, zoom, selectedElementIds, enteredGroupId, onSelectionChange, emitSelection, onInteractionStart]);
 
   // Handle mouse move for dragging (single or multi-element)
   useEffect(() => {
@@ -215,15 +361,15 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
       const newY = mouseYCanvas - dragStart.y;
 
       // ── Multi-element group drag ──────────────────────────────────────────────
-      if (multiDragData && selectedElementIds.length > 1 && selectedElementIds.includes(draggedElement)) {
+      // The snapshot taken at mouse-down is the set that moves (the selection that press made)
+      if (multiDragData && multiDragData[draggedElement]) {
         const primaryInit = multiDragData[draggedElement];
-        if (!primaryInit) return;
 
         // Delta from the primary element's initial position
         const deltaX = newX - primaryInit.x;
         const deltaY = newY - primaryInit.y;
 
-        const updates = selectedElementIds
+        const updates = Object.keys(multiDragData)
           .map(id => {
             const init = multiDragData[id];
             if (!init) return null;
@@ -265,6 +411,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
       setDragStart(null);
       setDraggedElement(null);
       setMultiDragData(null);
+      onInteractionEndRef.current?.();
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -274,7 +421,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDragging, dragStart, draggedElement, multiDragData, selectedElementIds, elements, zoom, pageDimensions]);
+  }, [isDragging, dragStart, draggedElement, multiDragData, elements, zoom, pageDimensions]);
 
   // Handle resize
   const handleResizeStart = useCallback((e: React.MouseEvent, elementId: string, handle: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e') => {
@@ -286,6 +433,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
     const currentWidth = element.width || (element.type === 'text' ? 150 : 200);
     const currentHeight = element.height || (element.type === 'text' ? 30 : 100);
 
+    onInteractionStart?.();
     setIsResizing(true);
     setResizeStart({ 
       x: e.clientX, 
@@ -297,7 +445,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
       handle: handle
     });
     setResizedElement(elementId);
-  }, [elements]);
+  }, [elements, onInteractionStart]);
 
   useEffect(() => {
     if (!isResizing || !resizeStart || !resizedElement) return;
@@ -333,11 +481,10 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
       }
 
       // Update element position and size
-      // When resizing from left/top, we need to update both position and size
+      // When resizing from left/top, size AND position change in ONE call: two separate
+      // calls would each rebuild from the same template and the second would undo the first.
       if (newX !== resizeStart.elementX || newY !== resizeStart.elementY) {
-        // Position changed - resize first, then move (React will batch these)
-        onElementResizeRef.current?.(resizedElement, newWidth, newHeight);
-        onElementMoveRef.current?.(resizedElement, newX, newY);
+        onElementResizeRef.current?.(resizedElement, newWidth, newHeight, newX, newY);
       } else {
         // Only resize (position unchanged - resizing from right/bottom)
         onElementResizeRef.current?.(resizedElement, newWidth, newHeight);
@@ -348,6 +495,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
       setIsResizing(false);
       setResizeStart(null);
       setResizedElement(null);
+      onInteractionEndRef.current?.();
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -382,26 +530,22 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        // Check if user is typing in an input field, textarea, or contenteditable element
-        const activeElement = document.activeElement;
-        const isInputFocused = activeElement && (
-          activeElement.tagName === 'INPUT' ||
-          activeElement.tagName === 'TEXTAREA' ||
-          activeElement.getAttribute('contenteditable') === 'true' ||
-          activeElement.closest('input, textarea, [contenteditable="true"]') !== null
-        );
-
         // Only delete element if NOT typing in an input field
-        if (!isInputFocused && selectedElementIds.length > 0 && !isDragging && !isResizing) {
+        if (!isTypingInField() && selectedElementIds.length > 0 && !isDragging && !isResizing) {
           e.preventDefault();
-          selectedElementIds.forEach(id => onElementDelete?.(id));
+          if (onSelectedElementsDelete) {
+            // One update for all selected elements
+            onSelectedElementsDelete();
+          } else {
+            selectedElementIds.forEach(id => onElementDelete?.(id));
+          }
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedElementIds, isDragging, isResizing, onElementDelete]);
+  }, [selectedElementIds, isDragging, isResizing, onElementDelete, onSelectedElementsDelete]);
 
   const CANVAS_PADDING = 48;
   const scaledW = pageDimensions.width * zoom;
@@ -496,6 +640,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
                   e.stopPropagation();
                   handleElementClick(e, element.id);
                 }}
+                onDoubleClick={(e) => handleElementDoubleClick(e, element.id)}
                 onMouseDown={(e) => {
                   e.stopPropagation();
                   handleElementDragStart(e, element.id);
@@ -556,6 +701,7 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
                   e.stopPropagation();
                   handleElementClick(e, element.id);
                 }}
+                onDoubleClick={(e) => handleElementDoubleClick(e, element.id)}
                 onMouseDown={(e) => {
                   e.stopPropagation();
                   handleElementDragStart(e, element.id);
@@ -607,10 +753,10 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
           // For other element types (text, rectangle, image, equipment-table, chart)
           const displayWidth =
             element.width ??
-            (element.type === 'text' ? 150 : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'record-table' ? 500 : 200);
+            (element.type === 'text' ? 150 : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'record-table' || element.type === 'standards-table' ? 500 : 200);
           const displayHeight =
             element.height ??
-            (element.type === 'text' ? 30 : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'record-table' ? 200 : 100);
+            (element.type === 'text' ? 30 : element.type === 'standards-table' ? 112 : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'record-table' ? 200 : 100);
           
           return (
             <div
@@ -632,15 +778,20 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
                 e.stopPropagation();
                 handleElementClick(e, element.id);
               }}
+              onDoubleClick={(e) => handleElementDoubleClick(e, element.id)}
               onMouseDown={(e) => {
                 e.stopPropagation();
                 handleElementDragStart(e, element.id);
               }}
             >
               {/* Element content */}
-              <div className="w-full h-full p-2 text-xs overflow-hidden">
-                {label}
-              </div>
+              {element.type === 'standards-table' ? (
+                <StandardsTablePreview columnsLayout={(element as StandardsTableElement).columnsLayout} />
+              ) : (
+                <div className="w-full h-full p-2 text-xs overflow-hidden">
+                  {label}
+                </div>
+              )}
 
               {/* Resize handles - show for all selected elements */}
               {isSelected && (
@@ -708,6 +859,43 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
             </div>
           );
         })}
+
+        {/* Group outlines (canvas only): solid around a selected group, dashed around the entered one */}
+        {(() => {
+          const groups = new Map<string, PdfElement[]>();
+          for (const el of elements) {
+            if (el?.groupId) groups.set(el.groupId, [...(groups.get(el.groupId) ?? []), el]);
+          }
+          const selectedSet = new Set(selectedElementIds);
+          return [...groups].map(([groupId, members]) => {
+            const entered = groupId === enteredGroupId;
+            if (!entered && !members.every(m => selectedSet.has(m.id))) return null;
+            const boxes = members.map(canvasBounds);
+            const left = Math.min(...boxes.map(b => b.left));
+            const top = Math.min(...boxes.map(b => b.top));
+            const right = Math.max(...boxes.map(b => b.right));
+            const bottom = Math.max(...boxes.map(b => b.bottom));
+            const pad = 4;
+            return (
+              <div
+                key={`group-outline-${groupId}`}
+                data-testid="group-outline"
+                data-group-id={groupId}
+                className="absolute"
+                style={{
+                  left: `${left - pad}px`,
+                  top: `${top - pad}px`,
+                  width: `${right - left + pad * 2}px`,
+                  height: `${bottom - top + pad * 2}px`,
+                  border: `1px ${entered ? 'dashed' : 'solid'} rgba(70, 136, 215, 0.7)`,
+                  borderRadius: '2px',
+                  pointerEvents: 'none',
+                  zIndex: 11,
+                }}
+              />
+            );
+          });
+        })()}
         </div>
         </div> {/* /size-placeholder */}
       </div>   {/* /outer-wrapper */}

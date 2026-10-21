@@ -19,6 +19,7 @@ import type { PdfTemplate } from '../modules/pdf-template-builder/types';
 import { pdfTemplateRenderer } from './pdfTemplateRenderer';
 import { pdfDataResolver, type MissingDataReport } from './pdfDataResolver';
 import { getCompanyInfo, formatCompanyAddress } from './companyInfoService';
+import { resolveCompanyLogo } from './companyLogo';
 import { pdfTemplateService } from './pdfTemplateService';
 import type { User, TrainingRecord } from '../types';
 
@@ -103,7 +104,7 @@ export class StaffPdfService {
         email: companyInfo?.contactInfo?.email ?? '',
         website: companyInfo?.contactInfo?.website ?? '',
         fax: companyInfo?.contactInfo?.fax ?? '',
-        logo: companyInfo?.logoBase64 ?? '',
+        logo: await resolveCompanyLogo(companyInfo),
         taxId: companyInfo?.additionalInfo?.taxId ?? '',
         registrationNumber: companyInfo?.additionalInfo?.registrationNumber ?? '',
         businessLicense: companyInfo?.additionalInfo?.businessLicense ?? '',
@@ -190,7 +191,8 @@ export class StaffPdfService {
 
   /** Fetch templates tagged for staff scope (or all templates if none are tagged). */
   async getStaffTemplates(): Promise<PdfTemplate[]> {
-    const all = await pdfTemplateService.getAllTemplates();
+    // An archived template is never offered for printing (Phase 50G1)
+    const all = (await pdfTemplateService.getAllTemplates()).filter((t) => !t.archived);
     // Prefer templates explicitly scoped to 'staff', fall back to global/unscoped
     const staff = all.filter((t) => t.scope === 'staff');
     if (staff.length > 0) return staff;

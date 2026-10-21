@@ -4,7 +4,7 @@
  * Mounts a TREB spreadsheet (ADR-007: extend TREB, do not build a new grid)
  * as the recording surface for a CalibrationRecord's rows, laid out per
  * `recordingGridDocument.ts`. Built against TREB's PUBLIC API only
- * (CreateSpreadsheet/SetRange/GetRange/ApplyStyle/MergeCells/Subscribe/
+ * (CreateSpreadsheet/SetRange/GetRange/ApplyStyle/Subscribe/
  * SetColumnWidth/Freeze/Resize/Batch/SetValidation) — no reaching into TREB
  * internals the way `SpreadsheetGrid.tsx` does.
  *
@@ -156,6 +156,7 @@ const CONVERSION_FAILURE_STYLE: CellStyle = { locked: true, fill: { text: '#fef3
  */
 const SECTION_HEADER_PALETTE: string[] = ['#dbeafe', '#dcfce7', '#fce7f3', '#ffedd5', '#ede9fe'];
 const SECTION_BOUNDARY_BORDER_FILL = { text: '#4b5563' };
+const SECTION_DIVIDER_STYLE: CellStyle = { border_left: 2, border_left_fill: SECTION_BOUNDARY_BORDER_FILL };
 
 /**
  * Phase 33 Task 3: the currently selected FORMULA cell, reported on every
@@ -302,8 +303,44 @@ export interface RecordingGridProps {
 
 const HEADER_FILL = { text: '#f3f4f6' };
 
+/**
+ * The tab name of the main sheet (the data rows). TREB names its first sheet
+ * 'Sheet1' (treb-data-model sheet.ts `default_sheet_name`); it is renamed at
+ * mount. Code never finds this sheet by name — it uses the id captured from
+ * `GetSheetID(0)` — so the name is display only.
+ */
+const MAIN_SHEET_NAME = 'Data Record';
+
 function toRangeArea(area: IArea): IArea {
   return { start: { row: area.start.row, column: area.start.column }, end: { row: area.end.row, column: area.end.column } };
+}
+
+/**
+ * Phase 53: a thin border on every cell of `area` — the fills cover TREB's
+ * gridlines, so without this a tinted cell shows no edge at all. TREB stores
+ * borders as the cell's own border_* style keys (treb-grid grid_base.ts
+ * ApplyBordersInternal), and an ApplyStyle with delta:false replaces the whole
+ * cell style (treb-base-types style.ts Style.Merge), so every delta:false write
+ * in this file is followed by this again. The public ApplyBorders takes no
+ * colour; TREB draws the grid's text colour.
+ *
+ * 'all' also clears the facing side of each cell around `area` (the "mirror"
+ * clears in ApplyBordersInternal). That is harmless for a plain edge — this
+ * area's own border now draws it — but it erases a section divider, which is
+ * a border_left: whoever re-borders a cell next to or on a divider column puts
+ * the divider back with `applySectionDivider`.
+ */
+function applyGridBorders(sheet: EmbeddedSpreadsheet, area: IArea) {
+  sheet.ApplyBorders(area, 'all', 1);
+}
+
+function applySectionDivider(sheet: EmbeddedSpreadsheet, area: IArea) {
+  sheet.ApplyStyle(area, SECTION_DIVIDER_STYLE, true);
+}
+
+/** The first column of every section after the first — where a divider sits. */
+function sectionDividerColumns(layout: GridLayout): number[] {
+  return layout.sectionMerges.slice(1).map((merge) => merge.area.start.column);
 }
 
 /** GetRange over a multi-cell area returns CellValue[][]; normalize single-row/column shapes defensively. */
@@ -417,6 +454,20 @@ function deriveFreezeColumnCount(layout: GridLayout): number {
 }
 
 /**
+ * Phase 49K correction: is this qualified selection ("<SheetName>!B2") on the
+ * Summary tab? Matched by the tab's sheet id, so a tab the technician renamed
+ * (TREB allows it on double-click) still counts, and by the literal name
+ * 'Summary' it is created with. False when the template has no Summary tab.
+ */
+function isSummarySelection(sheet: EmbeddedSpreadsheet, qualified: string, summarySheetId: number | null): boolean {
+  if (summarySheetId === null) return false;
+  const bang = qualified.lastIndexOf('!');
+  if (bang < 0) return false;
+  const name = qualified.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'");
+  return name === 'Summary' || sheet.GetSheetID(name) === summarySheetId;
+}
+
+/**
  * Phase 33 Task 3: maps the current TREB selection to a traceable cell, or
  * `null` when nothing traceable is selected.
  *
@@ -432,6 +483,7 @@ function resolveSelectedTraceableCell(
   sheet: EmbeddedSpreadsheet,
   layout: GridLayout,
   template: RecorderTemplate,
+  summarySheetId: number | null,
 ): SelectedTraceableCell | null {
   const qualified = sheet.GetSelection(true);
   if (!qualified) return null;
@@ -442,7 +494,7 @@ function resolveSelectedTraceableCell(
 
   const rowNumber = parseInt(match[2], 10) - 1; // GetSelection's row is 1-based
 
-  if (qualified.startsWith('Summary!')) {
+  if (isSummarySelection(sheet, qualified, summarySheetId)) {
     const fieldIndex = rowNumber; // Summary tab: row i is template.summaryFields[i] (this file's own mount-effect seeding)
     const field = template.summaryFields[fieldIndex];
     return field ? { kind: 'summary', fieldId: field.id } : null;
@@ -484,10 +536,15 @@ function applyLayout(
     sheet.SetRange({ start: { row: 0, column: 0 }, end: { row: 0, column: Math.max(0, doc.totalColumns - 1) } }, [doc.headerRows[0]]);
     sheet.SetRange({ start: { row: 1, column: 0 }, end: { row: 1, column: Math.max(0, doc.totalColumns - 1) } }, [doc.headerRows[1]]);
 
-    for (const merge of layout.sectionMerges) {
-      if (merge.area.start.column === merge.area.end.column) continue; // single-column section: nothing to merge
-      sheet.MergeCells(toRangeArea(merge.area));
-    }
+    // Phase 49M: the section band is NOT merged. TREB paints a merged cell only
+    // from its first cell, and copies that one painting into the single tile
+    // next to it (treb-grid tile_renderer.ts: RenderCell returns `{}` for every
+    // other cell of a merge, :1669; CopyToAdjacent, :625). The tiles are opaque
+    // canvases (`alpha: false`, :670), so a band that reaches a third tile — about
+    // 1600 device pixels in — was black from there on (Force: from column 18,
+    // "b repeatability"). Instead every cell of the band takes the section tint
+    // below, and the section name stays in the band's first cell (buildGridDocument
+    // writes it only there); TREB runs that text over the empty cells beside it.
 
     sheet.ApplyStyle(
       { start: { row: 0, column: 0 }, end: { row: 1, column: Math.max(0, doc.totalColumns - 1) } },
@@ -495,9 +552,16 @@ function applyLayout(
       true,
     );
 
+    // Phase 53: a border on every cell, header rows and data rows alike —
+    // BEFORE the section dividers below, whose border_left this would replace.
+    applyGridBorders(sheet, {
+      start: { row: 0, column: 0 },
+      end: { row: doc.totalRows - 1, column: Math.max(0, doc.totalColumns - 1) },
+    });
+
     // Phase 22 Task 2: cycling section-header tint, applied AFTER the
     // uniform header fill above (delta:true merge) so it overwrites just
-    // that section's own merged cell, leaving bold/locked untouched.
+    // that section's own band cells, leaving bold/locked untouched.
     layout.sectionMerges.forEach((merge, i) => {
       const tint = SECTION_HEADER_PALETTE[i % SECTION_HEADER_PALETTE.length];
       sheet.ApplyStyle(toRangeArea(merge.area), { fill: { text: tint } }, true);
@@ -507,11 +571,10 @@ function applyLayout(
       // underline. Only touches border_left/_fill keys, so it coexists with
       // both the section tint above and the role tints below.
       if (i > 0) {
-        sheet.ApplyStyle(
-          { start: { row: 0, column: merge.area.start.column }, end: { row: doc.totalRows - 1, column: merge.area.start.column } },
-          { border_left: 2, border_left_fill: SECTION_BOUNDARY_BORDER_FILL },
-          true,
-        );
+        applySectionDivider(sheet, {
+          start: { row: 0, column: merge.area.start.column },
+          end: { row: doc.totalRows - 1, column: merge.area.start.column },
+        });
       }
     });
 
@@ -677,12 +740,25 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
         tab_bar: hasSummaryFields,
         undo: true,
         in_cell_editor: !isReadOnly,
-        add_tab: false,
+        // Phase 49K correction: TREB's AddSheet adds NO sheet unless add_tab
+        // is on (treb-grid grid_base.ts AddSheetInternal: "add tab option not
+        // set or false") and then returns the LAST existing sheet's id — Sheet
+        // 1's — so the Summary labels and values were written over Sheet 1.
+        // On only when there is a Summary tab to add; its add/delete buttons
+        // are hidden just below, so nobody can add or delete a tab.
+        add_tab: hasSummaryFields,
         file_menu: false,
         export: false,
         chart_menu: false,
       });
       sheetRef.current = sheet;
+      if (hasSummaryFields) {
+        container
+          .querySelectorAll<HTMLElement>('[data-command="add-tab"], [data-command="delete-tab"]')
+          .forEach((button) => {
+            button.style.display = 'none';
+          });
+      }
 
       // Phase 21 Task 4a: this document's own (main) sheet ID — captured
       // once so every read/write below can address it EXPLICITLY rather
@@ -694,6 +770,8 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       // the wrong sheet. `GetSheetID` is public (ADR-007).
       const mainSheetId = sheet.GetSheetID(0);
       mainSheetIdRef.current = mainSheetId ?? null;
+      // Renamed before Subscribe is attached, like every other mount-time write.
+      sheet.RenameSheet(0, MAIN_SHEET_NAME);
 
       applyLayout(sheet, layout, template, seedRows, standardLabelsRef.current, isReadOnly, columnUnitsRef.current, conversionRulesRef.current, conversionSnapshotsRef.current);
 
@@ -728,7 +806,16 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
               true,
             );
           });
+          // Phase 53: both columns (label, value) bordered, every row.
+          applyGridBorders(sheet, {
+            start: { row: 0, column: 0, sheet_id: summarySheetId },
+            end: { row: template.summaryFields.length - 1, column: 1, sheet_id: summarySheetId },
+          });
         }, true);
+        // Phase 49K correction: AddSheet also makes the new sheet the active
+        // one, so the technician would land on Summary and every write that
+        // names no sheet would go there. Back to Sheet 1, which is still index 0.
+        sheet.ActivateSheet(0);
       }
 
       // Phase 20 Task 4: TREB's own doc says Resize() "should be called
@@ -749,7 +836,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       // gate; nothing about the write-path behavior changes.
       const token: number = sheet.Subscribe((event: EmbeddedSheetEvent) => {
         if (event.type === 'selection') {
-          onCellSelectRef.current?.(resolveSelectedTraceableCell(sheet, layoutRef.current, template));
+          onCellSelectRef.current?.(resolveSelectedTraceableCell(sheet, layoutRef.current, template, summarySheetIdRef.current));
           return;
         }
         if (event.type !== 'document-change' || isReadOnly) return;
@@ -808,12 +895,30 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
      * that could drift and no separate "reapply the role tint" step needed.
      * Caller is responsible for the isProgrammaticWriteRef guard and Batch.
      */
+    /**
+     * Phase 49K correction: `area` pinned to Sheet 1. Once a real Summary tab
+     * exists, the technician can be standing on it; a write naming no sheet
+     * goes to the ACTIVE one, so every main-grid read/write after mount names
+     * Sheet 1 explicitly (TREB keeps a given `sheet_id`: grid_base.ts
+     * NormalizeCommands fills it in only when absent).
+     */
+    function onMainSheet(area: IArea): IArea {
+      const sheet_id = mainSheetIdRef.current ?? undefined;
+      return { start: { ...area.start, sheet_id }, end: { ...area.end } };
+    }
+
+    /** The same, for one cell. */
+    function cellOnMainSheet(address: { row: number; column: number }): { row: number; column: number; sheet_id?: number } {
+      return { ...address, sheet_id: mainSheetIdRef.current ?? undefined };
+    }
+
     function writeFormulaColumnValues(
       sheet: EmbeddedSpreadsheet,
       layout: GridLayout,
       rowResults: Array<Record<string, MockupCellResult>>,
       rowCount: number,
     ) {
+      const dividerColumns = sectionDividerColumns(layout);
       for (const col of layout.columns) {
         if (col.column.type !== 'formula') continue;
         const columnValues: CellValue[][] = [];
@@ -848,14 +953,23 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
             }
           }
           sheet.ApplyStyle(
-            { start: { row, column: col.gridColumnIndex }, end: { row, column: col.gridColumnIndex } },
+            onMainSheet({ start: { row, column: col.gridColumnIndex }, end: { row, column: col.gridColumnIndex } }),
             style,
             false,
           );
+          // Phase 53: the delta:false write above dropped this cell's border
+          // (and a divider, if this is a divider column); put them back. The
+          // re-border also clears the next column's divider on this row.
+          applyGridBorders(sheet, onMainSheet({ start: { row, column: col.gridColumnIndex }, end: { row, column: col.gridColumnIndex } }));
+          for (const column of dividerColumns) {
+            if (column === col.gridColumnIndex || column === col.gridColumnIndex + 1) {
+              applySectionDivider(sheet, onMainSheet({ start: { row, column }, end: { row, column } }));
+            }
+          }
           columnValues.push([outValue]);
         }
         sheet.SetRange(
-          { start: { row: FIRST_DATA_ROW, column: col.gridColumnIndex }, end: { row: FIRST_DATA_ROW + rowCount - 1, column: col.gridColumnIndex } },
+          onMainSheet({ start: { row: FIRST_DATA_ROW, column: col.gridColumnIndex }, end: { row: FIRST_DATA_ROW + rowCount - 1, column: col.gridColumnIndex } }),
           columnValues,
         );
       }
@@ -903,7 +1017,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
                   columnValues.push([typeof key === 'string' && key ? (labels[key] ?? key) : undefined]);
                 }
                 sheet.SetRange(
-                  { start: { row: FIRST_DATA_ROW, column: standardCol.gridColumnIndex }, end: { row: FIRST_DATA_ROW + rowCount - 1, column: standardCol.gridColumnIndex } },
+                  onMainSheet({ start: { row: FIRST_DATA_ROW, column: standardCol.gridColumnIndex }, end: { row: FIRST_DATA_ROW + rowCount - 1, column: standardCol.gridColumnIndex } }),
                   columnValues,
                 );
               }
@@ -931,7 +1045,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
           try {
             sheet.Batch(() => {
             sheet.SetRange(
-              { start: { row: newRowIndex, column: 0 }, end: { row: newRowIndex, column: totalColumns - 1 } },
+              onMainSheet({ start: { row: newRowIndex, column: 0 }, end: { row: newRowIndex, column: totalColumns - 1 } }),
               [Array.from({ length: totalColumns }, () => undefined)],
             );
 
@@ -944,10 +1058,17 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
             // can never drift apart.
             for (const col of layout.columns) {
               sheet.ApplyStyle(
-                { start: { row: newRowIndex, column: col.gridColumnIndex }, end: { row: newRowIndex, column: col.gridColumnIndex } },
+                onMainSheet({ start: { row: newRowIndex, column: col.gridColumnIndex }, end: { row: newRowIndex, column: col.gridColumnIndex } }),
                 ROLE_STYLE[columnRoleFor(col.column)],
                 true,
               );
+            }
+
+            // Phase 53: the new row's borders, then its section dividers —
+            // 'all' just set each divider column's border_left back to thin.
+            applyGridBorders(sheet, onMainSheet({ start: { row: newRowIndex, column: 0 }, end: { row: newRowIndex, column: totalColumns - 1 } }));
+            for (const column of sectionDividerColumns(layout)) {
+              applySectionDivider(sheet, onMainSheet({ start: { row: newRowIndex, column }, end: { row: newRowIndex, column } }));
             }
 
             // ADR-013 D3: a new row inherits the previous row's reference
@@ -960,9 +1081,9 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
             const standardColumn = findStandardColumn(layout);
             if (standardColumn && rowCountRef.current > 0) {
               const previousRowIndex = newRowIndex - 1;
-              const previous = sheet.GetRange({ row: previousRowIndex, column: standardColumn.gridColumnIndex });
+              const previous = sheet.GetRange(cellOnMainSheet({ row: previousRowIndex, column: standardColumn.gridColumnIndex }));
               if (typeof previous === 'string' && previous) {
-                sheet.SetRange({ row: newRowIndex, column: standardColumn.gridColumnIndex }, previous);
+                sheet.SetRange(cellOnMainSheet({ row: newRowIndex, column: standardColumn.gridColumnIndex }), previous);
               }
             }
 
@@ -972,7 +1093,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
             const labelList = Object.values(standardLabelsRef.current);
             if (standardColumn && labelList.length > 0) {
               sheet.SetValidation(
-                { start: { row: newRowIndex, column: standardColumn.gridColumnIndex }, end: { row: newRowIndex, column: standardColumn.gridColumnIndex } },
+                onMainSheet({ start: { row: newRowIndex, column: standardColumn.gridColumnIndex }, end: { row: newRowIndex, column: standardColumn.gridColumnIndex } }),
                 labelList,
                 true,
               );
@@ -1002,6 +1123,12 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
             window.alert('Select a row first, then try again.');
             return;
           }
+          // Phase 49K correction: DeleteRows acts on the ACTIVE sheet, so a
+          // selection on the Summary tab must never delete a Sheet 1 row.
+          if (isSummarySelection(sheet, sheet.GetSelection(true), summarySheetIdRef.current)) {
+            window.alert('Select a row on Sheet 1 first, then try again.');
+            return;
+          }
           const rowIndex = parseInt(match[1], 10) - 1; // GetSelection's row is 1-based
 
           if (rowIndex < FIRST_DATA_ROW) {
@@ -1021,10 +1148,10 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
           // Does the selected row currently hold data? Read it back the same
           // way the document-change subscription does, so the confirmation
           // names it accurately rather than guessing from stale parent state.
-          const raw = sheet.GetRange({
+          const raw = sheet.GetRange(onMainSheet({
             start: { row: rowIndex, column: 0 },
             end: { row: rowIndex, column: totalColumns - 1 },
-          });
+          }));
           const values = normalizeRangeValues(raw, 1, totalColumns);
           const [selectedRow] = extractInputRows(
             layout,
@@ -1060,10 +1187,10 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
           const remainingRowCount = rowCountRef.current;
           let nextRows: RecordRow[] = [];
           if (remainingRowCount > 0) {
-            const rawAfter = sheet.GetRange({
+            const rawAfter = sheet.GetRange(onMainSheet({
               start: { row: FIRST_DATA_ROW, column: 0 },
               end: { row: FIRST_DATA_ROW + remainingRowCount - 1, column: totalColumns - 1 },
-            });
+            }));
             const valuesAfter = normalizeRangeValues(rawAfter, remainingRowCount, totalColumns);
             nextRows = extractInputRows(
               layout,
@@ -1106,6 +1233,11 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
                   style,
                   false,
                 );
+                // Phase 53: the delta:false write above dropped the border.
+                applyGridBorders(sheet, {
+                  start: { row: i, column: 1, sheet_id: summarySheetId },
+                  end: { row: i, column: 1, sheet_id: summarySheetId },
+                });
                 sheet.SetRange({ row: i, column: 1, sheet_id: summarySheetId }, outValue);
               });
             }, true);
@@ -1150,7 +1282,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
                 return c.column.type === 'formula' ? `ƒ ${base}` : base;
               });
               sheet.SetRange(
-                { start: { row: 1, column: 0 }, end: { row: 1, column: Math.max(0, layout.columns.length - 1) } },
+                onMainSheet({ start: { row: 1, column: 0 }, end: { row: 1, column: Math.max(0, layout.columns.length - 1) } }),
                 [columnHeaderRow],
               );
 

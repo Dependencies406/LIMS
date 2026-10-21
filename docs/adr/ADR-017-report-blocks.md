@@ -77,6 +77,12 @@ A template edit never moves text on an already-committed record.
 An unedited block on a draft shows the template's current default. Once edited, the
 record's own copy wins.
 
+**Amended by Phase 50D3 (2026-10-15).** Template text is never edited on a record. The
+technician's own words are the free remark per direction: typed while Draft, frozen at
+commit (line breaks made single spaces, the ends trimmed), and read in text blocks as
+`REMARK` — e.g. `{"Remark:  " if REMARK != "" else ""}{REMARK}`. A blank remark is `""`,
+never a marker, and a template whose text blocks do not read `REMARK` stores no remark.
+
 ### D6 — Text may interpolate values, using the existing formula language
 
 Placeholders resolve through the same evaluator, in the D4 context. No second syntax.
@@ -121,6 +127,12 @@ keys, keep the rest, and say how many were dropped.
 element names the block, and the renderer reads content from the record's **pinned
 snapshot**, never the live template. Any authoring-time template reference is for the
 properties panel only, exactly as `recorderTemplateId` already is.
+
+**Amended by Phase 50D2B (2026-10-14):** text blocks print through the existing Text
+element with a `certificateText` source (`{ blockId, directionId? }`), which reads the
+sentences frozen on the record at commit (`reportText`, Phase 50D2) — not through a
+separate `report-block-text` element, and not from the snapshot. `report-block-table` is
+still unbuilt.
 
 ### D10 — Summary fields stay
 

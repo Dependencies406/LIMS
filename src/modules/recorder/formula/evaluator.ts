@@ -6,11 +6,14 @@
  *
  * Three contexts:
  *   row     — once per row; sees columns of the current row, ENV_* scalars,
- *             and STD_* for that row's own reference standard (ADR-013 D4)
+ *             and STD_* for that row's own reference standard (ADR-013 D4);
+ *             since Phase 49G also the SUMMARY_* values handed to it in
+ *             `summary` (fields built only from typed data, evaluated first)
  *   summary — once per record; sees ENV_*, SUMMARY_*, and col_* aggregates
  *   block   — once per BLOCK ROW, after summary; sees col_* aggregates,
  *             SUMMARY_*, ENV_* and REPORT_*, and its own block's columns.
- *             Never STD_* (ADR-017 D4).
+ *             Never STD_* (ADR-017 D4). Phase 50D2: also once per `{…}` of a
+ *             report text block, marked by `textPlaceholder`.
  *
  * Strict empty semantics: an empty cell is empty, not zero. Anything consuming
  * an empty value raises `awaiting-input`. Genuine faults (division by zero,
@@ -30,6 +33,16 @@ import { callBuiltin, isBuiltin, isColumnAggregate } from './builtins';
 import { FormulaEvaluationError, awaitingInput, invalidComputation } from './errors';
 import type { FormulaErrorKind } from './errors';
 import { sampleStandardDeviation } from './numeric';
+import {
+  callColumnTextFunction,
+  callTextFunction,
+  columnTextFunctionExample,
+  isColumnTextFunction,
+  isTextFunction,
+  isTextPlaceholderName,
+  readTextPlaceholderName,
+  type TextPlaceholderValues,
+} from './textFunctions';
 
 /** A stored cell value. `null` (or a missing key) means empty. */
 export type CellValue = number | string | null | undefined;
@@ -60,6 +73,13 @@ export interface RowEvaluationContext {
    * unreachable from here.
    */
   std?: Record<string, CellValue> | null;
+  /**
+   * Phase 49G: `SUMMARY_FN` to its value, for the summary fields evaluated
+   * BEFORE the rows (built only from typed data). Only the keys present here
+   * can be read; any other `SUMMARY_*` in a row formula is refused as before.
+   * A `null` value means that field has no value, and reads awaiting-input.
+   */
+  summary?: Record<string, CellValue>;
   customFunctions: Record<string, CustomFunctionBinding>;
 }
 
@@ -78,7 +98,8 @@ export interface SummaryEvaluationContext {
  * BLOCK ROW (a budget contributor, not a calibration point) and sees:
  *   - column aggregates over the measurement rows  (`rows`)
  *   - SUMMARY_*                                    (`summary`)
- *   - ENV_* and REPORT_TO_N                        (`env`)
+ *   - ENV_*, REPORT_TO_N, UUC_*, REC_*, DIR_IS_*,
+ *     DIR_IN_*                                     (`env`)
  *   - its OWN block's columns, for its own row     (`block`)
  *
  * It does NOT see STD_*: that resolves per calibration point and a block row
@@ -101,6 +122,14 @@ export interface BlockEvaluationContext {
   /** `SUMMARY_MAXDEV` to its already-evaluated value — blocks run after summary fields. */
   summary: Record<string, CellValue>;
   customFunctions: Record<string, CustomFunctionBinding>;
+  /**
+   * Phase 50D2 — the text-placeholder flag. Present only while one `{…}` of a
+   * report TEXT block is filled; absent for a table block's formula columns.
+   * Its presence makes FIXED, NUMTEXT and DECIMALS callable, and it carries
+   * DIR_NAME, DIR_UNIT and UUC_UNIT from the caller — they are never in `env`,
+   * so no other context can see them (textFunctions.ts).
+   */
+  textPlaceholder?: TextPlaceholderValues;
 }
 
 export type EvaluationContext =
@@ -188,6 +217,9 @@ export type ResolveSource =
   | 'local'
   | 'env'
   | 'report'
+  | 'uuc'
+  | 'rec'
+  | 'dir'
   | 'std'
   | 'summary'
   | 'block-column'
@@ -380,6 +412,16 @@ function evaluateIdentifier(
     );
   }
 
+  // Phase 50D2: DIR_NAME, DIR_UNIT and UUC_UNIT, only while a report text
+  // placeholder is filled, from the values its caller supplied. Ahead of UUC_
+  // below, which would refuse UUC_UNIT as an unknown unit-under-calibration
+  // value. Without `textPlaceholder` nothing here runs, so every other context
+  // resolves these names exactly as before. No probe event: report text is
+  // not traced.
+  if (context.kind === 'block' && context.textPlaceholder && isTextPlaceholderName(name)) {
+    return readTextPlaceholderName(context.textPlaceholder, name);
+  }
+
   if (name.startsWith('ENV_')) {
     if (!Object.prototype.hasOwnProperty.call(context.env, name)) {
       throw invalidComputation(`'${name}' is not a known environment value.`);
@@ -400,6 +442,58 @@ function evaluateIdentifier(
       throw invalidComputation(`'${name}' is not a known report value.`);
     }
     return report(probe, name, 'report', readCell(context.env[name], name));
+  }
+
+  // UUC_ (Phase 49B) is the unit under calibration's resolution and unit, from
+  // the Job item. Record-scoped like REPORT_, so it resolves from the same map
+  // in every context. A null — blank or non-numeric resolution, an unknown
+  // unit — reaches readCell as an empty and raises awaiting-input. It is
+  // never defaulted to 0 or 1.
+  if (name.startsWith('UUC_')) {
+    if (!Object.prototype.hasOwnProperty.call(context.env, name)) {
+      throw invalidComputation(`'${name}' is not a known unit-under-calibration value.`);
+    }
+    return report(probe, name, 'uuc', readCell(context.env[name], name));
+  }
+
+  // REC_ (Phase 49D) is a record-input checkbox, 1 ticked and 0 not. Record-
+  // scoped like UUC_, from the same map. A checkbox always has a value, so
+  // this never reads awaiting-input; a missing key is a name the template
+  // does not define as a checkbox.
+  if (name.startsWith('REC_')) {
+    if (!Object.prototype.hasOwnProperty.call(context.env, name)) {
+      throw invalidComputation(`'${name}' is not a record-input checkbox in this template.`);
+    }
+    return report(probe, name, 'rec', readCell(context.env[name], name));
+  }
+
+  // DIR_IS_ (Phase 49F) is 1 for the direction being evaluated and 0 for every
+  // other direction of the template. The template is evaluated once per
+  // direction, so within one evaluation this is a single value, read from the
+  // same map as REC_ in every context. A missing key is a name the template
+  // does not define as a direction.
+  //
+  // Only `DIR_IS_` is intercepted, not all of `DIR_`: a column key has exactly
+  // one underscore, so `DIR_IS_<id>` can never be a column, while a template
+  // published before 'DIR' was reserved may still have a section DIR whose
+  // columns must keep resolving exactly as they did.
+  if (name.startsWith('DIR_IS_')) {
+    if (!Object.prototype.hasOwnProperty.call(context.env, name)) {
+      throw invalidComputation(`'${name}' is not a direction in this template.`);
+    }
+    return report(probe, name, 'dir', readCell(context.env[name], name));
+  }
+
+  // DIR_IN_ (Phase 49G2) is the number typed into one direction input box for
+  // the direction being evaluated, from the same map as DIR_IS_. Two
+  // underscores, so never a column key either. A blank box is null in the map
+  // and reaches readCell as an empty (awaiting-input), never 0; a missing key
+  // is a name the template does not define as a direction input.
+  if (name.startsWith('DIR_IN_')) {
+    if (!Object.prototype.hasOwnProperty.call(context.env, name)) {
+      throw invalidComputation(`'${name}' is not a direction input in this template.`);
+    }
+    return report(probe, name, 'dir', readCell(context.env[name], name));
   }
 
   // Mirrors the ENV_ branch above exactly, with one difference: STD_ is
@@ -425,10 +519,14 @@ function evaluateIdentifier(
   }
 
   if (name.startsWith('SUMMARY_')) {
-    // ADR-017 D4: legal in block context too. ADR-010's row-context ban is
-    // untouched and is exactly what `=== 'row'` states.
+    // ADR-017 D4: legal in block context too. In row context ADR-010's ban
+    // stands, narrowed by Phase 49G: a row reads a summary field only when the
+    // orchestrator evaluated it before the rows and put it in `summary`.
     if (context.kind === 'row') {
-      throw invalidComputation('Summary fields cannot be used in column formulas.');
+      if (!context.summary || !Object.prototype.hasOwnProperty.call(context.summary, name)) {
+        throw invalidComputation('Summary fields cannot be used in column formulas.');
+      }
+      return report(probe, name, 'summary', readCell(context.summary[name], name));
     }
     if (!Object.prototype.hasOwnProperty.call(context.summary, name)) {
       throw invalidComputation(`'${name}' is not a known summary field.`);
@@ -547,6 +645,30 @@ function evaluateCall(
       ),
     );
     return callBuiltin(callee, args);
+  }
+
+  // Phase 50D2: FIXED, NUMTEXT and DECIMALS, only while a report text
+  // placeholder is filled and not inside a custom function body (Verify checks
+  // a body as a column formula, where they are refused). Anywhere else the
+  // name falls through to the custom functions below, exactly as before.
+  // No event, like a builtin.
+  if (context.kind === 'block' && context.textPlaceholder && !locals && isTextFunction(callee)) {
+    const args = node.args.map((arg) => evaluateNode(arg, context, locals, depth, probe));
+    return callTextFunction(callee, args);
+  }
+
+  // Phase 50D3B: POINTS_WHERE and CROSSOVER_POINT, under the same condition.
+  // Their arguments are bare COLUMN names, as for a column aggregate, read
+  // over the block context's rows — never evaluated as values. No event.
+  if (context.kind === 'block' && context.textPlaceholder && !locals && isColumnTextFunction(callee)) {
+    const [first, second] = node.args;
+    if (node.args.length !== 2 || first.type !== 'Identifier' || second.type !== 'Identifier') {
+      const [ptExample, otherExample] = columnTextFunctionExample(callee);
+      throw invalidComputation(
+        `${callee} takes exactly two column names, for example ${callee}(${ptExample}, ${otherExample}).`,
+      );
+    }
+    return callColumnTextFunction(callee, context.rows, first.name, second.name);
   }
 
   const fn = context.customFunctions[callee];

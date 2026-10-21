@@ -17,16 +17,28 @@
 
 import type { CustomFunction, RecordColumn, RecordSection, RecorderTemplate } from '../types';
 import {
+  isColumnAggregate,
+  parseExpression,
   validateColumnFormulas,
   validateCustomFunctions,
   validateExpression,
+  walk,
   type ColumnFormula,
+  type ExpressionNode,
   type TemplateShape,
   type ValidationIssue,
 } from '../modules/recorder/formula';
 
-/** Reserved by the formula language (ADR-009, ADR-010, ADR-013); an author may not reuse them. */
-export const RESERVED_SECTION_IDS = ['ENV', 'SUMMARY', 'STD'] as const;
+/**
+ * Reserved by the formula language (ADR-009, ADR-010, ADR-013, Phase 49B,
+ * Phase 49D, Phase 49F); an author may not reuse them. `UUC` because a section
+ * `UUC` with a column `RES` would otherwise be named `UUC_RES`, the same as the
+ * Job item's resolution. `REC` for the same reason: section `REC` + column
+ * `REV` would collide with the record-input checkbox `REC_REV`. `DIR` because
+ * `DIR_` is the prefix of the direction variables (`DIR_IS_<id>`, and
+ * `DIR_IN_<id>` since Phase 49G2).
+ */
+export const RESERVED_SECTION_IDS = ['ENV', 'SUMMARY', 'STD', 'UUC', 'REC', 'DIR'] as const;
 
 /** Shared by section ids, column ids, and summary field ids (domain model §2). */
 import { extractPlaceholders } from './reportBlockText';
@@ -120,9 +132,355 @@ function validateStructure(template: RecorderTemplate): ValidationIssue[] {
     issues.push({ message: 'roundCount must be at least 1.' });
   }
 
+  // Phase 49B: STD_* resolves from ONE standard column (findStandardColumnKey
+  // takes the first). A second one would be silently ignored for STD_*, so it
+  // is refused here, counted across every section.
+  const standardColumns = template.sections.flatMap((section) =>
+    section.columns.filter((column) => column.type === 'standard').map((column) => `${section.id}.${column.id}`),
+  );
+  if (standardColumns.length > 1) {
+    const listed = `${standardColumns.slice(0, -1).join(', ')} and ${standardColumns[standardColumns.length - 1]}`;
+    issues.push({
+      message: `Only one 'standard' column is allowed per template; found ${listed}.`,
+    });
+  }
+
   issues.push(...validateUnitReferences(template));
+  issues.push(...validateRecordInputs(template));
+  issues.push(...validateEnvironmentRounds(template));
+  issues.push(...validateDirections(template));
+  issues.push(...validateDirectionInputs(template));
 
   return issues;
+}
+
+/**
+ * Phase 49F — the template's directions. Ids share ID_PATTERN and must be
+ * unique (each becomes `DIR_IS_<id>`), every direction needs a label the
+ * technician can read, and each is turned on by one of this template's
+ * CHECKBOX record inputs. A stale id there would make the direction silently
+ * never used, so it is refused here rather than discovered at commit.
+ */
+function validateDirections(template: RecorderTemplate): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const checkboxIds = new Set(recordCheckboxIds(template));
+  const seen = new Set<string>();
+  for (const direction of template.directions ?? []) {
+    if (!ID_PATTERN.test(direction.id)) {
+      issues.push(idIssue('Direction', direction.id));
+    }
+    if (seen.has(direction.id)) {
+      issues.push({ message: `Direction id '${direction.id}' is used more than once.` });
+    }
+    seen.add(direction.id);
+    if (!direction.label?.trim()) {
+      issues.push({ message: `Direction '${direction.id}' has no label.` });
+    }
+    if (!direction.enabledBy) {
+      issues.push({ message: `Direction '${direction.id}' needs the checkbox record input that turns it on.` });
+    } else if (!checkboxIds.has(direction.enabledBy)) {
+      issues.push({ message: `Direction '${direction.id}': '${direction.enabledBy}' is not a checkbox record input.` });
+    }
+  }
+  return issues;
+}
+
+/** Phase 49F: the template's direction ids, in template order — what `DIR_IS_<id>` may name. */
+export function directionIds(template: Pick<RecorderTemplate, 'directions'>): string[] {
+  return (template.directions ?? []).map((direction) => direction.id);
+}
+
+/**
+ * Phase 49G2 — the values typed once per direction (e.g. the residual zero
+ * after each run). Ids share ID_PATTERN and must be unique (each becomes
+ * `DIR_IN_<id>`), and each needs a label: commit names a blank box by it. The
+ * list is shown in every direction, so without a direction it could never be
+ * filled in — one issue for the whole list, not one per input.
+ */
+function validateDirectionInputs(template: RecorderTemplate): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const inputs = template.directionInputs ?? [];
+  const seen = new Set<string>();
+  for (const input of inputs) {
+    if (!ID_PATTERN.test(input.id)) {
+      issues.push(idIssue('Direction input', input.id));
+    }
+    if (seen.has(input.id)) {
+      issues.push({ message: `Direction input id '${input.id}' is used more than once.` });
+    }
+    seen.add(input.id);
+    if (!input.label?.trim()) {
+      issues.push({ message: `Direction input '${input.id}' has no label.` });
+    }
+  }
+  if (inputs.length > 0 && (template.directions ?? []).length === 0) {
+    issues.push({ message: 'Direction inputs need at least one direction.' });
+  }
+  return issues;
+}
+
+/** Phase 49G2: the template's direction input ids, in template order — what `DIR_IN_<id>` may name. */
+export function directionInputIds(template: Pick<RecorderTemplate, 'directionInputs'>): string[] {
+  return (template.directionInputs ?? []).map((input) => input.id);
+}
+
+// ── Phase 49G: summary fields a column formula may read ─────────────────────
+
+type SummaryTemplate = Pick<RecorderTemplate, 'sections' | 'summaryFields'>;
+
+/**
+ * Record-scoped names a row-visible summary field may read. Each is one value
+ * for the whole evaluation (one direction), known before any row is computed.
+ * `DIR_IS_` rather than `DIR_`, exactly as the evaluator intercepts it.
+ * Phase 49G2: `DIR_IN_` too — one typed value per direction, from the same map.
+ */
+const RECORD_SCOPED_PREFIXES = ['ENV_', 'REPORT_', 'UUC_', 'REC_', 'DIR_IS_', 'DIR_IN_'];
+
+interface SummaryRowAnalysis {
+  /** Row-visible field ids, in template order. */
+  ids: string[];
+  /** Why each other field is not row-visible, phrased to follow `SUMMARY_<id>`. */
+  reasons: Record<string, string>;
+}
+
+/**
+ * The one analysis behind `rowVisibleSummaryIds` and `rowSummaryReasons`.
+ *
+ * A field is row-visible when it reads only typed data: every `col_*` names an
+ * input (non-formula) column of a section, every `SUMMARY_` it reads is itself
+ * row-visible, and every other name is record-scoped (`ENV_`, `REPORT_`,
+ * `UUC_`, `REC_`, `DIR_IS_`, `DIR_IN_`). Custom functions are allowed: a body sees only
+ * its parameters, and the arguments are walked here like any expression.
+ *
+ * The set is built as a LEAST fixpoint: it starts empty, and a field joins only
+ * once every field it reads has already joined. A field on a loop of summary
+ * fields therefore never joins (the other member would have to join first), and
+ * the loop below ends because the set only grows and has at most one entry per
+ * field. By construction nothing in the set depends, through any chain, on a
+ * formula column — so no column formula can read a value built from itself.
+ */
+function analyseSummaryRowVisibility(template: SummaryTemplate): SummaryRowAnalysis {
+  const inputColumns = new Set<string>();
+  const formulaColumns = new Set<string>();
+  for (const section of template.sections) {
+    for (const column of section.columns) {
+      const key = formulaColumnName(section, column);
+      if (column.type === 'formula') formulaColumns.add(key);
+      else inputColumns.add(key);
+    }
+  }
+  const fieldIds = new Set(template.summaryFields.map((field) => field.id));
+
+  const reasons: Record<string, string> = {};
+  const summaryDeps = new Map<string, string[]>();
+  for (const field of template.summaryFields) {
+    // A duplicate id is a Verify error of its own; the first definition wins here.
+    if (reasons[field.id] !== undefined || summaryDeps.has(field.id)) continue;
+    let ast: ExpressionNode;
+    try {
+      ast = parseExpression(field.expression ?? '');
+    } catch {
+      reasons[field.id] = 'has a formula error';
+      continue;
+    }
+
+    // Typed through `as` so the assignments inside `walk`'s callback are not
+    // narrowed away: TypeScript would otherwise treat it as always null below.
+    let blocker = null as string | null;
+    const deps: string[] = [];
+    const aggregateArguments = new Set<ExpressionNode>();
+    walk(ast, (node) => {
+      if (blocker) return;
+      if (node.type === 'Call' && isColumnAggregate(node.callee)) {
+        const arg = node.args.length === 1 ? node.args[0] : null;
+        if (!arg || arg.type !== 'Identifier') {
+          blocker = `has a ${node.callee} that does not name one plain column`;
+          return;
+        }
+        aggregateArguments.add(arg);
+        if (formulaColumns.has(arg.name)) blocker = `reads formula column ${arg.name}`;
+        else if (!inputColumns.has(arg.name)) blocker = `reads '${arg.name}', which is not a column of this template`;
+        return;
+      }
+      if (node.type !== 'Identifier' || aggregateArguments.has(node)) return;
+      const { name } = node;
+      if (name.startsWith('SUMMARY_')) {
+        const depId = name.slice('SUMMARY_'.length);
+        if (fieldIds.has(depId)) deps.push(depId);
+        else blocker = `reads ${name}, which is not a summary field of this template`;
+        return;
+      }
+      if (RECORD_SCOPED_PREFIXES.some((prefix) => name.startsWith(prefix))) return;
+      blocker = formulaColumns.has(name)
+        ? `reads formula column ${name}`
+        : `reads '${name}', which is not a typed column or a record value`;
+    });
+
+    if (blocker) reasons[field.id] = blocker;
+    else summaryDeps.set(field.id, deps);
+  }
+
+  const visible = new Set<string>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [id, deps] of summaryDeps) {
+      if (visible.has(id)) continue;
+      if (deps.every((dep) => visible.has(dep))) {
+        visible.add(id);
+        grew = true;
+      }
+    }
+  }
+
+  // Every field left out without a reason of its own is blocked by a field it
+  // reads — on a loop of summary fields, or reading one that is not row-visible.
+  for (const [id, deps] of summaryDeps) {
+    if (visible.has(id)) continue;
+    const onLoop = reachesItself(id, summaryDeps);
+    const dep = deps.find((d) => !visible.has(d));
+    reasons[id] = onLoop
+      ? 'is part of a loop of summary fields that read each other'
+      : `reads SUMMARY_${dep}, which is not built only from typed columns`;
+  }
+
+  return {
+    ids: template.summaryFields.map((field) => field.id).filter((id, i, all) => visible.has(id) && all.indexOf(id) === i),
+    reasons,
+  };
+}
+
+/** True when `start` can reach itself by following `deps`. Visits each id once, so it always ends. */
+function reachesItself(start: string, deps: Map<string, string[]>): boolean {
+  const seen = new Set<string>();
+  const stack = [...(deps.get(start) ?? [])];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (id === start) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(deps.get(id) ?? []));
+  }
+  return false;
+}
+
+/**
+ * Phase 49G — the summary fields a COLUMN formula may read: those built only
+ * from typed data (see `analyseSummaryRowVisibility`). Ids without the
+ * `SUMMARY_` prefix, in template order. ADR-010 as amended by Phase 49G.
+ */
+export function rowVisibleSummaryIds(template: SummaryTemplate): string[] {
+  return analyseSummaryRowVisibility(template).ids;
+}
+
+/**
+ * Phase 49G — for each summary field that is NOT row-visible, why not, phrased
+ * to follow its name: `SUMMARY_X reads formula column S_Q1`. Feeds the Verify
+ * message for a column formula that reads such a field.
+ */
+export function rowSummaryReasons(template: SummaryTemplate): Record<string, string> {
+  return analyseSummaryRowVisibility(template).reasons;
+}
+
+/**
+ * Phase 49G — the row-visible fields some section formula column reads,
+ * directly or through another summary field. These are evaluated BEFORE the
+ * rows (over the rows that hold data) by `evaluateMockup` and `traceRecord`.
+ * Every other summary field is evaluated after the rows, exactly as before.
+ * Ids in template order; empty for every template written before 49G.
+ */
+export function preRowSummaryIds(template: SummaryTemplate): string[] {
+  const visible = rowVisibleSummaryIds(template);
+  if (visible.length === 0) return [];
+  const visibleSet = new Set(visible);
+
+  const depsOf = new Map<string, string[]>();
+  for (const field of template.summaryFields) {
+    if (visibleSet.has(field.id) && !depsOf.has(field.id)) depsOf.set(field.id, summaryNamesIn(field.expression));
+  }
+
+  const needed = new Set<string>();
+  const stack: string[] = [];
+  for (const section of template.sections) {
+    for (const column of section.columns) {
+      if (column.type !== 'formula' || !column.expression) continue;
+      for (const id of summaryNamesIn(column.expression)) if (visibleSet.has(id)) stack.push(id);
+    }
+  }
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (needed.has(id)) continue;
+    needed.add(id);
+    // A row-visible field reads only row-visible fields, so this stays inside the set.
+    stack.push(...(depsOf.get(id) ?? []).filter((dep) => visibleSet.has(dep)));
+  }
+  return visible.filter((id) => needed.has(id));
+}
+
+/** The `SUMMARY_` ids an expression names (no prefix); none when it does not parse. */
+function summaryNamesIn(expression: string | undefined): string[] {
+  const ids: string[] = [];
+  try {
+    walk(parseExpression(expression ?? ''), (node) => {
+      if (node.type === 'Identifier' && node.name.startsWith('SUMMARY_')) ids.push(node.name.slice('SUMMARY_'.length));
+    });
+  } catch {
+    // A formula error is reported by Verify; it reads nothing here.
+  }
+  return ids;
+}
+
+/**
+ * Phase 49E — "needed only when ticked" may name only this template's checkbox
+ * record inputs. A stale id (the input was deleted, renamed or made a text
+ * field) would otherwise make the round silently never required. Only rounds
+ * 1..roundCount are checked; entries beyond it are kept but unused.
+ */
+function validateEnvironmentRounds(template: RecorderTemplate): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const checkboxIds = new Set(recordCheckboxIds(template));
+  const settings = template.environmentRounds ?? [];
+  for (let i = 0; i < Math.min(settings.length, template.roundCount); i++) {
+    for (const id of settings[i]?.requiredWhen ?? []) {
+      if (!checkboxIds.has(id)) {
+        issues.push({ message: `Round ${i + 1}: '${id}' is not a checkbox record input.` });
+      }
+    }
+  }
+  return issues;
+}
+
+/**
+ * Phase 49D — the template's record-level inputs. Ids share ID_PATTERN and must
+ * be unique (a checkbox id becomes `REC_<id>`), every field needs a label the
+ * technician can read, and "must be ticked" only means something on a checkbox.
+ */
+function validateRecordInputs(template: RecorderTemplate): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const seen = new Set<string>();
+  for (const field of template.recordInputs ?? []) {
+    if (!ID_PATTERN.test(field.id)) {
+      issues.push(idIssue('Record input', field.id));
+    }
+    if (seen.has(field.id)) {
+      issues.push({ message: `Record input id '${field.id}' is used more than once.` });
+    }
+    seen.add(field.id);
+    if (!field.label?.trim()) {
+      issues.push({ message: `Record input '${field.id}' has no label.` });
+    }
+    if (field.mustBeTicked && field.type !== 'checkbox') {
+      issues.push({
+        message: `Record input '${field.id}' is a ${field.type} field; only a checkbox can be marked "must be ticked to commit".`,
+      });
+    }
+  }
+  return issues;
+}
+
+/** Phase 49D: the ids of the template's checkbox record inputs — what `REC_<id>` may name. */
+export function recordCheckboxIds(template: Pick<RecorderTemplate, 'recordInputs'>): string[] {
+  return (template.recordInputs ?? []).filter((field) => field.type === 'checkbox').map((field) => field.id);
 }
 
 /**
@@ -185,6 +543,11 @@ function buildTemplateShape(template: RecorderTemplate): TemplateShape {
     roundCount: template.roundCount,
     summaryFieldIds: template.summaryFields.map((f) => f.id),
     customFunctions: template.customFunctions.map((fn) => ({ name: fn.name, params: fn.params })),
+    recordCheckboxIds: recordCheckboxIds(template),
+    directionIds: directionIds(template),
+    directionInputIds: directionInputIds(template),
+    rowSummaryIds: rowVisibleSummaryIds(template),
+    rowSummaryReasons: rowSummaryReasons(template),
   };
 }
 
@@ -205,7 +568,14 @@ export function verifyTemplate(template: RecorderTemplate): ValidationIssue[] {
 
   const functionResult = validateCustomFunctions(
     template.customFunctions.map(customFunctionToSource),
-    { columns: shape.columns, roundCount: shape.roundCount, summaryFieldIds: shape.summaryFieldIds },
+    {
+      columns: shape.columns,
+      roundCount: shape.roundCount,
+      summaryFieldIds: shape.summaryFieldIds,
+      recordCheckboxIds: shape.recordCheckboxIds,
+      directionIds: shape.directionIds,
+      directionInputIds: shape.directionInputIds,
+    },
   );
   issues.push(...functionResult.issues);
 
@@ -307,7 +677,13 @@ function verifyReportBlocks(template: RecorderTemplate, shape: TemplateShape): V
           issues.push({ message: `Report block '${label}': an empty placeholder {} has nothing to resolve.` });
           continue;
         }
-        const result = validateExpression(placeholder.expression, { context: 'block', template: blockShape });
+        // Phase 50D2: marked as a text placeholder, the one place FIXED,
+        // NUMTEXT, DECIMALS, DIR_NAME, DIR_UNIT and UUC_UNIT are accepted.
+        const result = validateExpression(placeholder.expression, {
+          context: 'block',
+          template: blockShape,
+          textPlaceholder: true,
+        });
         issues.push(
           ...result.issues.map((issue) => ({
             ...issue,

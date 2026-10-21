@@ -50,12 +50,18 @@ function seedJob(jobId: string, itemId: string, equipmentTypeId: string, overrid
           machineLocation: 'Lab A',
           resolution: '0.01N',
           unit: 'N',
-          certificateNumber: '',
+          certificateNumber: 'CERT-TEST-001',
+          calibrationDate: '2026-10-01',
           equipmentTypeId,
         },
       ],
       ...overrides,
     },
+    version: 0,
+  });
+  // Phase 49H: the temperature instrument every committed draft names (H2).
+  store.set(`equipmentControl/${TMP_ID}`, {
+    data: { name: 'Thermometer', category: 'TMP', serialNumber: 'TMP-SN-1', status: 'active' },
     version: 0,
   });
 }
@@ -101,11 +107,13 @@ async function seedActiveTemplate(equipmentTypeId: string, overrides: Partial<Re
 const JOB_ID = 'job1';
 const ITEM_ID = 'item1';
 const EQTYPE_ID = 'eqtype1';
+const TMP_ID = 'CAL-TMP-001';
 
 async function setupDraft(): Promise<{ templateId: string; recordId: string }> {
   seedJob(JOB_ID, ITEM_ID, EQTYPE_ID);
   const templateId = await seedActiveTemplate(EQTYPE_ID);
   const recordId = await calibrationRecordService.createDraftRecord(JOB_ID, ITEM_ID, 'tech1');
+  await calibrationRecordService.updateDraftRecord(recordId, { environmentInstrumentId: TMP_ID });
   return { templateId, recordId };
 }
 
@@ -168,7 +176,9 @@ describe('createDraftRecord — every field round-trips', () => {
       machineLocation: 'Lab A',
       resolution: '0.01N',
       unit: 'N',
-      certificateNumber: '',
+      certificateNumber: 'CERT-TEST-001',
+      calibrationDate: '2026-10-01',
+      calibrationMethods: '',
     });
     expect(record!.contextSnapshot.capturedAt).toBeInstanceOf(Date);
   });
@@ -335,11 +345,11 @@ describe('commitRecord — number allocation only at first commit', () => {
     await seedActiveTemplate(EQTYPE_ID);
 
     const id1 = await calibrationRecordService.createDraftRecord(JOB_ID, ITEM_ID, 'tech1');
-    await calibrationRecordService.updateDraftRecord(id1, { rows: completeRows(), environment: completeEnvironment() });
+    await calibrationRecordService.updateDraftRecord(id1, { rows: completeRows(), environment: completeEnvironment(), environmentInstrumentId: TMP_ID });
     const result1 = await calibrationRecordService.commitRecord(id1, 'tech1');
 
     const id2 = await calibrationRecordService.createDraftRecord('job2', 'item2', 'tech1');
-    await calibrationRecordService.updateDraftRecord(id2, { rows: completeRows(), environment: completeEnvironment() });
+    await calibrationRecordService.updateDraftRecord(id2, { rows: completeRows(), environment: completeEnvironment(), environmentInstrumentId: TMP_ID });
     const result2 = await calibrationRecordService.commitRecord(id2, 'tech1');
 
     expect(result1.recordNumber).toBe('UTM-001');
@@ -359,7 +369,7 @@ describe('commitRecord — number allocation only at first commit', () => {
     // record commits to the very next number, not skipping one.
     seedJob('job3', 'item3', EQTYPE_ID);
     const id2 = await calibrationRecordService.createDraftRecord('job3', 'item3', 'tech1');
-    await calibrationRecordService.updateDraftRecord(id2, { rows: completeRows(), environment: completeEnvironment() });
+    await calibrationRecordService.updateDraftRecord(id2, { rows: completeRows(), environment: completeEnvironment(), environmentInstrumentId: TMP_ID });
     const result2 = await calibrationRecordService.commitRecord(id2, 'tech1');
     expect(result2.recordNumber).toBe('UTM-002');
   });
@@ -385,7 +395,7 @@ describe('commitRecord — number allocation only at first commit', () => {
       calibrationRecordService.createDraftRecord('job3', 'item3', 'tech1'),
     ]);
     await Promise.all(
-      ids.map((id) => calibrationRecordService.updateDraftRecord(id, { rows: completeRows(), environment: completeEnvironment() })),
+      ids.map((id) => calibrationRecordService.updateDraftRecord(id, { rows: completeRows(), environment: completeEnvironment(), environmentInstrumentId: TMP_ID })),
     );
 
     const results = await Promise.all(ids.map((id) => calibrationRecordService.commitRecord(id, 'tech1')));
@@ -495,7 +505,7 @@ describe('commitRecord — completeness checks', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(RecordNotCommittableError);
       const issues = (error as RecordNotCommittableError).issues;
-      expect(issues.some((i) => i.includes('Environment data has 0 round'))).toBe(true);
+      expect(issues.some((i) => i.includes("Environment: 'Round 1' has no temperature."))).toBe(true);
       expect(issues.some((i) => i.toLowerCase().includes('no value yet'))).toBe(true);
     }
   });
@@ -833,6 +843,7 @@ describe('commitRecord — reference standard snapshotting (ADR-013 D6, ADR-014 
     await calibrationRecordService.updateDraftRecord(recordId, {
       rows: [{ M_STDSEL: STD_ID, M_R: 2 }],
       environment: completeEnvironment(),
+      environmentInstrumentId: TMP_ID,
     });
     await calibrationRecordService.commitRecord(recordId, 'tech1');
     return recordId;
@@ -916,6 +927,7 @@ describe('commitRecord — reference standard snapshotting (ADR-013 D6, ADR-014 
     await calibrationRecordService.updateDraftRecord(recordId, {
       rows: [{ M_STDSEL: 'no-such-standard', M_R: 2 }],
       environment: completeEnvironment(),
+      environmentInstrumentId: TMP_ID,
     });
 
     await expect(calibrationRecordService.commitRecord(recordId, 'tech1')).rejects.toThrow(
@@ -949,6 +961,7 @@ describe('commitRecord — ADR-015 D7: conversion snapshot frozen at commit', ()
     seedJob(JOB_ID, ITEM_ID, EQTYPE_ID);
     const templateId = await seedActiveTemplate(EQTYPE_ID, templateWithConversionColumn());
     const recordId = await calibrationRecordService.createDraftRecord(JOB_ID, ITEM_ID, 'tech1');
+    await calibrationRecordService.updateDraftRecord(recordId, { environmentInstrumentId: TMP_ID });
     return { templateId, recordId };
   }
 

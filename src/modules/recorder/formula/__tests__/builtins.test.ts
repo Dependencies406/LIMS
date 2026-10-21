@@ -173,7 +173,7 @@ describe('whitelist membership', () => {
 
   it('exposes exactly the §3 general builtins', () => {
     expect(Object.keys(BUILTIN_FUNCTIONS).sort()).toEqual(
-      ['ABS', 'AVERAGE', 'MAX', 'MIN', 'ROUND', 'RSS', 'SQRT', 'STDEV', 'SUM', 'TINV', 'TRUNC'].sort(),
+      ['ABS', 'AVERAGE', 'INT', 'LOG10', 'MAX', 'MIN', 'ROUND', 'RSS', 'SQRT', 'STDEV', 'SUM', 'TINV', 'TRUNC'].sort(),
     );
   });
 

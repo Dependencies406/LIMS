@@ -35,9 +35,12 @@ import {
   DEFAULT_FORMULA_MAX_DECIMALS,
 } from '../services/recordingGridDocument';
 import { FORCE_UNITS, forceUnitToNewtons } from '../services/forceUnits';
+import { parseDirectionInput, parseUucResolution } from '../services/recordEnvironment';
 import { STANDARD_VARIABLE_NAMES, type StandardWarning } from '../services/referenceStandardVariables';
 import { buildRowFormulaVariables, buildSummaryFormulaVariables } from '../services/formulaVariableList';
+import { TestDataRecordPreview } from '../modules/recorder/components/TestDataRecordPreview';
 import { pdfTemplateService } from '../services/pdfTemplateService';
+import { pdfTemplateActorOf } from '../modules/pdf-template-builder/types';
 import {
   applyRenameToPdfLayout,
   findPdfLayoutImpacts,
@@ -58,13 +61,17 @@ import type {
   CalibrationRecord,
   CertificateNumberConfig,
   CustomFunction,
+  DirectionInputField,
+  EnvironmentRoundSetting,
   RecordColumn,
+  RecordInputField,
   RecordSection,
   RecorderTemplate,
   RecorderTemplateVersion,
   ReportBlock,
   ReportBlockColumn,
   SummaryField,
+  TemplateDirection,
 } from '../types';
 import type { ValidationIssue } from '../modules/recorder/formula';
 import type { ConversionFactorWarning } from '../services/recorderTemplateValidation';
@@ -88,7 +95,7 @@ type EditableTemplate = Pick<
   RecorderTemplate,
   | 'name' | 'description' | 'equipmentTypeId' | 'roundCount' | 'defaultRowCount'
   | 'allowRowAdd' | 'recordNumberFormat' | 'sections' | 'summaryFields' | 'customFunctions'
-  | 'reportBlocks'
+  | 'reportBlocks' | 'recordInputs' | 'environmentRounds' | 'directions' | 'directionInputs'
 >;
 
 function moveItem<T>(list: T[], index: number, direction: -1 | 1): T[] {
@@ -618,6 +625,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
           // ADR-017: absent on every pre-ADR-017 template; normalised to [] here
           // so the editor never has to distinguish absent from empty.
           reportBlocks: tpl.reportBlocks ?? [],
+          // Phase 49D: same normalisation as reportBlocks.
+          recordInputs: tpl.recordInputs ?? [],
+          // Phase 49E: same normalisation again.
+          environmentRounds: tpl.environmentRounds ?? [],
+          // Phase 49F2: and again. Save spreads the whole draft, so this
+          // reaches updateTemplate with the rest.
+          directions: tpl.directions ?? [],
+          // Phase 49G2: and again, for the same reason.
+          directionInputs: tpl.directionInputs ?? [],
         });
         setEquipmentTypes(types);
       } catch (e: any) {
@@ -728,7 +744,11 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
       const layout = renameLayouts.find((l) => l.id === impact.layoutId);
       if (!layout) continue;
       try {
-        await pdfTemplateService.updateTemplate(impact.layoutId, applyRenameToPdfLayout(layout, plan.resolved));
+        await pdfTemplateService.updateTemplate(
+          impact.layoutId,
+          applyRenameToPdfLayout(layout, plan.resolved),
+          currentUser ? pdfTemplateActorOf(currentUser) : undefined
+        );
         written += 1;
       } catch (e: any) {
         // Named, never swallowed — and the rest of the rename still applies.
@@ -1874,7 +1894,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                 {block.kind === 'text' ? (
                   <div>
                     <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
-                      Default text <span className="font-normal text-gray-400">&mdash; a technician may override it per record</span>
+                      Default text <span className="font-normal text-gray-400">&mdash; filled in from the record at commit; it cannot be edited on a record</span>
                     </label>
                     <textarea
                       placeholder="e.g. Conformity assessed against ISO 7500-1."
@@ -1886,7 +1906,9 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                       title="Wording authored on the template. Placeholders in braces are resolved through the same formula language, in block context. The effective text is snapshotted at commit, so a later template edit never moves text on a committed record." />
                     <p className="mt-1 text-[10px] text-gray-400">
                       Placeholders go in braces and use the same formula language, e.g.{' '}
-                      <span className="font-mono">{'{SUMMARY_MAXDEV}'}</span>.
+                      <span className="font-mono">{'{SUMMARY_MAXDEV}'}</span> or{' '}
+                      <span className="font-mono">{'{FIXED(SUMMARY_FN, 0)} {DIR_UNIT}'}</span>, or the technician's free remark with{' '}
+                      <span className="font-mono">{'{"Remark:  " if REMARK != "" else ""}{REMARK}'}</span> (only in a template with directions).
                     </p>
                   </div>
                 ) : (
@@ -2249,7 +2271,8 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
             </button>
             {showMockup && fullDraftAsTemplate && (
               <div className="px-4 pb-4">
-                <MockupHarness template={fullDraftAsTemplate} />
+                {/* Phase 49J: laid out like the record page. MockupHarness below is no longer mounted. */}
+                <TestDataRecordPreview template={fullDraftAsTemplate} />
               </div>
             )}
           </div>
@@ -2299,6 +2322,296 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/*
+            ── Environment rounds (Phase 49E) ───────────────────────────────
+            One row per round (1..Round count). A label replaces "Round n" on
+            the record (e.g. "Tension Run 1 start"). "Needed only when
+            ticked": the round is required only when EVERY ticked box here
+            is ticked on the record; none ticked = always needed. Settings
+            beyond Round count are kept, so lowering it loses nothing.
+          */}
+          {(() => {
+            const settings = draft.environmentRounds ?? [];
+            const checkboxInputs = (draft.recordInputs ?? []).filter((f) => f.type === 'checkbox' && f.id);
+            const checkboxIdSet = new Set(checkboxInputs.map((f) => f.id));
+            const updateRound = (index: number, patch: Partial<EnvironmentRoundSetting>) => {
+              const next: EnvironmentRoundSetting[] = Array.from(
+                { length: Math.max(settings.length, index + 1) },
+                (_, i) => settings[i] ?? {},
+              );
+              next[index] = { ...next[index], ...patch };
+              setDraft({ ...draft, environmentRounds: next });
+            };
+            const toggleRequiredWhen = (index: number, id: string, ticked: boolean) => {
+              const current = settings[index]?.requiredWhen ?? [];
+              const nextIds = ticked ? [...current.filter((x) => x !== id), id] : current.filter((x) => x !== id);
+              updateRound(index, { requiredWhen: nextIds.length > 0 ? nextIds : undefined });
+            };
+            return (
+              <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
+                <div>
+                  <p className="text-sm font-medium text-gray-800">Environment rounds</p>
+                  <p className="text-[10px] text-gray-400">
+                    One temperature per round (ENV_TEMP_R1..R{draft.roundCount}). A round with boxes ticked under
+                    &quot;Needed only when ticked&quot; is required only when all of those record inputs are ticked.
+                  </p>
+                </div>
+                <table className="text-sm w-full">
+                  <thead>
+                    <tr className="text-left text-xs text-gray-500">
+                      <th className="font-medium pb-1 pr-3 whitespace-nowrap">Round</th>
+                      <th className="font-medium pb-1 pr-3">Label</th>
+                      <th className="font-medium pb-1">Needed only when ticked</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Array.from({ length: draft.roundCount }, (_, index) => {
+                      const setting = settings[index] ?? {};
+                      const requiredWhen = setting.requiredWhen ?? [];
+                      // An id no longer a checkbox input stays visible (red) so it can be unticked;
+                      // Verify reports it as an issue until it is.
+                      const staleIds = requiredWhen.filter((id) => !checkboxIdSet.has(id));
+                      return (
+                        <tr key={index} className="align-middle">
+                          <td className="pr-3 py-1 text-gray-700 whitespace-nowrap">Round {index + 1}</td>
+                          <td className="pr-3 py-1">
+                            <input type="text" aria-label={`Round ${index + 1} label`} placeholder={`Round ${index + 1}`}
+                              value={setting.label ?? ''} disabled={readOnly}
+                              onChange={(e) => updateRound(index, { label: e.target.value || undefined })}
+                              className="input text-sm w-full min-w-[160px]" />
+                          </td>
+                          <td className="py-1">
+                            <div className="flex flex-wrap items-center gap-3">
+                              {checkboxInputs.length === 0 && staleIds.length === 0 && (
+                                <span className="text-xs text-gray-400">No checkbox record inputs</span>
+                              )}
+                              {checkboxInputs.map((field) => (
+                                <label key={field.id} className="flex items-center gap-1 text-xs text-gray-700" title={field.label}>
+                                  <input type="checkbox" checked={requiredWhen.includes(field.id)} disabled={readOnly}
+                                    aria-label={`Round ${index + 1} needed only when ${field.id} is ticked`}
+                                    onChange={(e) => toggleRequiredWhen(index, field.id, e.target.checked)} />
+                                  <span className="font-mono">{field.id}</span>
+                                </label>
+                              ))}
+                              {staleIds.map((id) => (
+                                <label key={id} className="flex items-center gap-1 text-xs text-red-600" title="Not a checkbox record input">
+                                  <input type="checkbox" checked disabled={readOnly}
+                                    aria-label={`Round ${index + 1} needed only when ${id} is ticked`}
+                                    onChange={() => toggleRequiredWhen(index, id, false)} />
+                                  <span className="font-mono">{id}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+
+          {/*
+            ── Record inputs (Phase 49D) ───────────────────────────────────
+            Filled in once per record by the technician (inspection checks,
+            "customer requested 3′", a note). A checkbox is the formula
+            value REC_<ID> (1 ticked, 0 not); "must be ticked to commit"
+            makes an unticked box block commit as Abnormal.
+          */}
+          <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-gray-800">Record inputs</p>
+                <p className="text-[10px] text-gray-400">Checkboxes are available to formulas as REC_&lt;ID&gt; (1 ticked, 0 not). Text fields are not formula values.</p>
+              </div>
+              {!readOnly && (
+                <button type="button"
+                  onClick={() => setDraft({
+                    ...draft,
+                    recordInputs: [...(draft.recordInputs ?? []), { id: '', label: '', type: 'checkbox' }],
+                  })}
+                  className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                  + Add record input
+                </button>
+              )}
+            </div>
+            {(draft.recordInputs ?? []).length === 0 ? (
+              <p className="text-xs text-gray-400">No record inputs.</p>
+            ) : (
+              <div className="space-y-2">
+                {(draft.recordInputs ?? []).map((field, index) => {
+                  const updateField = (patch: Partial<RecordInputField>) => setDraft({
+                    ...draft,
+                    recordInputs: (draft.recordInputs ?? []).map((f, i) => (i === index ? { ...f, ...patch } : f)),
+                  });
+                  return (
+                    <div key={index} className="flex flex-wrap items-center gap-2">
+                      <input type="text" aria-label="Record input label" placeholder="Label" value={field.label} disabled={readOnly}
+                        onChange={(e) => updateField({ label: e.target.value })} className="input text-sm flex-1 min-w-[180px]" />
+                      <input type="text" aria-label="Record input ID" placeholder="ID" value={field.id} disabled={readOnly}
+                        onChange={(e) => updateField({ id: e.target.value.toUpperCase() })} className="input text-sm font-mono w-28" />
+                      <select aria-label="Record input type" value={field.type} disabled={readOnly}
+                        onChange={(e) => {
+                          const type = e.target.value as RecordInputField['type'];
+                          // "must be ticked" applies to checkboxes only.
+                          updateField(type === 'checkbox' ? { type } : { type, mustBeTicked: undefined });
+                        }}
+                        className="input text-sm w-28">
+                        <option value="checkbox">Checkbox</option>
+                        <option value="text">Text</option>
+                      </select>
+                      {field.type === 'checkbox' && (
+                        <label className="flex items-center gap-1 text-xs text-gray-700">
+                          <input type="checkbox" checked={field.mustBeTicked === true} disabled={readOnly}
+                            onChange={(e) => updateField({ mustBeTicked: e.target.checked || undefined })} />
+                          Must be ticked to commit
+                        </label>
+                      )}
+                      {field.type === 'checkbox' && field.id && (
+                        <span className="font-mono text-[10px] text-gray-400">REC_{field.id}</span>
+                      )}
+                      {!readOnly && (
+                        <button type="button" aria-label="Delete record input"
+                          onClick={() => setDraft({
+                            ...draft,
+                            recordInputs: (draft.recordInputs ?? []).filter((_, i) => i !== index),
+                          })}
+                          className="text-xs text-red-600 hover:underline">
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/*
+            ── Directions (Phase 49F2) ─────────────────────────────────────
+            Tension, Compression, …: each direction gets its own grid on the
+            record, shown while its "Turned on by" checkbox (a record input)
+            is ticked. Formulas tell them apart with DIR_IS_<ID> (1 in that
+            direction's grid, 0 in the others). Verify checks the rows.
+          */}
+          {(() => {
+            const directions = draft.directions ?? [];
+            const checkboxInputs = (draft.recordInputs ?? []).filter((f) => f.type === 'checkbox' && f.id);
+            const updateDirection = (index: number, patch: Partial<TemplateDirection>) => setDraft({
+              ...draft,
+              directions: directions.map((d, i) => (i === index ? { ...d, ...patch } : d)),
+            });
+            // Phase 49G2: values typed once per direction (e.g. the residual
+            // zero after each run), shown in every direction's panel.
+            const directionInputs = draft.directionInputs ?? [];
+            const updateDirectionInput = (index: number, patch: Partial<DirectionInputField>) => setDraft({
+              ...draft,
+              directionInputs: directionInputs.map((input, i) => (i === index ? { ...input, ...patch } : input)),
+            });
+            return (
+              <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3" data-testid="directions-card">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-gray-800">Directions</p>
+                    <p className="text-[10px] text-gray-400">Each direction has its own grid on the record, shown while its checkbox is ticked. Formulas see DIR_IS_&lt;ID&gt; (1 in that direction, 0 in the others).</p>
+                  </div>
+                  {!readOnly && (
+                    <button type="button"
+                      onClick={() => setDraft({ ...draft, directions: [...directions, { id: '', label: '', enabledBy: '' }] })}
+                      className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                      + Add direction
+                    </button>
+                  )}
+                </div>
+                {directions.length === 0 ? (
+                  <p className="text-xs text-gray-400">No directions.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {directions.map((direction, index) => {
+                      // A box that is no longer a checkbox record input stays selectable
+                      // (shown red) so the author sees it; Verify reports it until changed.
+                      const stale = direction.enabledBy !== '' && !checkboxInputs.some((f) => f.id === direction.enabledBy);
+                      return (
+                        <div key={index} className="flex flex-wrap items-center gap-2">
+                          <input type="text" aria-label="Direction ID" placeholder="ID" value={direction.id} disabled={readOnly}
+                            onChange={(e) => updateDirection(index, { id: e.target.value.toUpperCase() })}
+                            className="input text-sm font-mono w-28" />
+                          <input type="text" aria-label="Direction label" placeholder="Label" value={direction.label} disabled={readOnly}
+                            onChange={(e) => updateDirection(index, { label: e.target.value })}
+                            className="input text-sm flex-1 min-w-[180px]" />
+                          <label className="flex items-center gap-1 text-xs text-gray-700">
+                            Turned on by
+                            <select aria-label="Direction turned on by" value={direction.enabledBy} disabled={readOnly}
+                              onChange={(e) => updateDirection(index, { enabledBy: e.target.value })}
+                              className={`input text-sm w-48 ${stale ? 'text-red-600' : ''}`}>
+                              <option value="">— Select checkbox —</option>
+                              {checkboxInputs.map((field) => (
+                                <option key={field.id} value={field.id}>{field.id}{field.label ? ` (${field.label})` : ''}</option>
+                              ))}
+                              {stale && <option value={direction.enabledBy}>{direction.enabledBy} (not a checkbox)</option>}
+                            </select>
+                          </label>
+                          {direction.id && (
+                            <span className="font-mono text-[10px] text-gray-400">DIR_IS_{direction.id}</span>
+                          )}
+                          {!readOnly && (
+                            <button type="button" aria-label="Delete direction"
+                              onClick={() => setDraft({ ...draft, directions: directions.filter((_, i) => i !== index) })}
+                              className="text-xs text-red-600 hover:underline">
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Phase 49G2: one list for every direction, read as DIR_IN_<ID>. */}
+                <div className="border-t border-gray-100 pt-3 space-y-2" data-testid="direction-inputs-list">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-gray-800">Direction inputs</p>
+                      <p className="text-[10px] text-gray-400">Values typed once per direction, above its grid (e.g. the zero after each run). Formulas see DIR_IN_&lt;ID&gt;. A blank box blocks commit.</p>
+                    </div>
+                    {!readOnly && (
+                      <button type="button"
+                        onClick={() => setDraft({ ...draft, directionInputs: [...directionInputs, { id: '', label: '' }] })}
+                        className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                        + Add direction input
+                      </button>
+                    )}
+                  </div>
+                  {directionInputs.length === 0 ? (
+                    <p className="text-xs text-gray-400">No direction inputs.</p>
+                  ) : (
+                    directionInputs.map((input, index) => (
+                      <div key={index} className="flex flex-wrap items-center gap-2">
+                        <input type="text" aria-label="Direction input ID" placeholder="ID" value={input.id} disabled={readOnly}
+                          onChange={(e) => updateDirectionInput(index, { id: e.target.value.toUpperCase() })}
+                          className="input text-sm font-mono w-28" />
+                        <input type="text" aria-label="Direction input label" placeholder="Label" value={input.label} disabled={readOnly}
+                          onChange={(e) => updateDirectionInput(index, { label: e.target.value })}
+                          className="input text-sm flex-1 min-w-[180px]" />
+                        {input.id && (
+                          <span className="font-mono text-[10px] text-gray-400">DIR_IN_{input.id}</span>
+                        )}
+                        {!readOnly && (
+                          <button type="button" aria-label="Delete direction input"
+                            onClick={() => setDraft({ ...draft, directionInputs: directionInputs.filter((_, i) => i !== index) })}
+                            className="text-xs text-red-600 hover:underline">
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/*
             ── Published Versions (Phase 25 Task 2b/2c) ──────────────────
@@ -2513,6 +2826,10 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
 };
 
 // ── Mockup / test harness sub-component ───────────────────────────────────
+//
+// Phase 49J: no longer mounted. The Test Data tab now shows
+// TestDataRecordPreview (laid out like the record page). Kept, with its
+// export, for its own tests; removing it is the owner's call (CLAUDE.md RULE 2).
 
 // Exported so it can be rendered directly in tests (no router/auth context
 // needed — it only uses services + local state) rather than through the full
@@ -2562,10 +2879,8 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
       type: c.type,
     };
   }));
-  const envNames = Array.from({ length: template.roundCount }, (_, i) => i + 1).flatMap((r) => [
-    `ENV_TEMP_R${r}`,
-    `ENV_RH_R${r}`,
-  ]);
+  // Phase 49E: temperature only — ENV_RH_R{n} is retired.
+  const envNames = Array.from({ length: template.roundCount }, (_, i) => `ENV_TEMP_R${i + 1}`);
   const usesStandardColumn = columnNames.some((c) => c.type === 'standard');
   // The row's own force column(s), found structurally by which STD_* the
   // expression consumes — never by name — exactly as useLiveRecalculation.ts
@@ -2578,6 +2893,25 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
   const [rowInputs, setRowInputs] = useState<Array<Record<string, string>>>([{}]);
   const [envInputs, setEnvInputs] = useState<Record<string, string>>({});
   const [reportUnit, setReportUnit] = useState('');
+  // Phase 49B: stand-ins for the Job item's resolution and unit. Blank by
+  // default, like reportUnit — a real Job item may leave either blank.
+  const [uucResolution, setUucResolution] = useState('');
+  const [uucUnit, setUucUnit] = useState('');
+  // Phase 49D: stand-ins for the record's checkbox inputs — unticked by default.
+  const recCheckboxes = (template.recordInputs ?? []).filter((field) => field.type === 'checkbox');
+  const [recTicked, setRecTicked] = useState<Record<string, boolean>>({});
+  // Phase 49F2: which direction's grid to preview, feeding DIR_IS_*. Falls
+  // back to the first direction while the chosen one is not (or no longer)
+  // a direction of the template, so a preview always has exactly one at 1.
+  const previewDirections = (template.directions ?? []).filter((direction) => direction.id);
+  const [previewDirectionChoice, setPreviewDirectionChoice] = useState('');
+  const previewDirection = previewDirections.some((d) => d.id === previewDirectionChoice)
+    ? previewDirectionChoice
+    : (previewDirections[0]?.id ?? '');
+  // Phase 49G2: stand-ins for the previewed direction's input boxes, feeding
+  // DIR_IN_*. Blank by default, which reads awaiting-input, never 0.
+  const previewDirectionInputs = (template.directionInputs ?? []).filter((input) => input.id);
+  const [directionInputTexts, setDirectionInputTexts] = useState<Record<string, string>>({});
   const [result, setResult] = useState<MockupResult | null>(null);
   const [standardWarnings, setStandardWarnings] = useState<StandardWarning[][]>([]);
 
@@ -2623,6 +2957,24 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
     // unit is chosen. A formula using it then correctly reads awaiting-input,
     // the same as any other unfilled input, rather than a silently wrong 1.
     env.REPORT_TO_N = forceUnitToNewtons(reportUnit || undefined);
+    // UUC_RES / UUC_TO_N (Phase 49B): parsed exactly as environmentToEnvMap
+    // parses a Job item's text, so blank or unparsable is null here too.
+    env.UUC_RES = parseUucResolution(uucResolution);
+    env.UUC_TO_N = forceUnitToNewtons(uucUnit || undefined);
+    // REC_<ID> (Phase 49D): 1 ticked, 0 not, as environmentToEnvMap does.
+    for (const field of recCheckboxes) {
+      env[`REC_${field.id}`] = recTicked[field.id] === true ? 1 : 0;
+    }
+    // DIR_IS_<ID> (Phase 49F2): 1 for the previewed direction, 0 for the
+    // rest, as environmentToEnvMap does for one direction's grid.
+    for (const direction of previewDirections) {
+      env[`DIR_IS_${direction.id}`] = direction.id === previewDirection ? 1 : 0;
+    }
+    // DIR_IN_<ID> (Phase 49G2): parsed exactly as environmentToEnvMap parses a
+    // record's box, so blank or unparsable is null here too.
+    for (const input of previewDirectionInputs) {
+      env[`DIR_IN_${input.id}`] = parseDirectionInput(directionInputTexts[input.id]);
+    }
 
     const mockupResult = evaluateMockup(template, rawRows, env, standardsById);
     setResult(mockupResult);
@@ -2687,6 +3039,57 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
             {FORCE_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
           </select>
         </div>
+
+        {/*
+          Phase 49B: UUC_RES / UUC_TO_N come from the Job item on a real
+          record. Stand-ins here, blank by default, so a formula using them
+          previews awaiting-input until both are given.
+        */}
+        <div className="flex items-center gap-1">
+          <label className="font-mono text-[10px] text-gray-400">UUC_RES</label>
+          <input type="number" aria-label="UUC resolution" value={uucResolution} onChange={(e) => setUucResolution(e.target.value)}
+            className="input text-xs w-20" />
+        </div>
+        <div className="flex items-center gap-1">
+          <label className="font-mono text-[10px] text-gray-400">UUC_TO_N (unit)</label>
+          <select aria-label="UUC unit" value={uucUnit} onChange={(e) => setUucUnit(e.target.value)} className="input text-xs w-20">
+            <option value="">—</option>
+            {FORCE_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+          </select>
+        </div>
+
+        {/* Phase 49D: one checkbox per template checkbox, feeding REC_<ID>. */}
+        {recCheckboxes.map((field) => (
+          <label key={field.id} className="flex items-center gap-1">
+            <input type="checkbox" aria-label={`REC_${field.id}`} checked={recTicked[field.id] === true}
+              onChange={(e) => setRecTicked({ ...recTicked, [field.id]: e.target.checked })} />
+            <span className="font-mono text-[10px] text-gray-400">REC_{field.id}</span>
+          </label>
+        ))}
+
+        {/* Phase 49F2: one direction at a time, as one direction's grid on a record. */}
+        {previewDirections.length > 0 && (
+          <div className="flex items-center gap-1">
+            <label className="text-[10px] text-gray-400">Preview as direction</label>
+            <select aria-label="Preview as direction" value={previewDirection}
+              onChange={(e) => setPreviewDirectionChoice(e.target.value)} className="input text-xs w-32">
+              {previewDirections.map((direction) => (
+                <option key={direction.id} value={direction.id}>{direction.id}{direction.label ? ` — ${direction.label}` : ''}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Phase 49G2: one box per direction input, feeding DIR_IN_<ID>. */}
+        {previewDirectionInputs.map((input) => (
+          <div key={input.id} className="flex items-center gap-1">
+            <label className="font-mono text-[10px] text-gray-400">DIR_IN_{input.id}</label>
+            <input type="text" inputMode="decimal" aria-label={`DIR_IN_${input.id}`}
+              value={directionInputTexts[input.id] ?? ''}
+              onChange={(e) => setDirectionInputTexts({ ...directionInputTexts, [input.id]: e.target.value })}
+              className="input text-xs w-20" />
+          </div>
+        ))}
 
         {/*
           Phase 15 Task 1 (superseded): the same per-column unit choice a

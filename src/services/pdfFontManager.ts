@@ -21,6 +21,21 @@ const SARABUN_URLS: Record<FontStyle, string> = {
   bolditalic: 'https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-BoldItalic.ttf',
 };
 
+/** Self-hosted copies (public/fonts/), tried before the GitHub URLs. */
+const SARABUN_LOCAL_URLS: Record<FontStyle, string> = {
+  normal: `/fonts/${SARABUN_FILES.normal}`,
+  bold: `/fonts/${SARABUN_FILES.bold}`,
+  italic: `/fonts/${SARABUN_FILES.italic}`,
+  bolditalic: `/fonts/${SARABUN_FILES.bolditalic}`,
+};
+
+export const THAI_FONT_UNAVAILABLE_MESSAGE =
+  'Thai font could not be loaded. Check the internet connection and try again.';
+
+/** Phase 50H2A: an element asked for Sarabun by name and it is not registered for this PDF. */
+export const CERTIFICATE_FONT_UNAVAILABLE_MESSAGE =
+  'The certificate font (Sarabun) could not be loaded. Check the internet connection and try again.';
+
 export interface ApplyFontParams {
   textSample: string;
   requestedFamily?: string;
@@ -45,6 +60,11 @@ export class PdfFontManager {
     if (!res.ok) {
       throw new Error(`Failed font download: ${url}`);
     }
+    // An SPA fallback serves index.html (200) for a missing /fonts/ file.
+    const contentType = res.headers?.get?.('content-type') ?? '';
+    if (contentType.includes('text/html')) {
+      throw new Error(`Font URL returned HTML: ${url}`);
+    }
     const buffer = await res.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     let binary = '';
@@ -54,17 +74,33 @@ export class PdfFontManager {
     return binary;
   }
 
+  /** Self-hosted file first, GitHub second; the first success wins. */
+  private async loadStyleBinary(style: FontStyle): Promise<string> {
+    try {
+      return await this.loadTtfBinary(SARABUN_LOCAL_URLS[style]);
+    } catch (error) {
+      debugLog('local font failed, trying GitHub', style, error);
+      return this.loadTtfBinary(SARABUN_URLS[style]);
+    }
+  }
+
   private async ensureUnicodeFontDataLoaded(): Promise<FontBinaryMap> {
     if (!this.fontBinaryPromise) {
-      this.fontBinaryPromise = (async () => {
+      const attempt = (async () => {
         const [normal, bold, italic, bolditalic] = await Promise.all([
-          this.loadTtfBinary(SARABUN_URLS.normal),
-          this.loadTtfBinary(SARABUN_URLS.bold),
-          this.loadTtfBinary(SARABUN_URLS.italic),
-          this.loadTtfBinary(SARABUN_URLS.bolditalic),
+          this.loadStyleBinary('normal'),
+          this.loadStyleBinary('bold'),
+          this.loadStyleBinary('italic'),
+          this.loadStyleBinary('bolditalic'),
         ]);
         return { normal, bold, italic, bolditalic };
       })();
+      // A failed load must not stick for the whole session: clear the cache
+      // so the NEXT PDF tries again.
+      attempt.catch(() => {
+        if (this.fontBinaryPromise === attempt) this.fontBinaryPromise = null;
+      });
+      this.fontBinaryPromise = attempt;
     }
     return this.fontBinaryPromise;
   }
@@ -103,12 +139,19 @@ export class PdfFontManager {
     let family = requestedFamily;
     const registeredForCurrentPdf = this.registeredPdfInstances.has(pdf as unknown as object);
 
-    if (containsThai) {
-      if (registeredForCurrentPdf) {
-        family = 'Sarabun';
-      } else {
-        console.warn('[PdfFontManager] Thai text detected but Sarabun registration failed; using fallback font.');
+    if (requestedFamily === 'sarabun') {
+      // Phase 50H2A: a certificate asks for Sarabun by name. Without it the
+      // PDF would silently fall back to Helvetica — fail loudly instead.
+      if (!registeredForCurrentPdf) {
+        throw new Error(CERTIFICATE_FONT_UNAVAILABLE_MESSAGE);
       }
+      family = 'Sarabun';
+    } else if (containsThai) {
+      if (!registeredForCurrentPdf) {
+        // Helvetica cannot draw Thai — it prints garbage. Fail loudly instead.
+        throw new Error(THAI_FONT_UNAVAILABLE_MESSAGE);
+      }
+      family = 'Sarabun';
     }
 
     pdf.setFont(family, style);

@@ -1,0 +1,85 @@
+/**
+ * RecordInputsBlock.tsx
+ *
+ * Phase 49D — "Record inputs": the template's per-record checkboxes and text
+ * fields, in template order, above the Environment block. A `mustBeTicked`
+ * checkbox left unticked means the machine's condition is Abnormal, and
+ * commitRecord refuses the record; the status line says so up front.
+ * Renders nothing for a template without record inputs.
+ *
+ * Phase 49J: moved here unchanged from RecordEntryPage so the builder's Test
+ * Data can show the same block. `showVariableNames` (Test Data only, default
+ * off) adds each checkbox's formula name, REC_<ID>, in small grey text under
+ * its label; with it off the block is exactly as the record page had it.
+ */
+
+import React from 'react';
+import type { RecordInputField } from '../../../types';
+
+export function RecordInputsBlock({
+  fields,
+  values,
+  isReadOnly,
+  onChange,
+  onTextBlur,
+  showVariableNames = false,
+}: {
+  fields: RecordInputField[];
+  values: Record<string, boolean | string>;
+  isReadOnly: boolean;
+  onChange: (fieldId: string, value: boolean | string, persist: boolean) => void;
+  onTextBlur: () => void;
+  showVariableNames?: boolean;
+}) {
+  if (fields.length === 0) return null;
+  const isNormal = fields.every(
+    (field) => field.type !== 'checkbox' || !field.mustBeTicked || values[field.id] === true,
+  );
+  return (
+    <div className="border border-gray-200 rounded-lg p-4 space-y-3" data-testid="record-inputs-block">
+      <p className="text-sm font-bold text-gray-900">Record inputs / ข้อมูลประจำใบบันทึก</p>
+      <div className="space-y-2">
+        {fields.map((field) =>
+          field.type === 'checkbox' ? (
+            <label key={field.id} className="flex items-center gap-2 text-sm text-gray-800">
+              <input
+                type="checkbox"
+                checked={values[field.id] === true}
+                disabled={isReadOnly}
+                onChange={(e) => onChange(field.id, e.target.checked, true)}
+                className="h-4 w-4 rounded border-gray-300"
+              />
+              {showVariableNames ? (
+                <span>
+                  <span className="block">{field.label}</span>
+                  <span className="block font-mono text-[10px] text-gray-400">REC_{field.id}</span>
+                </span>
+              ) : (
+                <span>{field.label}</span>
+              )}
+              {field.mustBeTicked && <span className="text-xs font-medium text-red-600">(required)</span>}
+            </label>
+          ) : (
+            <label key={field.id} className="flex items-center gap-2 text-sm text-gray-800">
+              <span className="min-w-[80px] font-medium">{field.label}</span>
+              {isReadOnly ? (
+                <span className="text-gray-700">{typeof values[field.id] === 'string' && values[field.id] ? values[field.id] : '—'}</span>
+              ) : (
+                <input
+                  type="text"
+                  value={typeof values[field.id] === 'string' ? (values[field.id] as string) : ''}
+                  onChange={(e) => onChange(field.id, e.target.value, false)}
+                  onBlur={onTextBlur}
+                  className="flex-1 max-w-md border border-gray-300 rounded px-2 py-1 text-sm bg-yellow-50"
+                />
+              )}
+            </label>
+          ),
+        )}
+      </div>
+      <p className={`text-sm font-semibold ${isNormal ? 'text-green-700' : 'text-red-700'}`} data-testid="machine-condition">
+        {isNormal ? 'Machine condition: Normal' : 'Abnormal: cannot commit'}
+      </p>
+    </div>
+  );
+}

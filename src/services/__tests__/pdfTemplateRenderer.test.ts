@@ -350,7 +350,7 @@ describe('PdfTemplateRenderer', () => {
       expect(flat).toContain('CTX-01');
     });
 
-    it('documents-table effectiveDate matches shared web formatter output', async () => {
+    it('documents-table effectiveDate prints DD/MM/YYYY', async () => {
       const effectiveDate = new Date('2024-01-01T00:30:00+07:00');
       hoisted.documentList.mockResolvedValue([
         {
@@ -386,7 +386,8 @@ describe('PdfTemplateRenderer', () => {
         ],
       };
       await pdfTemplateRenderer.renderTemplate(template, mockJob);
-      const expected = formatDateForDisplay(effectiveDate);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const expected = `${pad(effectiveDate.getDate())}/${pad(effectiveDate.getMonth() + 1)}/${effectiveDate.getFullYear()}`;
       const flat = hoisted.textCalls.map((c) => c[0]).join('|');
       expect(flat).toContain(expected);
     });

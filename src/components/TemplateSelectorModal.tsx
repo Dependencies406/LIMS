@@ -7,7 +7,9 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { pdfTemplateService } from '../services/pdfTemplateService';
+import { usePermissions } from '../contexts/PermissionContext';
 import type { PdfTemplate, PdfTemplateScope } from '../modules/pdf-template-builder/types';
+import { scopeLabel, NOT_ASSIGNED_LABEL } from '../modules/pdf-template-builder/templateModules';
 
 export interface TemplateSelectorModalProps {
   isOpen: boolean;
@@ -15,7 +17,7 @@ export interface TemplateSelectorModalProps {
   onSelect: (template: PdfTemplate) => void;
   /** When provided, only templates with this scope or 'global' scope are shown. */
   scope?: PdfTemplateScope;
-  /** When provided, a "Create New Template" button is shown that calls this handler. */
+  /** When provided (and the user has pdfTemplates.create), a "Create New Template" button calls this handler. */
   onCreateNew?: () => void;
 }
 
@@ -29,6 +31,9 @@ export const TemplateSelectorModal: React.FC<TemplateSelectorModalProps> = ({
   const [templates, setTemplates] = useState<PdfTemplate[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  // Creating needs pdfTemplates.create (Phase 48G). Listing and selecting stay open to all.
+  const { can } = usePermissions();
+  const showCreate = !!onCreateNew && can('pdfTemplates.create');
 
   useEffect(() => {
     if (isOpen) {
@@ -49,10 +54,13 @@ export const TemplateSelectorModal: React.FC<TemplateSelectorModalProps> = ({
     }
   };
 
+  // An archived template is never offered for printing (Phase 50G1)
+  const activeTemplates = templates.filter(t => !t.archived);
+
   // Filter by scope: show templates whose scope matches OR is 'global' (or no scope set = legacy global)
   const scopeFiltered = scope
-    ? templates.filter(t => !t.scope || t.scope === 'global' || t.scope === scope)
-    : templates;
+    ? activeTemplates.filter(t => !t.scope || t.scope === 'global' || t.scope === scope)
+    : activeTemplates;
 
   const filteredTemplates = scopeFiltered.filter(t =>
     t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -85,8 +93,8 @@ export const TemplateSelectorModal: React.FC<TemplateSelectorModalProps> = ({
             <div>
               <h2 className="text-xl font-semibold">Select PDF Template</h2>
               {scope && scope !== 'global' && (
-                <p className="text-sm text-gray-500 mt-0.5 capitalize">
-                  Showing {scope} &amp; shared templates
+                <p className="text-sm text-gray-500 mt-0.5">
+                  Showing {scopeLabel(scope) ?? scope} templates and templates not yet assigned
                 </p>
               )}
             </div>
@@ -126,7 +134,7 @@ export const TemplateSelectorModal: React.FC<TemplateSelectorModalProps> = ({
                 ) : (
                   <>
                     <p className="mb-2">No templates found{scope && scope !== 'global' ? ` for ${scope}` : ''}.</p>
-                    {onCreateNew && (
+                    {showCreate && (
                       <button
                         onClick={handleCreateNew}
                         className="mt-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm font-medium"
@@ -147,9 +155,13 @@ export const TemplateSelectorModal: React.FC<TemplateSelectorModalProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2 mb-1">
                       <div className="font-semibold text-lg">{template.name}</div>
-                      {template.scope && template.scope !== 'global' && (
+                      {template.scope && template.scope !== 'global' ? (
                         <span className="flex-shrink-0 text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 capitalize">
                           {template.scope}
+                        </span>
+                      ) : (
+                        <span className="flex-shrink-0 text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                          {NOT_ASSIGNED_LABEL}
                         </span>
                       )}
                     </div>
@@ -172,7 +184,7 @@ export const TemplateSelectorModal: React.FC<TemplateSelectorModalProps> = ({
 
           {/* Footer */}
           <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between gap-3">
-            {onCreateNew ? (
+            {showCreate ? (
               <button
                 onClick={handleCreateNew}
                 className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm font-medium"

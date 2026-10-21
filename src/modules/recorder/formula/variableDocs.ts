@@ -10,7 +10,8 @@
  *     already the single source of truth the validator checks `STD_*`
  *     against.
  *   - `REPORT_VARIABLES` (validator.ts) for `REPORT_TO_N`.
- *   - `ENV_*` names are generated per round (`ENV_TEMP_R{n}`, `ENV_RH_R{n}`),
+ *   - `UUC_VARIABLES` (validator.ts) for `UUC_RES` / `UUC_TO_N`.
+ *   - `ENV_*` names are generated per round (`ENV_TEMP_R{n}`; Phase 49E retired `ENV_RH_R{n}`),
  *     so there is no fixed list to import — `ENV_PATTERN_DOCS` documents the
  *     PATTERN instead, and is checked against the validator's own
  *     `ENV_PATTERN` regex shape by test rather than a name list.
@@ -39,7 +40,7 @@
  */
 
 import { STANDARD_VARIABLE_NAMES } from '../../../services/referenceStandardVariables';
-import { REPORT_VARIABLES } from './validator';
+import { REPORT_VARIABLES, UUC_VARIABLES } from './validator';
 import type { Bilingual } from './builtinDocs';
 
 export type { Bilingual };
@@ -207,6 +208,44 @@ export const REPORT_DOCS: Record<string, VariableDoc> = {
   },
 };
 
+// ── UUC_* — record-scoped: the unit under calibration, from the Job item ────
+//
+// Phase 49B. Keyed to `UUC_VARIABLES`; `phase49bBuiltinsAndUuc.test.ts` checks
+// the two agree in both directions, as variableDocs.test.ts does for REPORT_*.
+
+export const UUC_DOCS: Record<string, VariableDoc> = {
+  UUC_RES: {
+    summary: {
+      en: 'The resolution of the unit under calibration, as a number in its own unit — read from the item\'s Resolution field on the Job.',
+      th: 'ความละเอียด (resolution) ของเครื่องที่สอบเทียบ เป็นตัวเลขในหน่วยของเครื่องนั้นเอง — อ่านจากช่อง Resolution ของรายการเครื่องในงาน (Job)',
+    },
+    unit: 'the item\'s own unit',
+    scope: 'record',
+    example: {
+      formula: 'UUC_RES * UUC_TO_N',
+      note: {
+        en: 'Never defaulted — if the Job item\'s resolution is blank, or not a number greater than 0 (e.g. "0.01N" with a unit typed in), UUC_RES is empty and any formula using it reads awaiting-input. The value used is frozen into the record at commit.',
+        th: 'จะไม่ถูกตั้งค่าเริ่มต้นให้เองเด็ดขาด — หากช่อง resolution ของรายการเครื่องในงานว่าง หรือไม่ใช่ตัวเลขที่มากกว่า 0 (เช่น "0.01N" ที่พิมพ์หน่วยติดมาด้วย) UUC_RES จะเป็นค่าว่าง และสูตรใดที่ใช้ค่านี้จะแสดงผลเป็น awaiting-input ค่าที่ใช้จะถูกบันทึกตายตัวไว้ในบันทึกเมื่อ commit',
+      },
+    },
+  },
+  UUC_TO_N: {
+    summary: {
+      en: 'The factor that converts the unit under calibration\'s unit (the item\'s Unit field on the Job) to newtons — the UUC\'s side of the STD_TO_N conversion pair.',
+      th: 'ตัวคูณที่แปลงหน่วยของเครื่องที่สอบเทียบ (ช่อง Unit ของรายการเครื่องในงาน) ให้เป็นหน่วยนิวตัน (newton) — เป็นอีกด้านหนึ่งของคู่การแปลงหน่วย STD_TO_N ในฝั่งของเครื่องที่สอบเทียบ',
+    },
+    unit: 'newtons per unit',
+    scope: 'record',
+    example: {
+      formula: 'UUC_RES * UUC_TO_N',
+      note: {
+        en: 'Only N, kN, kgF and gF are known, spelled exactly so — "kgf" with a lower-case f is not. An unknown or blank unit leaves UUC_TO_N empty, so any formula using it reads awaiting-input; it is never defaulted to 1.',
+        th: 'รู้จักเฉพาะหน่วย N, kN, kgF และ gF โดยต้องสะกดตรงตามนี้เท่านั้น — "kgf" ที่ใช้ f ตัวเล็กจะไม่ถูกรู้จัก หน่วยที่ไม่รู้จักหรือว่างจะทำให้ UUC_TO_N เป็นค่าว่าง และสูตรใดที่ใช้ค่านี้จะแสดงผลเป็น awaiting-input จะไม่ถูกตั้งเป็น 1 ให้เอง',
+      },
+    },
+  },
+};
+
 // ── ENV_* — record-scoped, generated per round (ADR-009) ────────────────────
 
 export interface EnvPatternDoc {
@@ -217,12 +256,15 @@ export interface EnvPatternDoc {
 }
 
 /**
- * Documents the TWO env patterns — there is no fixed name list to key to
+ * Documents the env pattern — there is no fixed name list to key to
  * (`ENV_TEMP_R1`, `ENV_TEMP_R2`, … depend on the template's roundCount), so
- * this documents the pattern itself. `variableDocs.test.ts` checks these two
+ * this documents the pattern itself. `variableDocs.test.ts` checks these
  * pattern strings against the validator's own `ENV_PATTERN` regex shape
- * (`/^ENV_(TEMP|RH)_R(\d+)$/`) so a new env kind added there cannot silently
+ * (`/^ENV_(TEMP)_R(\d+)$/`) so a new env kind added there cannot silently
  * go undocumented here either.
+ *
+ * Phase 49E: `ENV_RH_R{n}` was removed. Relative humidity is no longer
+ * recorded (owner decision E1), and the validator now rejects the name.
  */
 export const ENV_PATTERN_DOCS: EnvPatternDoc[] = [
   {
@@ -233,16 +275,36 @@ export const ENV_PATTERN_DOCS: EnvPatternDoc[] = [
     },
     unit: '°C',
   },
-  {
-    pattern: 'ENV_RH_R{n}',
-    summary: {
-      en: 'The recorded relative humidity for round {n} (1 ≤ n ≤ the template\'s round count) — one value broadcast to every row of that round.',
-      th: 'ความชื้นสัมพัทธ์ (relative humidity) ที่บันทึกไว้สำหรับรอบที่ {n} (1 ≤ n ≤ จำนวนรอบของเทมเพลตนี้) — เป็นค่าเดียวที่ใช้ร่วมกันทุกแถวในรอบนั้น',
-    },
-    unit: '%RH',
-  },
 ];
+
+// ── REC_* — record-scoped: a record-input checkbox (Phase 49D) ──────────────
+
+/**
+ * One generic entry: like ENV_*, there is no fixed name list — the template
+ * author chooses each checkbox's id — so this documents the pattern itself.
+ */
+export const REC_PATTERN_DOC: EnvPatternDoc = {
+  pattern: 'REC_{ID}',
+  summary: {
+    en: 'A record-input checkbox the template defines (Settings → Record inputs), read as 1 when the technician ticked it and 0 when not — one value for the whole record. Only checkboxes are formula values; a text field is not. Example: "-" if REC_REV == 0 else 1.',
+    th: 'ช่องทำเครื่องหมาย (checkbox) ของข้อมูลประจำใบบันทึกที่เทมเพลตกำหนดไว้ (Settings → Record inputs) มีค่า 1 เมื่อผู้ปฏิบัติงานทำเครื่องหมาย และ 0 เมื่อไม่ได้ทำ — เป็นค่าเดียวสำหรับทั้งใบบันทึก ใช้ในสูตรได้เฉพาะ checkbox เท่านั้น ช่องข้อความใช้ไม่ได้ ตัวอย่าง: "-" if REC_REV == 0 else 1',
+  },
+};
+
+// ── DIR_IS_* — which direction is being evaluated (Phase 49F) ───────────────
+
+/**
+ * One generic entry, like REC_*: the template author chooses each direction's
+ * id, so there is no fixed name list to key to.
+ */
+export const DIR_PATTERN_DOC: EnvPatternDoc = {
+  pattern: 'DIR_IS_{ID}',
+  summary: {
+    en: 'For a template with directions (e.g. Tension and Compression): 1 while direction {ID} is being calculated, 0 for every other direction. The same formulas run once per direction, against that direction\'s own points, reporting unit and resolution, so a formula can use this to choose a direction\'s own value. Example: 0.26 if DIR_IS_T == 1 else 0.21.',
+    th: 'สำหรับเทมเพลตที่มีหลายทิศทาง (เช่น แรงดึงและแรงกด): มีค่า 1 ขณะที่กำลังคำนวณทิศทาง {ID} และ 0 สำหรับทิศทางอื่นทั้งหมด สูตรชุดเดียวกันจะถูกคำนวณแยกทีละทิศทาง โดยใช้จุดสอบเทียบ หน่วยรายงานผล และค่าความละเอียดของทิศทางนั้นเอง จึงใช้ค่านี้ในสูตรเพื่อเลือกค่าเฉพาะของแต่ละทิศทางได้ ตัวอย่าง: 0.26 if DIR_IS_T == 1 else 0.21',
+  },
+};
 
 // Re-exported so a consumer of this module never needs a second import of
 // the same source-of-truth lists purely to cross-check doc coverage.
-export { STANDARD_VARIABLE_NAMES, REPORT_VARIABLES };
+export { STANDARD_VARIABLE_NAMES, REPORT_VARIABLES, UUC_VARIABLES };

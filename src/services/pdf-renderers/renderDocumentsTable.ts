@@ -3,6 +3,7 @@ import type { DocumentsTableElement } from '../../modules/pdf-template-builder/t
 import type { DocumentIndexItem, DocumentSource } from '../../types';
 import { computeSafeLineHeight } from '../pdfTextLayoutService';
 import type { RendererHelpers } from './rendererHelpers';
+import { fitColumnWidths } from './renderEquipmentTable';
 
 /**
  * Renders the documents index table element onto a jsPDF document.
@@ -37,7 +38,7 @@ function getCellText(item: DocumentIndexItem, colId: string, helpers: RendererHe
     case 'documentName':
       return item.documentName || '-';
     case 'effectiveDate':
-      return item.effectiveDate ? helpers.formatDate(item.effectiveDate) : '-';
+      return item.effectiveDate ? helpers.formatDate(item.effectiveDate, 'DD/MM/YYYY') : '-';
     case 'darNumber':
       return item.darNumber || '—';
     case 'source':
@@ -47,6 +48,122 @@ function getCellText(item: DocumentIndexItem, colId: string, helpers: RendererHe
     default:
       return '-';
   }
+}
+
+export const DOCUMENTS_TABLE_CELL_PADDING = 4;
+export const DOCUMENTS_TABLE_DEFAULT_ROW_HEIGHT = 18;
+
+/** Layout values shared by the draw pass and `measureDocumentsTableHeights`. */
+export interface DocumentsTableLayout {
+  /** Visible columns, sorted by `order`. */
+  columns: any[];
+  colWidths: number[];
+  fontSize: number;
+  headerFontSize: number;
+  headerBold: boolean;
+  cellBold: boolean;
+  headerFont: string;
+  cellFont: string;
+  /** Normalized header label per column (what is drawn). */
+  headerLabels: string[];
+  headerSample: string;
+  /** All cells of the FULL item list (never a slice). */
+  bodySample: string;
+  lineHeight: number;
+  headerLineHeight: number;
+}
+
+/**
+ * Phase 48B: the ONE place the documents table's layout is decided, so the
+ * measure pass (pdfTemplateRenderer.ts) and the draw pass cannot drift —
+ * before this, the measure defaulted the header to normal weight while the
+ * draw defaulted it to bold, and the draw took its font sample from the slice.
+ */
+export function computeDocumentsTableLayout(
+  element: DocumentsTableElement,
+  allItems: DocumentIndexItem[],
+  helpers: Pick<RendererHelpers, 'normalizePdfText' | 'formatDate'>,
+): DocumentsTableLayout {
+  const columns = ((element as any).columns ?? [])
+    .filter((c: any) => c.visible !== false)
+    .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
+
+  const headerStyle = (element as any).headerStyle || {};
+  const cellStyle = (element as any).cellStyle || {};
+  const fontSize = (element as any).fontSize ?? cellStyle.fontSize ?? 9;
+  const headerFontSize = (element as any).headerFontSize ?? headerStyle.fontSize ?? 10;
+
+  const colWidths = fitColumnWidths(
+    columns.map((c: any) => c.width ?? 60),
+    element.width,
+  );
+
+  const headerLabels: string[] = columns.map((c: any) => helpers.normalizePdfText(c.label ?? c.id ?? ''));
+  const headerSample = headerLabels.join(' ');
+  const bodySample = allItems
+    .map((it) => columns.map((c: any) => helpers.normalizePdfText(getCellText(it, c.id, helpers as RendererHelpers))).join(' '))
+    .join(' ');
+
+  return {
+    columns,
+    colWidths,
+    fontSize,
+    headerFontSize,
+    headerBold: headerStyle.bold ?? true,
+    cellBold: cellStyle.bold ?? false,
+    headerFont: headerStyle.font ?? 'Helvetica',
+    cellFont: cellStyle.font ?? 'Helvetica',
+    headerLabels,
+    headerSample,
+    bodySample,
+    lineHeight: computeSafeLineHeight({ fontSize, text: bodySample }),
+    headerLineHeight: computeSafeLineHeight({ fontSize: headerFontSize, text: headerSample }),
+  };
+}
+
+/**
+ * Wraps the header and the given rows exactly as they will be drawn and
+ * returns the heights plus the wrapped lines (the draw pass draws these lines).
+ */
+export function measureDocumentsTableRows(
+  pdf: jsPDF,
+  layout: DocumentsTableLayout,
+  items: DocumentIndexItem[],
+  helpers: RendererHelpers,
+): { headerHeight: number; rowHeights: number[]; headerLines: string[][]; rowLines: string[][][] } {
+  const { columns, colWidths } = layout;
+  const cellPadding = DOCUMENTS_TABLE_CELL_PADDING;
+
+  helpers.applyContentFont(pdf, layout.headerSample, layout.headerFont, layout.headerBold ? 'bold' : 'normal', layout.headerFontSize);
+  let headerHeight = DOCUMENTS_TABLE_DEFAULT_ROW_HEIGHT;
+  const headerLines = columns.map((_c: any, i: number) => {
+    const lines = helpers.wrapTextForCell(
+      layout.headerLabels[i],
+      Math.max(1, colWidths[i] - cellPadding * 2),
+      layout.headerFontSize,
+      pdf
+    );
+    const needed = lines.length * layout.headerLineHeight + cellPadding * 2;
+    if (needed > headerHeight) headerHeight = needed;
+    return lines;
+  });
+
+  helpers.applyContentFont(pdf, layout.bodySample, layout.cellFont, layout.cellBold ? 'bold' : 'normal', layout.fontSize);
+  const rowHeights: number[] = [];
+  const rowLines = items.map((item) => {
+    let rowHeight = DOCUMENTS_TABLE_DEFAULT_ROW_HEIGHT;
+    const cells = columns.map((col: any, i: number) => {
+      const text = helpers.normalizePdfText(getCellText(item, col.id, helpers));
+      const lines = helpers.wrapTextForCell(text, Math.max(1, colWidths[i] - cellPadding * 2), layout.fontSize, pdf);
+      const needed = lines.length * layout.lineHeight + cellPadding * 2;
+      if (needed > rowHeight) rowHeight = needed;
+      return lines;
+    });
+    rowHeights.push(rowHeight);
+    return cells;
+  });
+
+  return { headerHeight, rowHeights, headerLines, rowLines };
 }
 
 export function renderDocumentsTable(
@@ -86,68 +203,30 @@ export function renderDocumentsTable(
   }
   if (items.length === 0) return;
 
-  // Visible columns in display order — must match measureDocumentsTableHeights.
-  const columns = ((element as any).columns ?? [])
-    .filter((c: any) => c.visible !== false)
-    .sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
+  // Phase 48B: the same layout + measuring helpers measureDocumentsTableHeights
+  // uses — samples from the FULL list, so every page picks the same font.
+  const layout = computeDocumentsTableLayout(element, allItems, helpers);
+  const { columns, colWidths, fontSize, headerFontSize, headerBold, cellBold, lineHeight, headerLineHeight } = layout;
 
   if (columns.length === 0) return;
 
-  const fontSize = (element as any).fontSize ?? (element as any).cellStyle?.fontSize ?? 9;
-  const headerFontSize = (element as any).headerFontSize ?? (element as any).headerStyle?.fontSize ?? 10;
   const headerStyle = (element as any).headerStyle || {};
   const cellStyle = (element as any).cellStyle || {};
-  const cellPadding = 4;
-  const defaultRowHeight = 18;
+  const cellPadding = DOCUMENTS_TABLE_CELL_PADDING;
+  const defaultRowHeight = DOCUMENTS_TABLE_DEFAULT_ROW_HEIGHT;
 
   const headerBg = headerStyle.backgroundColor ?? '#e5e7eb';
   const headerTextColor = headerStyle.color ?? '#111827';
-  const headerBold = headerStyle.bold ?? true;
-  const cellBold = cellStyle.bold ?? false;
   const textColor = cellStyle.color ?? '#374151';
   const borderColor = (element as any).borderColor ?? '#d1d5db';
   const borderWidth = (element as any).borderWidth ?? 0.5;
 
-  // Same width convention as measureDocumentsTableHeights (no rescaling).
-  const colWidths: number[] = columns.map((c: any) => c.width ?? 60);
-
-  // Font selection is content-driven (Thai-capable fonts when needed), so pass
-  // the real text samples — same as the measuring pass in the renderer class.
-  const headerSample = columns.map((c: any) => String(c.label || c.id || '')).join(' ');
-  const bodySample = items
-    .map((it) => columns.map((c: any) => getCellText(it, c.id, helpers)).join(' '))
-    .join(' ');
-
-  const lineHeight = computeSafeLineHeight({ fontSize, text: bodySample });
-  const headerLineHeight = computeSafeLineHeight({ fontSize: headerFontSize, text: headerSample });
-
-  // ── Pass 1: header height (mirrors measureDocumentsTableHeights) ──────────
-  helpers.applyContentFont(pdf, headerSample, headerStyle.font ?? 'Helvetica', headerBold ? 'bold' : 'normal', headerFontSize);
-  let headerHeight = defaultRowHeight;
-  for (let i = 0; i < columns.length; i++) {
-    const col = columns[i];
-    const cellWidth = colWidths[i] - cellPadding * 2;
-    const lines = helpers.wrapTextForCell(col.label || col.id, Math.max(1, cellWidth), headerFontSize, pdf);
-    const cellHeight =
-      lines.length > 0 ? lines.length * headerLineHeight + cellPadding * 2 : defaultRowHeight;
-    if (cellHeight > headerHeight) headerHeight = cellHeight;
-  }
-
-  // ── Pass 1: per-row heights (mirrors measureDocumentsTableHeights) ────────
-  helpers.applyContentFont(pdf, bodySample, cellStyle.font ?? 'Helvetica', cellBold ? 'bold' : 'normal', fontSize);
-  const rowHeights: number[] = items.map((item) => {
-    let rowHeight = defaultRowHeight;
-    for (let i = 0; i < columns.length; i++) {
-      const text = getCellText(item, columns[i].id, helpers);
-      const lines = helpers.wrapTextForCell(text, Math.max(1, colWidths[i] - cellPadding * 2), fontSize, pdf);
-      const needed = lines.length * lineHeight + cellPadding * 2;
-      if (needed > rowHeight) rowHeight = needed;
-    }
-    return rowHeight;
-  });
+  // ── Pass 1: header + row heights and their wrapped lines ──────────────────
+  const { headerHeight, rowHeights, headerLines, rowLines } =
+    measureDocumentsTableRows(pdf, layout, items, helpers);
 
   // ── Pass 2: render header row ──────────────────────────────────────────────
-  helpers.applyContentFont(pdf, headerSample, headerStyle.font ?? 'Helvetica', headerBold ? 'bold' : 'normal', headerFontSize);
+  helpers.applyContentFont(pdf, layout.headerSample, layout.headerFont, headerBold ? 'bold' : 'normal', headerFontSize);
   pdf.setFontSize(headerFontSize);
 
   let curX = x;
@@ -162,7 +241,6 @@ export function renderDocumentsTable(
     pdf.rect(curX, y, cw, headerHeight);
 
     pdf.setTextColor(headerTextColor);
-    const label = helpers.normalizePdfText(col.label ?? col.id ?? '');
     const align: 'left' | 'center' | 'right' = col.align ?? 'left';
     const textX = align === 'center'
       ? curX + cw / 2
@@ -170,7 +248,7 @@ export function renderDocumentsTable(
         ? curX + cw - cellPadding
         : curX + cellPadding;
 
-    const lines = helpers.wrapTextForCell(label, Math.max(1, cw - cellPadding * 2), headerFontSize, pdf);
+    const lines = headerLines[i];
     let lineY = y + cellPadding + headerFontSize;
     for (const line of lines) {
       pdf.text(line, textX, lineY, { align, maxWidth: cw - cellPadding * 2 });
@@ -181,7 +259,7 @@ export function renderDocumentsTable(
   }
 
   // ── Pass 2: render data rows ───────────────────────────────────────────────
-  helpers.applyContentFont(pdf, bodySample, cellStyle.font ?? 'Helvetica', cellBold ? 'bold' : 'normal', fontSize);
+  helpers.applyContentFont(pdf, layout.bodySample, layout.cellFont, cellBold ? 'bold' : 'normal', fontSize);
   pdf.setFontSize(fontSize);
 
   // Hard clip: never render past element.y + element.height so we never paint
@@ -193,7 +271,6 @@ export function renderDocumentsTable(
   let curY = y + headerHeight;
   for (let ri = 0; ri < items.length; ri++) {
     if (curY >= bottomBoundary) break; // remaining rows belong on the next sub-page
-    const item = items[ri];
     const rowHeight = rowHeights[ri];
     curX = x;
 
@@ -207,7 +284,6 @@ export function renderDocumentsTable(
       pdf.setLineWidth(borderWidth);
       pdf.rect(curX, curY, cw, rowHeight);
 
-      const text = helpers.normalizePdfText(getCellText(item, col.id, helpers));
       const align: 'left' | 'center' | 'right' = col.align ?? 'left';
       const textX = align === 'center'
         ? curX + cw / 2
@@ -216,7 +292,7 @@ export function renderDocumentsTable(
           : curX + cellPadding;
 
       pdf.setTextColor(textColor);
-      const lines = helpers.wrapTextForCell(text, Math.max(1, cw - cellPadding * 2), fontSize, pdf);
+      const lines = rowLines[ri][i];
       let lineY = curY + cellPadding + fontSize;
       for (const line of lines) {
         pdf.text(line, textX, lineY, { align, maxWidth: cw - cellPadding * 2 });

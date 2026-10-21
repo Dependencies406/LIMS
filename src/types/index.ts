@@ -187,6 +187,14 @@ export interface DigitalSignature {
   signatureData: string;
   signerName: string;
   signedDate: Date;
+  /**
+   * Phase 50E. The signer's Position in User Management, frozen at the moment
+   * of signing so a later edit to their user document cannot change what an
+   * issued certificate says. Written by the RECORD sign-off flow only
+   * (reviewerSignature / approverSignature); Job signatures do not set it, and
+   * a record signed before this phase has no value here - it prints blank.
+   */
+  signerPosition?: string;
 }
 
 // ─── Work Authorization Types ─────────────────────────────────────────────────
@@ -829,9 +837,33 @@ export interface ReferenceStandardSnapshot {
    * with zeros, and a key is written only for a constant that exists.
    */
   constants?: Record<string, number>;
+  /**
+   * Phase 49H: the equipment's own name, without the equation name, for the
+   * certificate's Reference Standards list. Absent on a snapshot written
+   * before 49H; the list then falls back to `displayName`.
+   */
+  equipmentName?: string;
+  /** Phase 49H: the equipment's traceability (e.g. "NIMT"). Absent when the equipment has none. */
+  traceability?: string;
   serialNumber?: string;
   calibrationDate?: Date;
   dueDate?: Date;
+  capturedAt: Date;
+}
+
+/**
+ * Phase 49H: the temperature instrument a record used, frozen at commit like
+ * a standard snapshot (ADR-013 D6), so editing the equipment later never
+ * changes an issued certificate. A key is written only for a value that exists.
+ */
+export interface EnvironmentInstrumentSnapshot {
+  equipmentId: string;
+  name: string;
+  capacity?: string;
+  serialNumber?: string;
+  calibrationDate?: Date;
+  dueDate?: Date;
+  traceability?: string;
   capturedAt: Date;
 }
 
@@ -989,10 +1021,11 @@ export interface ReportBlock {
   /** kind 'table' only: initial row count. A block row axis is authored, not measured. */
   defaultRowCount: number;
   /**
-   * kind 'text' only: the wording authored on the TEMPLATE (D5). A
-   * technician may override it per record; the effective text is snapshotted
-   * at commit so a later template edit never moves text on a committed
-   * record.
+   * kind 'text' only: the wording authored on the TEMPLATE (D5). It is filled
+   * from the record at commit and frozen there, so a later template edit never
+   * moves text on a committed record; it cannot be edited on a record. The
+   * technician's own words go in the direction's free remark, read here as
+   * REMARK (Phase 50D3).
    */
   text?: string;
 }
@@ -1006,6 +1039,71 @@ export interface RecordNumberFormat {
   yearDigits: 2 | 4;
   numberPadding: number;
   resetPolicy: 'never' | 'yearly' | 'monthly';
+}
+
+/**
+ * Phase 49D — one record-level input, defined by the template author and
+ * filled in once per record (not per row). A checkbox is exposed to formulas
+ * as `REC_<id>` (1 ticked, 0 not); a text field is not a formula variable.
+ */
+export interface RecordInputField {
+  /** Same shape as section/column ids: `^[A-Z][A-Z0-9]*$`. */
+  id: string;
+  label: string;
+  type: 'checkbox' | 'text';
+  /**
+   * Checkboxes only. When true, the record cannot commit until this box is
+   * ticked — an unticked one means the machine's condition is Abnormal.
+   */
+  mustBeTicked?: boolean;
+}
+
+/**
+ * Phase 49E — the author's settings for one environment round. Entry i of
+ * `RecorderTemplate.environmentRounds` describes round i+1. A missing entry or
+ * an empty one means no label and always required.
+ */
+export interface EnvironmentRoundSetting {
+  /** Shown instead of "Round n", e.g. "Tension Run 1 start". */
+  label?: string;
+  /**
+   * Checkbox record-input ids. The round is required only when EVERY one of
+   * them is ticked; an empty or missing list means always required.
+   */
+  requiredWhen?: string[];
+}
+
+/**
+ * Phase 49F — one direction of a template, e.g. Tension or Compression. Every
+ * direction is recorded in the SAME record and printed on the SAME certificate
+ * (owner decision F1), each with its own calibration points, reporting unit and
+ * unit-under-calibration resolution and unit (F2). The template is evaluated
+ * once per direction; a formula tells them apart with `DIR_IS_<id>`.
+ */
+export interface TemplateDirection {
+  /** Same shape as section/column ids: `^[A-Z][A-Z0-9]*$`. Read by formulas as `DIR_IS_<id>`. */
+  id: string;
+  /** What the technician sees, e.g. "Tension". Also prefixes this direction's commit issues. */
+  label: string;
+  /**
+   * The id of a CHECKBOX record input (Phase 49D). The direction is used only
+   * while that box is ticked (F4): unticked, its draft rows are kept but it is
+   * not part of the committed record or the certificate.
+   */
+  enabledBy: string;
+}
+
+/**
+ * Phase 49G2 — one value the technician types once per direction, outside the
+ * grid, e.g. the residual zero read after Run 1. The template's list is shown
+ * in EVERY direction; each direction keeps its own text
+ * (`RecordDirectionData.inputs`). A formula reads it as `DIR_IN_<id>`.
+ */
+export interface DirectionInputField {
+  /** Same shape as section/column ids: `^[A-Z][A-Z0-9]*$`. Read by formulas as `DIR_IN_<id>`. */
+  id: string;
+  /** What the technician sees, e.g. "Zero after Run 1". Also names the box in commit issues. */
+  label: string;
 }
 
 /**
@@ -1047,6 +1145,32 @@ export interface RecorderTemplate {
    * blocks (D4).
    */
   reportBlocks?: ReportBlock[];
+  /**
+   * Phase 49D. Per-record inputs the technician fills in during calibration
+   * (inspection checks, "customer requested 3′", a note). Optional, the same
+   * pattern as `reportBlocks`: absent and `[]` mean the same thing.
+   */
+  recordInputs?: RecordInputField[];
+  /**
+   * Phase 49E. Per-round label and "needed only when ticked" settings; entry i
+   * is round i+1. Optional: absent and `[]` mean the same thing (every round
+   * unlabelled and required). Entries beyond `roundCount` are ignored but kept,
+   * so lowering and raising Round count loses nothing.
+   */
+  environmentRounds?: EnvironmentRoundSetting[];
+  /**
+   * Phase 49F. Optional, the same pattern as `recordInputs`: absent and `[]`
+   * mean the same thing, no directions. A record of such a template keeps its
+   * points in `CalibrationRecord.rows` exactly as before 49F. With directions,
+   * a record's points live in `CalibrationRecord.directions` instead.
+   */
+  directions?: TemplateDirection[];
+  /**
+   * Phase 49G2. Values typed once per direction (e.g. the residual zero after
+   * each run). Optional, the same pattern as `directions`: absent and `[]`
+   * mean the same thing. Needs at least one direction to be used.
+   */
+  directionInputs?: DirectionInputField[];
 
   status: 'draft' | 'active' | 'archived';
   /** Incremented on each publish; 0 while still an unpublished draft. */
@@ -1087,7 +1211,11 @@ export interface RoundEnvironment {
   /** 1-based. */
   roundIndex: number;
   temperatureC: number;
-  relativeHumidity: number;
+  /**
+   * Phase 49E: no longer recorded (owner decision E1). Optional so a record
+   * saved before 49E still loads; new code never writes it.
+   */
+  relativeHumidity?: number;
 }
 
 /**
@@ -1106,6 +1234,8 @@ export interface RecordContextSnapshot {
     customerEmail: string;
     customerPhone: string;
     assignedStaff: string;
+    /** Phase 54A: the Staff's printable name, resolved from the Job at commit; absent before 54A */
+    assignedStaffName?: string;
     receivedDate: string;
   };
   item: {
@@ -1119,8 +1249,64 @@ export interface RecordContextSnapshot {
     resolution: string;
     unit: string;
     certificateNumber: string;
+    /** Phase 50C: frozen from the Job item at commit (D4); '' when blank or on a record committed before 50C. */
+    calibrationDate: string;
+    /** Phase 50C: frozen from the Job item at commit (D4); '' when blank or on a record committed before 50C. */
+    calibrationMethods: string;
   };
   capturedAt: Date;
+}
+
+/**
+ * Phase 49F — one direction's own data on a record, keyed by direction id on
+ * `CalibrationRecord.directions`. While Draft it holds the technician's rows
+ * and overrides. Commit freezes it: the evaluated rows, the reporting unit and
+ * effective UUC values it was evaluated with, its summary and its conversion
+ * snapshots.
+ */
+export interface RecordDirectionData {
+  /** This direction's calibration points, the same shape as `CalibrationRecord.rows`. */
+  rows: RecordRow[];
+  /** This direction's reporting unit, exposed to its formulas as `REPORT_TO_N` (F2). */
+  reportUnit?: ForceUnit;
+  /**
+   * The UUC resolution and unit text for this direction (F3). While Draft, an
+   * override of the Job item's values: absent or blank means "use the Job
+   * item's" (`effectiveDirectionUuc` in recordEnvironment.ts is the one place
+   * that rule lives). Once committed, the EFFECTIVE values this direction was
+   * evaluated with, frozen. A revision copies one only where it differs from
+   * the Job value frozen on the record (`contextSnapshot.item`), i.e. only a
+   * real override (owner ruling, 49F).
+   */
+  uucResolution?: string;
+  uucUnit?: string;
+  /**
+   * Phase 49G2: the text typed into each of the template's `directionInputs`
+   * boxes for this direction, keyed by input id, kept exactly as typed. A
+   * blank box is an absent key — "not read yet", never 0. Committed, it holds
+   * every declared input (commit refuses a blank one).
+   */
+  inputs?: Record<string, string>;
+  /** Evaluated at commit: one value per summary field, for this direction only. Absent until committed. */
+  summary?: Record<string, string | number | null>;
+  /**
+   * Phase 50D2: this direction's certificate sentences, filled and frozen at
+   * commit — keyed by text block id, each the block's text with every `{…}`
+   * replaced by its value or an `[unresolved: …]` marker. Present only when
+   * the pinned template has a text block. Never edited on a record, never
+   * copied to a revision; a marker blocks Approve.
+   */
+  reportText?: Record<string, string>;
+  /**
+   * Phase 50D3: the technician's free remark for this direction, read by a
+   * report text block as REMARK. While Draft, as typed (absent when blank).
+   * Committed, the normalised text (line breaks made spaces, ends trimmed),
+   * present only when the pinned template uses REMARK and the text is not "".
+   * Copied to a revision.
+   */
+  remark?: string;
+  /** ADR-015 D7 for this direction's rows, keyed `${rowIndex}:${columnKey}` like the record's own. Absent until committed. */
+  conversionSnapshots?: Record<string, ConversionCellSnapshot>;
 }
 
 /**
@@ -1145,7 +1331,10 @@ export interface CalibrationRecord {
   templateVersion: number;
 
   contextSnapshot: RecordContextSnapshot;
-  /** Length must equal the pinned snapshot's roundCount before commit (ADR-006). */
+  /**
+   * Before commit, holds exactly the pinned snapshot's REQUIRED rounds
+   * (ADR-006; Phase 49E: `requiredRoundIndexes` in recordEnvironment.ts).
+   */
   environment: RoundEnvironment[];
   rows: RecordRow[];
   /**
@@ -1173,12 +1362,36 @@ export interface CalibrationRecord {
    */
   columnUnits?: Record<string, string>;
   /**
+   * Phase 49D. The values of the pinned template's `recordInputs`, keyed by
+   * field id: a boolean for a checkbox, a string for a text field. Optional;
+   * absent means `{}` (every checkbox unticked, every text field blank).
+   * Written through `updateDraftRecord` while Draft, frozen with the rest.
+   */
+  recordInputs?: Record<string, boolean | string>;
+  /**
+   * Phase 49F. Keyed by `TemplateDirection.id`, present only when the pinned
+   * template has directions. Such a record keeps `rows: []` and `summary: {}`,
+   * holds every point here, and does not use the record-level `reportUnit`.
+   * A draft holds every direction; a committed record holds only the ones that
+   * were ticked (F4).
+   */
+  directions?: Record<string, RecordDirectionData>;
+  /**
    * Every reference standard used by any row, frozen at commit (ADR-013 D6),
    * keyed by the row's composite `equipmentId::equationId` cell value
    * (ADR-014 D3). Evaluation at commit reads coefficients from HERE, never
    * from the live equation. Empty until committed.
    */
   standardSnapshots?: Record<string, ReferenceStandardSnapshot>;
+  /**
+   * Phase 49H. The Equipment Control id of the temperature instrument the
+   * technician picked (category TMP), one per record. Written through
+   * `updateDraftRecord` while Draft. Commit refuses a record that has a
+   * required temperature round and no instrument (H2).
+   */
+  environmentInstrumentId?: string;
+  /** Phase 49H. The picked instrument, frozen at commit. Absent until committed. */
+  environmentInstrument?: EnvironmentInstrumentSnapshot;
   /**
    * One entry per converted cell, frozen at commit (ADR-015 D7), keyed by
    * `${rowIndex}:${columnKey}` — e.g. `0:CAL_ERR` for row 0's CAL_ERR cell.
@@ -1191,6 +1404,14 @@ export interface CalibrationRecord {
   conversionSnapshots?: Record<string, ConversionCellSnapshot>;
   /** Evaluated at commit, against the pinned snapshot (ADR-010). Empty until committed. */
   summary: Record<string, string | number | null>;
+  /**
+   * Phase 50D2: the record's certificate sentences, filled and frozen at
+   * commit, keyed by text block id — for a template WITHOUT directions that
+   * has a text block (with directions each direction carries its own). Absent
+   * otherwise, and on every record committed before 50D2. Never edited on a
+   * record, never copied to a revision; a marker blocks Approve.
+   */
+  reportText?: Record<string, string>;
 
   status: RecordStatus;
   /** recordId this record revises. */
@@ -1303,6 +1524,8 @@ export interface EquipmentRecord {
    */
   isReferenceStandard?: boolean;
   capacity?: string;
+  /** Phase 49H: where the device's calibration is traceable to (e.g. "NIMT"). Printed on certificates. */
+  traceability?: string;
   usageRange?: string;
   usageCriteria?: string;
   usagePeriodStart?: string;

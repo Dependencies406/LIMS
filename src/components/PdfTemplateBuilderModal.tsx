@@ -4,13 +4,20 @@
  */
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { PdfTemplateBuilderCanvas } from '../modules/pdf-template-builder/components/PdfTemplateBuilderCanvas';
+import { PdfTemplateBuilderCanvas, isTypingInField } from '../modules/pdf-template-builder/components/PdfTemplateBuilderCanvas';
 import { ElementPropertiesPanel } from '../modules/pdf-template-builder/components/ElementPropertiesPanel';
 import { AlignmentToolbar } from '../modules/pdf-template-builder/components/AlignmentToolbar';
-import { SectionPanel } from '../modules/pdf-template-builder/components/SectionPanel';
-import { createPdfElement, updateElement, getElementLabel } from '../modules/pdf-template-builder/models/PdfElement';
+import { AddElementPanel } from '../modules/pdf-template-builder/components/AddElementPanel';
+import { createPdfElement, updateElement } from '../modules/pdf-template-builder/models/PdfElement';
+import { layerDisplayName } from '../modules/pdf-template-builder/layerNames';
+import { TEMPLATE_MODULES, isAssigned } from '../modules/pdf-template-builder/templateModules';
+import {
+  groupElements, ungroupElements, renameGroup, regroupCopies, dissolveSmallGroups,
+  canGroup, canUngroup, groupMemberIds,
+} from '../modules/pdf-template-builder/groups';
 import type { ComponentDefinition } from '../modules/pdf-template-builder/components/sections/types';
 import { pdfTemplateService } from '../services/pdfTemplateService';
+import { pdfTemplateActorOf } from '../modules/pdf-template-builder/types';
 import { useAuth } from '../contexts/AuthContext';
 import { useUndoRedo } from '../modules/pdf-template-builder/hooks/useUndoRedo';
 import { useClipboard } from '../modules/pdf-template-builder/hooks/useClipboard';
@@ -25,6 +32,31 @@ export interface PdfTemplateBuilderModalProps {
   onSave?: (template: PdfTemplate) => void;
   /** When creating a new template, pre-set its scope so it appears in the right module picker. */
   initialScope?: PdfTemplateScope;
+}
+
+const UNSAVED_CHANGES_MESSAGE = 'You have unsaved changes to this template. Close without saving?';
+
+/** Give a legacy single-page template its `pages` array (multi-page migration). Same object if it has pages. */
+function withPages(t: PdfTemplate): PdfTemplate {
+  if (t.pages && t.pages.length > 0) return t;
+  const initialPage: PdfPage = {
+    id: `page_${Date.now()}`,
+    pageNumber: 1,
+    pageSize: t.pageSize || 'A4',
+    orientation: t.orientation ?? 'portrait',
+    elements: t.elements || [],
+    backgroundPdf: t.backgroundPdf,
+  };
+  return {
+    ...t,
+    pages: [initialPage],
+    elements: t.elements || [],
+  };
+}
+
+/** Undo merge key for a partial update: same target + same fields = same step while typing. */
+function mergeKeyFor(target: string, updates: object): string {
+  return `${target}:${Object.keys(updates).sort().join(',')}`;
 }
 
 export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = ({
@@ -43,21 +75,46 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     elements: [],
   };
   
-  const { template, updateTemplate, undo, redo, canUndo, canRedo } = useUndoRedo(initialTemplate);
+  const {
+    template, updateTemplate, undo, redo, canUndo, canRedo,
+    resetHistory, beginGroup, endGroup, getCurrentTemplate,
+  } = useUndoRedo(initialTemplate);
   const { copy, paste, duplicate, hasClipboard } = useClipboard();
+  /**
+   * 'loading' / 'error': an existing template is not (yet) in the editor. Editing and
+   * Save are blocked, so a blank page can never be saved over a stored template.
+   */
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>(() => (templateId ? 'loading' : 'ready'));
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const isReady = loadState === 'ready';
+  /** The stored template's id: the prop, or the id returned by the first create. */
+  const savedTemplateIdRef = useRef<string | undefined>(templateId);
+  /** The last loaded or saved template — "unsaved changes" are measured against it. */
+  const baselineRef = useRef<PdfTemplate | null>(null);
   
   // Ensure template.name is always a string (never undefined)
   const templateName = template.name || '';
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
-  const [selectedSectionId, setSelectedSectionId] = useState<string | null>('header');
   const [showSections, setShowSections] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [saving, setSaving] = useState(false);
   const [showSaveSuccess, setShowSaveSuccess] = useState(false);
   const [showComponentScanner, setShowComponentScanner] = useState(false);
   const [activePageId, setActivePageId] = useState<string>('');
-  const [activeLeftSidebarTab, setActiveLeftSidebarTab] = useState<'pages' | 'sections' | 'layers'>('layers');
-  const isInputFocusedRef = useRef(false);
+  const [activeLeftSidebarTab, setActiveLeftSidebarTab] = useState<'add' | 'layers' | 'pages'>('layers');
+  /** The element just added from the Add tab: its selection must not switch to Layers. */
+  const addedFromPanelIdRef = useRef<string | null>(null);
+  /** Layers: the row being renamed (inline input) and its draft text. */
+  const [renamingLayerId, setRenamingLayerId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [layerFilter, setLayerFilter] = useState('');
+  /** Set by Escape so the blur that closes the rename input does not save. */
+  const renameCancelledRef = useRef(false);
+  /** Groups (48E): the group double-clicked into on the canvas. Editor state only, never saved. */
+  const [enteredGroupId, setEnteredGroupId] = useState<string | null>(null);
+  /** Layers: the group folder being renamed, and the folders collapsed (not saved). */
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => new Set());
   const hasInitializedRef = useRef(false);
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
@@ -95,33 +152,52 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     }
 
     let isMounted = true;
+    savedTemplateIdRef.current = templateId;
+
+    // The loaded (or new) template becomes the only history entry and the
+    // "unsaved changes" baseline: undo can never go back to a blank page.
+    const startFrom = (t: PdfTemplate) => {
+      const ready = withPages(t);
+      baselineRef.current = ready;
+      resetHistory(ready);
+      setSelectedElementIds([]);
+      setLoadError(null);
+      setLoadState('ready');
+    };
 
     const loadTemplateSafe = async () => {
       if (templateId) {
+        setLoadState('loading');
+        setLoadError(null);
         try {
           const loaded = await pdfTemplateService.getTemplate(templateId);
-          if (loaded && isMounted) {
-            hasInitializedRef.current = true;
-            updateTemplate(loaded, false);
+          if (!isMounted) return;
+          if (!loaded) {
+            setLoadError('This template was not found. It may have been deleted.');
+            setLoadState('error');
+            return;
           }
+          hasInitializedRef.current = true;
+          startFrom(loaded);
         } catch (error) {
           if (isMounted) {
             console.error('Failed to load template:', error);
+            setLoadError(error instanceof Error ? error.message : String(error));
+            setLoadState('error');
           }
         }
       } else {
         // Reset to new template only on initial open
         if (isMounted) {
           hasInitializedRef.current = true;
-          updateTemplate({
+          startFrom({
             name: '',
             description: '',
             scope: initialScope ?? 'global',
             pageSize: 'A4',
             orientation: 'portrait',
             elements: [],
-          }, false);
-          setSelectedElementIds([]);
+          });
         }
       }
     };
@@ -131,7 +207,7 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     return () => {
       isMounted = false;
     };
-    // Only depend on isOpen, templateId, and initialScope - not updateTemplate
+    // Only depend on isOpen, templateId, and initialScope - not resetHistory
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, templateId, initialScope]);
 
@@ -146,25 +222,14 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
       }
       return;
     }
-    const pageId = `page_${Date.now()}`;
-    const initialPage: PdfPage = {
-      id: pageId,
-      pageNumber: 1,
-      pageSize: template.pageSize || 'A4',
-      orientation: template.orientation ?? 'portrait',
-      elements: template.elements || [],
-      backgroundPdf: template.backgroundPdf,
-    };
-    updateTemplate({
-      ...template,
-      pages: [initialPage],
-      elements: template.elements || [],
-    }, false);
-    setActivePageId(pageId);
+    const migrated = withPages(template);
+    updateTemplate(migrated, false);
+    setActivePageId(migrated.pages![0].id);
   }, [isOpen, template, activePageId, updateTemplate]);
 
   useEffect(() => {
     setSelectedElementIds([]);
+    setEnteredGroupId(null);
   }, [activePageId]);
 
   // Safety net: prevent the browser's built-in Ctrl+Scroll zoom while the modal is open.
@@ -193,36 +258,65 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     }));
   }, []);
 
-  const updatePages = useCallback((updatedPages: PdfPage[]) => {
-    const normalizedPages = renumberPages(updatedPages);
-    updateTemplate({
-      ...template,
-      pages: normalizedPages,
-      elements: normalizedPages[0]?.elements || [],
-    });
-  }, [template, updateTemplate, renumberPages]);
+  /**
+   * Rebuilds from the LATEST template (functional update), so several updates in
+   * one event all apply. A function returning its input unchanged is a no-op.
+   */
+  const updatePages = useCallback((
+    update: PdfPage[] | ((prevPages: PdfPage[]) => PdfPage[]),
+    mergeKey?: string,
+  ) => {
+    updateTemplate((prev) => {
+      const prevPages = prev.pages || [];
+      const updatedPages = typeof update === 'function' ? update(prevPages) : update;
+      if (updatedPages === prevPages) return prev;
+      const normalizedPages = renumberPages(updatedPages);
+      return {
+        ...prev,
+        pages: normalizedPages,
+        elements: normalizedPages[0]?.elements || [],
+      };
+    }, true, mergeKey);
+  }, [updateTemplate, renumberPages]);
+
+  /** The page being edited, looked up in the given (latest) page list. */
+  const findActivePage = useCallback((list: PdfPage[]) => (
+    list.find(page => page.id === activePageId) || list[0]
+  ), [activePageId]);
 
   const updateActivePage = useCallback((updates: Partial<PdfPage>) => {
-    if (!activePage) return;
-    const updatedPages = pages.map(page => page.id === activePage.id ? { ...page, ...updates } : page);
-    updatePages(updatedPages);
-  }, [activePage, pages, updatePages]);
+    updatePages((prevPages) => {
+      const target = findActivePage(prevPages);
+      if (!target) return prevPages;
+      return prevPages.map(page => page.id === target.id ? { ...page, ...updates } : page);
+    }, mergeKeyFor(`page:${activePageId}`, updates));
+  }, [updatePages, findActivePage, activePageId]);
 
-  const updateActiveElements = useCallback((updateFn: (elements: PdfElement[]) => PdfElement[]) => {
-    if (!activePage) return;
-    const updatedPages = pages.map(page => {
-      if (page.id !== activePage.id) return page;
-      return {
-        ...page,
-        elements: updateFn(page.elements || []),
-      };
-    });
-    updatePages(updatedPages);
-  }, [activePage, pages, updatePages]);
+  const updateActiveElements = useCallback((
+    updateFn: (elements: PdfElement[]) => PdfElement[],
+    mergeKey?: string,
+  ) => {
+    updatePages((prevPages) => {
+      const target = findActivePage(prevPages);
+      if (!target) return prevPages;
+      return prevPages.map(page => {
+        if (page.id !== target.id) return page;
+        return {
+          ...page,
+          elements: updateFn(page.elements || []),
+        };
+      });
+    }, mergeKey);
+  }, [updatePages, findActivePage]);
 
   const handleSave = async () => {
     // Prevent multiple simultaneous saves
     if (saving) {
+      return;
+    }
+
+    // Never save while the stored template is not in the editor (loading or failed)
+    if (!isReady) {
       return;
     }
 
@@ -232,28 +326,47 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     }
 
     setSaving(true);
+    const snapshot = getCurrentTemplate();
     try {
-      if (templateId) {
-        await pdfTemplateService.updateTemplate(templateId, template);
+      // The template's own id: the prop, or the id from this builder's first create —
+      // so a second Save updates that template instead of creating another copy.
+      const existingId = savedTemplateIdRef.current;
+      let stored = snapshot;
+      if (existingId) {
+        // Every Save is a new version, recorded with who saved it (Phase 50G1).
+        await pdfTemplateService.updateTemplate(
+          existingId,
+          snapshot,
+          currentUser ? pdfTemplateActorOf(currentUser) : undefined
+        );
       } else {
         const id = await pdfTemplateService.createTemplate({
-          ...template,
+          ...snapshot,
           metadata: {
             author: currentUser?.uid || 'unknown',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           },
         });
+        savedTemplateIdRef.current = id;
         const saved = await pdfTemplateService.getTemplate(id);
         if (saved) {
-          updateTemplate(saved, false);
+          stored = withPages(saved);
         }
+      }
+      // The saved state is the new floor for undo and the new "no unsaved changes"
+      // point. If something was edited while saving, keep that edit (still unsaved).
+      if (getCurrentTemplate() === snapshot) {
+        baselineRef.current = stored;
+        resetHistory(stored);
+      } else {
+        baselineRef.current = snapshot;
       }
       // Show success modal instead of closing
       console.log('[PdfTemplateBuilder] Save successful, showing success modal');
       setShowSaveSuccess(true);
       // Call onSave callback but don't let it close the modal
-      onSave?.(template);
+      onSave?.(snapshot);
     } catch (error) {
       console.error('Failed to save template:', error);
       alert('Failed to save template');
@@ -262,11 +375,27 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     }
   };
 
+  /** True when the template differs from the last loaded or saved one. */
+  const hasUnsavedChanges = useCallback(() => {
+    const current = getCurrentTemplate();
+    const baseline = baselineRef.current;
+    if (!baseline || current === baseline) return false;
+    return JSON.stringify(current) !== JSON.stringify(baseline);
+  }, [getCurrentTemplate]);
+
+  const handleClose = useCallback(() => {
+    if (isReady && hasUnsavedChanges() && !window.confirm(UNSAVED_CHANGES_MESSAGE)) {
+      return;
+    }
+    onClose();
+  }, [isReady, hasUnsavedChanges, onClose]);
+
   const clonePageElements = useCallback((elements: PdfElement[]) => {
-    return elements.map((el) => ({
+    // Groups on the copied page get new ids, so they never share a group with the original
+    return regroupCopies(elements.map((el) => ({
       ...el,
       id: `${el.type}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-    }));
+    })));
   }, []);
 
   const handleAddPage = useCallback(() => {
@@ -318,6 +447,7 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
   const handleElementSelect = useCallback((elementId: string | null, multiSelect?: boolean) => {
     if (!elementId) {
       setSelectedElementIds([]);
+      setEnteredGroupId(null);
       selectionAnchorRef.current = null;
       return;
     }
@@ -331,6 +461,13 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     }
     // Keep anchor in sync for canvas clicks (so range-select from layers panel is sensible)
     selectionAnchorRef.current = elementId;
+  }, []);
+
+  /** Canvas press / click / double-click (48E): the selection is already expanded to groups. */
+  const handleCanvasSelectionChange = useCallback((ids: string[], entered: string | null, anchorId: string) => {
+    setSelectedElementIds(ids);
+    setEnteredGroupId(entered);
+    selectionAnchorRef.current = anchorId;
   }, []);
 
   /**
@@ -380,6 +517,13 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
   useEffect(() => {
     if (selectedElementIds.length === 0) return;
     const targetId = selectedElementIds[selectedElementIds.length - 1];
+
+    // An add from the Add tab selects the new element; keep the Add tab open for it
+    if (addedFromPanelIdRef.current !== null) {
+      const added = addedFromPanelIdRef.current;
+      addedFromPanelIdRef.current = null;
+      if (selectedElementIds.length === 1 && targetId === added) return;
+    }
 
     // Switch to layers tab so the user can see the row
     setActiveLeftSidebarTab('layers');
@@ -453,13 +597,18 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     }));
   }, [updateActiveElements]);
 
-  const handleElementResize = useCallback((elementId: string, width: number, height: number) => {
-    updateActiveElements((elements) => elements.map(el =>
-      el.id === elementId ? { ...el, width, height } : el
-    ));
+  // Size and (for left/top handles) position in ONE update
+  const handleElementResize = useCallback((elementId: string, width: number, height: number, x?: number, y?: number) => {
+    updateActiveElements((elements) => elements.map(el => {
+      if (el.id !== elementId) return el;
+      return x !== undefined && y !== undefined
+        ? { ...el, width, height, x, y }
+        : { ...el, width, height };
+    }));
   }, [updateActiveElements]);
 
-  const handleElementAdd = useCallback((type: PdfElementType | PdfElement | ComponentDefinition) => {
+  /** Adds the element and selects it. Returns the new element's id (null if nothing was added). */
+  const handleElementAdd = useCallback((type: PdfElementType | PdfElement | ComponentDefinition): string | null => {
     let newElement: PdfElement;
     
     if (typeof type === 'string') {
@@ -495,24 +644,81 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     // Ensure element has valid id
     if (!newElement || !newElement.id) {
       console.error('Failed to create element: invalid element', newElement);
-      return;
+      return null;
     }
-    
+
     const currentElements = activeElements || [];
     const updatedElements = [...currentElements, newElement];
     updateActiveElements(() => updatedElements);
-    
+
     setSelectedElementIds([newElement.id]);
+    return newElement.id;
   }, [activeElements, updateActiveElements]);
 
+  /** Add from the Add tab: same path as before, but the Add tab stays open. */
+  const handleAddFromPanel = useCallback((payload: PdfElementType | PdfElement) => {
+    const id = handleElementAdd(payload);
+    if (id) addedFromPanelIdRef.current = id;
+  }, [handleElementAdd]);
+
+  /** Layers rename: one undo step. An empty name removes `layerName` (automatic name again). */
+  const handleLayerRename = useCallback((elementId: string, name: string) => {
+    const trimmed = name.trim();
+    const current = activeElements.find((el) => el.id === elementId);
+    // Unchanged → no undo step
+    if (!current || (trimmed ? current.layerName === trimmed : !('layerName' in current))) return;
+    updateActiveElements((elements) => elements.map((el) => {
+      if (el.id !== elementId) return el;
+      if (trimmed) return updateElement(el, { layerName: trimmed });
+      const { layerName: _removed, ...rest } = el;
+      return rest as PdfElement;
+    }));
+  }, [activeElements, updateActiveElements]);
+
+  /** Group folder rename: one undo step. A blank or unchanged name changes nothing. */
+  const handleGroupRename = useCallback((groupId: string, name: string) => {
+    if (renameGroup(activeElements, groupId, name) === activeElements) return;
+    updateActiveElements((elements) => renameGroup(elements, groupId, name));
+  }, [activeElements, updateActiveElements]);
+
+  /** Group the selection (2+ elements, not already exactly one group): one undo step. */
+  const handleGroup = useCallback(() => {
+    if (!canGroup(activeElements, selectedElementIds)) return;
+    updateActiveElements((elements) => groupElements(elements, selectedElementIds));
+    setEnteredGroupId(null);
+  }, [activeElements, selectedElementIds, updateActiveElements]);
+
+  /** Ungroup every group the selection touches: one undo step. */
+  const handleUngroup = useCallback(() => {
+    if (!canUngroup(activeElements, selectedElementIds)) return;
+    updateActiveElements((elements) => ungroupElements(elements, selectedElementIds));
+    setEnteredGroupId(null);
+  }, [activeElements, selectedElementIds, updateActiveElements]);
+
+  /** Layers folder row: plain click selects the whole group; Ctrl/Cmd toggles it in or out. */
+  const handleGroupRowClick = useCallback((groupId: string, isCtrl: boolean) => {
+    const members = groupMemberIds(activeElements, groupId);
+    if (members.length === 0) return;
+    if (isCtrl) {
+      setSelectedElementIds(prev => (members.every(id => prev.includes(id))
+        ? prev.filter(id => !members.includes(id))
+        : [...prev, ...members.filter(id => !prev.includes(id))]));
+    } else {
+      setSelectedElementIds(members);
+    }
+    setEnteredGroupId(null);
+    selectionAnchorRef.current = members[0];
+  }, [activeElements]);
+
+  // A delete that leaves a group with one member dissolves that group (same undo step)
   const handleElementDelete = useCallback((elementId: string) => {
-    updateActiveElements((elements) => elements.filter(el => el.id !== elementId));
+    updateActiveElements((elements) => dissolveSmallGroups(elements.filter(el => el.id !== elementId)));
     setSelectedElementIds(prev => prev.filter(id => id !== elementId));
   }, [updateActiveElements]);
 
   const handleSelectedElementsDelete = useCallback(() => {
     if (selectedElementIds.length === 0) return;
-    updateActiveElements((elements) => elements.filter(el => !selectedElementIds.includes(el.id)));
+    updateActiveElements((elements) => dissolveSmallGroups(elements.filter(el => !selectedElementIds.includes(el.id))));
     setSelectedElementIds([]);
   }, [selectedElementIds, updateActiveElements]);
 
@@ -522,8 +728,8 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     
     if (currentIndex === -1) return;
     
-    // Calculate new index
-    const newIndex = direction === 'up' ? currentIndex - 1 : currentIndex + 1;
+    // Later in saved order is drawn on top: 'up' (bring forward) moves one step later
+    const newIndex = direction === 'up' ? currentIndex + 1 : currentIndex - 1;
     
     // Check bounds
     if (newIndex < 0 || newIndex >= currentElements.length) return;
@@ -555,8 +761,13 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
       return;
     }
 
-    updateActiveElements(() => updatedElements);
+    // Typing in one Properties field is one undo step
+    updateActiveElements(() => updatedElements, mergeKeyFor(`elements:${selectedElementIds.join(',')}`, updates));
   }, [selectedElementIds, activeElements, updateActiveElements]);
+
+  const handleTemplateFieldsUpdate = useCallback((updates: Partial<PdfTemplate>) => {
+    updateTemplate((prev) => ({ ...prev, ...updates }), true, mergeKeyFor('template', updates));
+  }, [updateTemplate]);
 
   // Copy/Paste/Duplicate handlers
   const handleCopy = useCallback(() => {
@@ -566,8 +777,10 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     }
   }, [activeElements, selectedElementIds, copy]);
 
+  // Copies form their own new group, never the original's (48E)
   const handlePaste = useCallback(() => {
-    const pastedElements = paste();
+    const pasted = paste();
+    const pastedElements = pasted ? regroupCopies(pasted) : null;
     if (pastedElements && pastedElements.length > 0) {
       updateActiveElements((elements) => [...elements, ...pastedElements]);
       setSelectedElementIds(pastedElements.map(el => el.id));
@@ -576,7 +789,8 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
 
   const handleDuplicate = useCallback(() => {
     const selectedElements = activeElements.filter(el => selectedElementIds.includes(el.id));
-    const duplicated = duplicate(selectedElements);
+    const copies = duplicate(selectedElements);
+    const duplicated = copies ? regroupCopies(copies) : null;
     if (duplicated && duplicated.length > 0) {
       updateActiveElements((elements) => [...elements, ...duplicated]);
       setSelectedElementIds(duplicated.map(el => el.id));
@@ -588,13 +802,22 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger shortcuts when typing in inputs
-      if (isInputFocusedRef.current) return;
+      // Nothing to edit until the template has loaded
+      if (!isReady) return;
+      // Don't trigger shortcuts when typing in ANY field (name, Properties panel,
+      // Data Source browser, ...): the field's own undo/copy/paste/select-all work.
+      if (isTypingInField()) return;
 
       const isCtrl = e.ctrlKey || e.metaKey;
 
+      // Group / Ungroup (Shift makes the key 'G')
+      if (isCtrl && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) handleUngroup();
+        else handleGroup();
+      }
       // Undo/Redo
-      if (isCtrl && e.key === 'z' && !e.shiftKey) {
+      else if (isCtrl && e.key === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
       } else if (isCtrl && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
@@ -620,12 +843,20 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
       else if (isCtrl && e.key === 'a') {
         e.preventDefault();
         setSelectedElementIds(activeElements.map(el => el.id));
+        setEnteredGroupId(null);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, undo, redo, handleCopy, handlePaste, handleDuplicate, activeElements]);
+  }, [isOpen, isReady, undo, redo, handleCopy, handlePaste, handleDuplicate, handleGroup, handleUngroup, activeElements]);
+
+  // A mouse-up always closes the current undo step (backs up the canvas's own drag/resize end).
+  useEffect(() => {
+    if (!isOpen) return;
+    window.addEventListener('mouseup', endGroup);
+    return () => window.removeEventListener('mouseup', endGroup);
+  }, [isOpen, endGroup]);
 
   const handleCounterDragStart = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -689,7 +920,12 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
       className="fixed inset-0 z-50 overflow-hidden"
       style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif', backgroundColor: '#1a1a1a' }}
     >
-      <div className="w-full h-full flex flex-col overflow-hidden" style={{ backgroundColor: '#1a1a1a' }}>
+      <div
+        className="w-full h-full flex flex-col overflow-hidden"
+        style={{ backgroundColor: '#1a1a1a' }}
+        // Not editable (no clicks, no keyboard focus) until the template has loaded
+        {...(!isReady ? { inert: '', 'aria-hidden': true } : {})}
+      >
         {/* ── Top Toolbar ── */}
         <div
           className="flex items-center flex-shrink-0 px-3 gap-1"
@@ -700,60 +936,34 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
             type="text"
             placeholder="Untitled Template"
             value={templateName}
-            onChange={(e) => updateTemplate({ ...template, name: e.target.value || '' })}
-            onFocus={() => isInputFocusedRef.current = true}
-            onBlur={() => isInputFocusedRef.current = false}
+            onChange={(e) => handleTemplateFieldsUpdate({ name: e.target.value || '' })}
             className="text-sm font-semibold bg-transparent border-none outline-none px-2 py-1 rounded flex-shrink-0 min-w-0 max-w-[180px] hover:bg-gray-100 focus:bg-gray-50 transition-colors"
             style={{ color: '#111827', fontFamily: 'inherit' }}
           />
 
+          {/* Used for: the one module that prints from this template. Not assigned = 'global'. */}
+          <label className="flex items-center gap-1 text-xs flex-shrink-0" style={{ color: '#6b7280' }}>
+            Used for
+            <select
+              value={isAssigned(template) ? template.scope : ''}
+              onChange={(e) => handleTemplateFieldsUpdate({ scope: (e.target.value || 'global') as PdfTemplateScope })}
+              className="text-xs border border-gray-300 rounded px-1 py-0.5 bg-white"
+              style={{ color: '#111827' }}
+            >
+              <option value="">— Not assigned —</option>
+              {TEMPLATE_MODULES.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </select>
+          </label>
+          {!isAssigned(template) && (
+            <span className="text-[11px] px-1.5 py-0.5 rounded flex-shrink-0 whitespace-nowrap" style={{ backgroundColor: '#fef3c7', color: '#92400e' }}>
+              Choose which module uses this template
+            </span>
+          )}
+
           {/* ── Tool groups ── */}
           <div className="flex items-center gap-0.5 flex-1 min-w-0 overflow-x-hidden justify-center">
-
-            {/* Graphics / Shape tools */}
-            <div className="flex items-center gap-0.5" style={{ borderRight: '1px solid #e5e7eb', paddingRight: 8, marginRight: 4 }}>
-              <button onClick={() => handleElementAdd('text')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Text (T)">
-                <span className="text-sm font-bold">T</span>
-              </button>
-              <button onClick={() => handleElementAdd('line')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Line">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 12h14" /></svg>
-              </button>
-              <button onClick={() => handleElementAdd('rectangle')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Rectangle">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6z" /></svg>
-              </button>
-              <button onClick={() => handleElementAdd('image')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Image">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-              </button>
-            </div>
-
-            {/* Data blocks */}
-            <div className="flex items-center gap-0.5" style={{ borderRight: '1px solid #e5e7eb', paddingRight: 8, marginRight: 4 }}>
-              <button onClick={() => handleElementAdd('equipment-table')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Equipment Table">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18M10 3v18M3 3h18v18H3z" /></svg>
-              </button>
-              <button onClick={() => handleElementAdd('documents-table')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Documents Index Table">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-              </button>
-              <button onClick={() => handleElementAdd('record-table')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Record Table">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 2v4M15 2v4M3 8h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" /></svg>
-              </button>
-              <button onClick={() => handleElementAdd('chart')} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors" style={{ color: '#374151' }} title="Add Chart">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-              </button>
-              <button
-                onClick={() => handleElementAdd({
-                  id: `text-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-                  type: 'text', x: 100, y: 100, width: 120, height: 20,
-                  fontSize: 9, align: 'center',
-                  dataSource: { type: 'text', key: 'page.counter' },
-                } as any)}
-                className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors"
-                style={{ color: '#6b7280' }}
-                title="Add Page Counter"
-              >
-                <span className="text-[10px] font-bold">1/N</span>
-              </button>
-            </div>
 
             {/* Edit actions */}
             <div className="flex items-center gap-0.5" style={{ borderRight: '1px solid #e5e7eb', paddingRight: 8, marginRight: 4 }}>
@@ -765,6 +975,12 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
               </button>
               <button onClick={handleDuplicate} disabled={selectedElementIds.length === 0} className="w-8 h-8 flex items-center justify-center rounded hover:bg-gray-100 transition-colors disabled:opacity-30 disabled:cursor-not-allowed" style={{ color: '#374151' }} title="Duplicate (Ctrl+D)">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+              <button type="button" onClick={handleGroup} disabled={!canGroup(activeElements, selectedElementIds)} className="h-8 px-1.5 flex items-center justify-center rounded text-[11px] font-medium hover:bg-gray-100 transition-colors disabled:opacity-30 disabled:cursor-not-allowed" style={{ color: '#374151' }} title="Group (Ctrl+G)">
+                Group
+              </button>
+              <button type="button" onClick={handleUngroup} disabled={!canUngroup(activeElements, selectedElementIds)} className="h-8 px-1.5 flex items-center justify-center rounded text-[11px] font-medium hover:bg-gray-100 transition-colors disabled:opacity-30 disabled:cursor-not-allowed" style={{ color: '#374151' }} title="Ungroup (Ctrl+Shift+G)">
+                Ungroup
               </button>
             </div>
 
@@ -802,10 +1018,10 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
               <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
               <span>Scan</span>
             </button>
-            <Button variant="primary" size="sm" loading={saving} disabled={saving || !templateName.trim()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleSave(); }}>
+            <Button variant="primary" size="sm" loading={saving} disabled={saving || !isReady || !templateName.trim()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleSave(); }}>
               Save
             </Button>
-            <button type="button" onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded text-xl leading-none hover:bg-gray-100 transition-colors" style={{ color: '#6b7280' }} title="Close">
+            <button type="button" onClick={handleClose} className="w-8 h-8 flex items-center justify-center rounded text-xl leading-none hover:bg-gray-100 transition-colors" style={{ color: '#6b7280' }} title="Close">
               ×
             </button>
           </div>
@@ -846,65 +1062,9 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
             )}
 
             {!leftSidebarCollapsed && (<>
-              {/* ── Toolbox ── */}
-              <div className="p-3 flex-shrink-0" style={{ borderBottom: '1px solid #e5e7eb' }}>
-                <p className="text-[10px] font-semibold uppercase tracking-widest mb-2" style={{ color: '#6b7280' }}>Graphics / Text</p>
-                <div className="grid grid-cols-4 gap-1 mb-3">
-                  <button onClick={() => handleElementAdd('text')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Text">
-                    <span className="text-sm font-bold leading-none">T</span>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Text</span>
-                  </button>
-                  <button onClick={() => handleElementAdd('line')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Line">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 12h14" /></svg>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Line</span>
-                  </button>
-                  <button onClick={() => handleElementAdd('rectangle')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Rectangle">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6z" /></svg>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Rect</span>
-                  </button>
-                  <button onClick={() => handleElementAdd('image')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Image">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Image</span>
-                  </button>
-                </div>
-                <p className="text-[10px] font-semibold uppercase tracking-widest mb-2" style={{ color: '#6b7280' }}>Data Blocks</p>
-                <div className="grid grid-cols-4 gap-1">
-                  <button onClick={() => handleElementAdd('equipment-table')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Equipment Table">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18M10 3v18M3 3h18v18H3z" /></svg>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Equip.</span>
-                  </button>
-                  <button onClick={() => handleElementAdd('documents-table')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Documents Index">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Docs</span>
-                  </button>
-                  <button onClick={() => handleElementAdd('record-table')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Record Table">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 2v4M15 2v4M3 8h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" /></svg>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Record</span>
-                  </button>
-                  <button onClick={() => handleElementAdd('chart')} className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors" style={{ backgroundColor: '#f3f4f6', color: '#374151' }} title="Add Chart">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Chart</span>
-                  </button>
-                  <button
-                    onClick={() => handleElementAdd({
-                      id: `text-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-                      type: 'text', x: 100, y: 100, width: 120, height: 20,
-                      fontSize: 9, align: 'center',
-                      dataSource: { type: 'text', key: 'page.counter' },
-                    } as any)}
-                    className="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded hover:bg-gray-100 transition-colors"
-                    style={{ backgroundColor: '#f3f4f6', color: '#374151' }}
-                    title="Add Page Counter"
-                  >
-                    <span className="text-xs font-bold leading-none" style={{ color: '#6b7280' }}>1/N</span>
-                    <span className="text-[9px]" style={{ color: '#6b7280' }}>Pages</span>
-                  </button>
-                </div>
-              </div>
-
               {/* ── Tab bar ── */}
               <div className="flex flex-shrink-0" style={{ borderBottom: '1px solid #e5e7eb' }}>
-                {(['pages', 'sections', 'layers'] as const).map((tab) => (
+                {(['add', 'layers', 'pages'] as const).map((tab) => (
                   <button
                     key={tab}
                     type="button"
@@ -957,15 +1117,9 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
                   </div>
                 )}
 
-                {/* Sections */}
-                {activeLeftSidebarTab === 'sections' && (
-                  <SectionPanel
-                    selectedSectionId={selectedSectionId}
-                    onSectionSelect={setSelectedSectionId}
-                    onComponentAdd={handleElementAdd}
-                    currentElements={activeElements}
-                    className="w-full flex flex-col"
-                  />
+                {/* Add — the one place elements are added from */}
+                {activeLeftSidebarTab === 'add' && (
+                  <AddElementPanel onAdd={handleAddFromPanel} />
                 )}
 
                 {/* Layers */}
@@ -973,55 +1127,193 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
                   <div>
                     <p className="text-[11px] font-semibold mb-2" style={{ color: '#6b7280' }}>Layers ({activeElements.length})</p>
                     {activeElements.length === 0 ? (
-                      <p className="text-[11px]" style={{ color: '#9ca3af' }}>No elements yet. Add from the toolbox above.</p>
-                    ) : (
+                      <p className="text-[11px]" style={{ color: '#9ca3af' }}>No elements yet. Add from the Add tab.</p>
+                    ) : (<>
+                      <input
+                        type="search"
+                        value={layerFilter}
+                        onChange={(e) => setLayerFilter(e.target.value)}
+                        placeholder="Search layers…"
+                        aria-label="Search layers"
+                        className="w-full text-[11px] px-2 py-1 rounded mb-2 outline-none focus:ring-1"
+                        style={{ border: '1px solid #d1d5db', color: '#111827', backgroundColor: '#ffffff' }}
+                      />
                       <div ref={layersScrollRef} className="space-y-0.5">
-                        {activeElements.map((element, index) => {
-                          const isSel = selectedElementIds.includes(element.id);
-                          return (
-                            <div
-                              key={element.id}
-                              data-element-id={element.id}
-                              className="flex items-center rounded overflow-hidden"
-                              style={{ backgroundColor: isSel ? '#1b4f8a' : 'transparent' }}
-                            >
-                              {/* Reorder */}
-                              <div className="flex flex-col gap-0.5 px-0.5 py-0.5 flex-shrink-0">
-                                <button type="button" onClick={(e) => { e.stopPropagation(); handleElementReorder(element.id, 'up'); }} disabled={index === 0} className="w-4 h-4 flex items-center justify-center rounded text-[10px] hover:bg-gray-100 transition-colors disabled:opacity-20 disabled:cursor-not-allowed" style={{ color: '#6b7280' }} title="Bring forward">↑</button>
-                                <button type="button" onClick={(e) => { e.stopPropagation(); handleElementReorder(element.id, 'down'); }} disabled={index === activeElements.length - 1} className="w-4 h-4 flex items-center justify-center rounded text-[10px] hover:bg-gray-100 transition-colors disabled:opacity-20 disabled:cursor-not-allowed" style={{ color: '#6b7280' }} title="Send backward">↓</button>
-                              </div>
-                              {/* Index */}
-                              <span className="text-[10px] font-medium min-w-[14px] text-center flex-shrink-0" style={{ color: '#9ca3af' }}>{index + 1}</span>
-                              {/* Icon + name */}
-                              <button
-                                onClick={(e) => handleLayerClick(element.id, e.shiftKey, e.ctrlKey || e.metaKey)}
-                                className="flex-1 text-left px-1.5 py-1.5 text-[11px] flex items-center gap-1.5 min-w-0 hover:bg-blue-50 transition-colors"
-                                style={{ color: isSel ? '#fff' : '#374151' }}
+                        {(() => {
+                          // A filter shows a partial list: hide reordering so the order cannot change from it
+                          const filter = layerFilter.trim().toLowerCase();
+                          const matches = (name: string) => !filter || name.toLowerCase().includes(filter);
+
+                          const renderRow = (element: PdfElement, index: number, inGroup: boolean) => {
+                            const displayName = layerDisplayName(element);
+                            const isSel = selectedElementIds.includes(element.id);
+                            const isRenaming = renamingLayerId === element.id;
+                            return (
+                              <div
+                                key={element.id}
+                                data-element-id={element.id}
+                                className="flex items-center rounded overflow-hidden"
+                                style={{ backgroundColor: isSel ? '#1b4f8a' : 'transparent', ...(inGroup ? { marginLeft: 14 } : {}) }}
                               >
-                                <span className="flex-shrink-0 flex justify-center" style={{ color: isSel ? '#9ec8ff' : '#6b7280', width: 14 }}>
-                                  {element.type === 'text' ? (
-                                    <span className="text-[11px] font-bold">T</span>
-                                  ) : element.type === 'line' ? (
-                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 12h14" /></svg>
-                                  ) : element.type === 'rectangle' ? (
-                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1" strokeWidth={2} /></svg>
-                                  ) : element.type === 'image' ? (
-                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14M6 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                                  ) : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'treb-table' || element.type === 'record-table' ? (
-                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18M10 3v18M3 3h18v18H3z" /></svg>
-                                  ) : element.type === 'chart' ? (
-                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+                                {/* Reorder (hidden while a filter is set) */}
+                                {!filter && <div className="flex flex-col gap-0.5 px-0.5 py-0.5 flex-shrink-0">
+                                  <button type="button" onClick={(e) => { e.stopPropagation(); handleElementReorder(element.id, 'up'); }} disabled={index === activeElements.length - 1} className="w-4 h-4 flex items-center justify-center rounded text-[10px] hover:bg-gray-100 transition-colors disabled:opacity-20 disabled:cursor-not-allowed" style={{ color: '#6b7280' }} title="Bring forward">↑</button>
+                                  <button type="button" onClick={(e) => { e.stopPropagation(); handleElementReorder(element.id, 'down'); }} disabled={index === 0} className="w-4 h-4 flex items-center justify-center rounded text-[10px] hover:bg-gray-100 transition-colors disabled:opacity-20 disabled:cursor-not-allowed" style={{ color: '#6b7280' }} title="Send backward">↓</button>
+                                </div>}
+                                {/* Index, counted from the top: the top-most element is 1 */}
+                                <span className="text-[10px] font-medium min-w-[14px] text-center flex-shrink-0" style={{ color: '#9ca3af' }}>{activeElements.length - index}</span>
+                                {/* Rename (double-click the name): Enter or blur saves, Escape cancels */}
+                                {isRenaming ? (
+                                  <input
+                                    type="text"
+                                    autoFocus
+                                    value={renameDraft}
+                                    aria-label="Layer name"
+                                    onChange={(e) => setRenameDraft(e.target.value)}
+                                    onFocus={(e) => e.target.select()}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        e.currentTarget.blur();
+                                      } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        renameCancelledRef.current = true;
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      if (!renameCancelledRef.current) handleLayerRename(element.id, renameDraft);
+                                      renameCancelledRef.current = false;
+                                      setRenamingLayerId(null);
+                                    }}
+                                    className="flex-1 min-w-0 mx-1 my-0.5 px-1 py-1 text-[11px] rounded outline-none"
+                                    style={{ border: '1px solid #4688d7', color: '#111827', backgroundColor: '#ffffff' }}
+                                  />
+                                ) : (
+                                <button
+                                  onClick={(e) => handleLayerClick(element.id, e.shiftKey, e.ctrlKey || e.metaKey)}
+                                  onDoubleClick={() => {
+                                    renameCancelledRef.current = false;
+                                    setRenameDraft(displayName);
+                                    setRenamingLayerId(element.id);
+                                  }}
+                                  title="Double-click to rename"
+                                  className="flex-1 text-left px-1.5 py-1.5 text-[11px] flex items-center gap-1.5 min-w-0 hover:bg-blue-50 transition-colors"
+                                  style={{ color: isSel ? '#fff' : '#374151' }}
+                                >
+                                  <span className="flex-shrink-0 flex justify-center" style={{ color: isSel ? '#9ec8ff' : '#6b7280', width: 14 }}>
+                                    {element.type === 'text' ? (
+                                      <span className="text-[11px] font-bold">T</span>
+                                    ) : element.type === 'line' ? (
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 12h14" /></svg>
+                                    ) : element.type === 'rectangle' ? (
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1" strokeWidth={2} /></svg>
+                                    ) : element.type === 'image' ? (
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14M6 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+                                    ) : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'treb-table' || element.type === 'record-table' || element.type === 'standards-table' ? (
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18M10 3v18M3 3h18v18H3z" /></svg>
+                                    ) : element.type === 'chart' ? (
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+                                    ) : (
+                                      <span>•</span>
+                                    )}
+                                  </span>
+                                  <span className="font-medium truncate">{displayName}</span>
+                                </button>
+                                )}
+                              </div>
+                            );
+                          };
+
+                          // Rows run top-most first (reverse saved order; later is drawn on top).
+                          // A group shows once, as a folder where its top-most member is, members under it top-most first.
+                          const shownGroups = new Set<string>();
+                          const topDown = activeElements.map((el, i) => ({ el, i })).reverse();
+                          return topDown.map(({ el: element, i: index }) => {
+                            const groupId = element.groupId;
+                            if (!groupId) return matches(layerDisplayName(element)) ? renderRow(element, index, false) : null;
+                            if (shownGroups.has(groupId)) return null;
+                            shownGroups.add(groupId);
+                            const members = topDown.filter(({ el }) => el.groupId === groupId);
+                            const groupName = element.groupName || 'Group';
+                            // A group whose name matches shows with all its members
+                            const shown = matches(groupName) ? members : members.filter(({ el }) => matches(layerDisplayName(el)));
+                            if (shown.length === 0) return null;
+                            const collapsed = collapsedGroupIds.has(groupId);
+                            const groupSelected = members.every(({ el }) => selectedElementIds.includes(el.id));
+                            const isRenamingGroup = renamingGroupId === groupId;
+                            return (
+                              <div key={`group-${groupId}`} data-group-id={groupId} className="space-y-0.5">
+                                <div className="flex items-center rounded overflow-hidden" style={{ backgroundColor: groupSelected ? '#1b4f8a' : 'transparent' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCollapsedGroupIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(groupId)) next.delete(groupId);
+                                      else next.add(groupId);
+                                      return next;
+                                    })}
+                                    aria-label={collapsed ? 'Expand group' : 'Collapse group'}
+                                    aria-expanded={!collapsed}
+                                    className="w-5 h-6 flex items-center justify-center flex-shrink-0 text-[10px] rounded hover:bg-gray-100 transition-colors"
+                                    style={{ color: groupSelected ? '#9ec8ff' : '#6b7280' }}
+                                  >
+                                    {collapsed ? '▸' : '▾'}
+                                  </button>
+                                  {/* Rename (double-click the folder): Enter or blur saves, Escape cancels, blank keeps the name */}
+                                  {isRenamingGroup ? (
+                                    <input
+                                      type="text"
+                                      autoFocus
+                                      value={renameDraft}
+                                      aria-label="Group name"
+                                      onChange={(e) => setRenameDraft(e.target.value)}
+                                      onFocus={(e) => e.target.select()}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          e.currentTarget.blur();
+                                        } else if (e.key === 'Escape') {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          renameCancelledRef.current = true;
+                                          e.currentTarget.blur();
+                                        }
+                                      }}
+                                      onBlur={() => {
+                                        if (!renameCancelledRef.current) handleGroupRename(groupId, renameDraft);
+                                        renameCancelledRef.current = false;
+                                        setRenamingGroupId(null);
+                                      }}
+                                      className="flex-1 min-w-0 mx-1 my-0.5 px-1 py-1 text-[11px] rounded outline-none"
+                                      style={{ border: '1px solid #4688d7', color: '#111827', backgroundColor: '#ffffff' }}
+                                    />
                                   ) : (
-                                    <span>•</span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleGroupRowClick(groupId, e.ctrlKey || e.metaKey)}
+                                      onDoubleClick={() => {
+                                        renameCancelledRef.current = false;
+                                        setRenameDraft(groupName);
+                                        setRenamingGroupId(groupId);
+                                      }}
+                                      title="Double-click to rename"
+                                      className="flex-1 text-left px-1 py-1.5 text-[11px] flex items-center gap-1.5 min-w-0 hover:bg-blue-50 transition-colors"
+                                      style={{ color: groupSelected ? '#fff' : '#374151' }}
+                                    >
+                                      <span className="flex-shrink-0" aria-hidden="true">📁</span>
+                                      <span className="font-semibold truncate">{groupName}</span>
+                                    </button>
                                   )}
-                                </span>
-                                <span className="font-medium truncate">{getElementLabel(element).replace(/^[^\s]+\s/, '')}</span>
-                              </button>
-                            </div>
-                          );
-                        })}
+                                </div>
+                                {!collapsed && shown.map(({ el, i }) => renderRow(el, i, true))}
+                              </div>
+                            );
+                          });
+                        })()}
                       </div>
-                    )}
+                    </>)}
                   </div>
                 )}
               </div>
@@ -1042,10 +1334,15 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
               selectedElementIds={selectedElementIds}
               zoom={zoom}
               onElementSelect={handleElementSelect}
+              enteredGroupId={enteredGroupId}
+              onSelectionChange={handleCanvasSelectionChange}
               onElementMove={handleElementMove}
               onElementsMove={handleElementsMove}
               onElementResize={handleElementResize}
               onElementDelete={handleElementDelete}
+              onSelectedElementsDelete={handleSelectedElementsDelete}
+              onInteractionStart={beginGroup}
+              onInteractionEnd={endGroup}
               onZoomChange={(newZoom) => setZoom(Math.min(3, Math.max(0.25, newZoom)))}
             />
 
@@ -1124,7 +1421,7 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
                   template={template}
                   page={activePage}
                   onUpdate={handleElementUpdate}
-                  onTemplateUpdate={(updates) => updateTemplate({ ...template, ...updates })}
+                  onTemplateUpdate={handleTemplateFieldsUpdate}
                   onPageUpdate={(updates) => updateActivePage(updates)}
                   onDelete={handleSelectedElementsDelete}
                 />
@@ -1133,6 +1430,29 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
           </div>
         </div>
       </div>
+
+      {/* Loading / load-failed cover: nothing can be edited or saved underneath */}
+      {!isReady && (
+        <div
+          className="absolute inset-0 flex items-center justify-center"
+          style={{ zIndex: 60, backgroundColor: 'rgba(26,26,26,0.85)' }}
+        >
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4 px-6 py-6 text-center">
+            {loadState === 'loading' ? (
+              <p role="status" className="text-sm font-medium text-gray-700">Loading template…</p>
+            ) : (
+              <div role="alert">
+                <p className="text-base font-semibold text-red-700 mb-2">This template could not be loaded.</p>
+                <p className="text-sm text-gray-700 mb-2 break-words">{loadError}</p>
+                <p className="text-sm text-gray-600">Nothing can be edited or saved. Close and try again.</p>
+              </div>
+            )}
+            <div className="mt-5 flex justify-center">
+              <Button variant="secondary" size="sm" onClick={onClose}>Close</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
 
     {/* Save Success Modal */}

@@ -6,7 +6,8 @@
  *   1. parse, reporting syntax errors with line and column
  *   2. resolve every identifier per §4
  *   3. check arity for every call
- *   4. enforce context restrictions (col_* and SUMMARY_* are summary-only)
+ *   4. enforce context restrictions (col_* is summary-only; SUMMARY_* is too,
+ *      except a field built only from typed data — Phase 49G)
  *   5. enforce every collision rule of §4
  *   6. validate each ENV_* round index against roundCount
  *   7. topologically sort the custom-function call graph; reject cycles
@@ -29,6 +30,17 @@ import {
 } from './builtins';
 import { FormulaSyntaxError } from './errors';
 import { parseExpression, parseFunctionDefinition } from './parser';
+import {
+  columnTextFunctionArity,
+  columnTextFunctionExample,
+  DIR_NAME_WITHOUT_DIRECTIONS,
+  isColumnTextFunction,
+  isTextFunction,
+  isTextPlaceholderName,
+  REMARK_WITHOUT_DIRECTIONS,
+  textFunctionArity,
+  textOnlyMessage,
+} from './textFunctions';
 
 /**
  * ADR-017 D4 added 'block' as a THIRD context. Every context check below is
@@ -70,6 +82,37 @@ export interface TemplateShape {
    * inert for every template authored before ADR-017.
    */
   blockColumns?: string[];
+  /**
+   * Phase 49D: ids of the template's CHECKBOX record inputs, without the
+   * `REC_` prefix, e.g. ['INSP1', 'REV']. `REC_<id>` is valid only for these.
+   * Absent for every template authored before 49D, which simply has none.
+   */
+  recordCheckboxIds?: string[];
+  /**
+   * Phase 49F: the template's direction ids, without the `DIR_IS_` prefix,
+   * e.g. ['T', 'C']. `DIR_IS_<id>` is valid only for these. Absent for every
+   * template authored before 49F, which simply has none.
+   */
+  directionIds?: string[];
+  /**
+   * Phase 49G2: the template's direction input ids, without the `DIR_IN_`
+   * prefix, e.g. ['Z1', 'Z2', 'Z3']. `DIR_IN_<ID>` is valid only for these.
+   * Absent for every template authored before 49G2, which simply has none.
+   */
+  directionInputIds?: string[];
+  /**
+   * Phase 49G: ids (no `SUMMARY_` prefix) of the summary fields a COLUMN
+   * formula may read — those built only from typed data, as computed by
+   * `rowVisibleSummaryIds` in services/. Absent, every `SUMMARY_` in a column
+   * formula is refused exactly as before 49G.
+   */
+  rowSummaryIds?: string[];
+  /**
+   * Phase 49G: for a summary field NOT in `rowSummaryIds`, why not, phrased to
+   * follow its name (`reads formula column S_Q1`). Only used to explain the
+   * refusal; absent, a general reason is given.
+   */
+  rowSummaryReasons?: Record<string, string>;
 }
 
 export interface ExpressionValidationResult {
@@ -78,7 +121,10 @@ export interface ExpressionValidationResult {
   ast?: ExpressionNode;
 }
 
-const ENV_PATTERN = /^ENV_(TEMP|RH)_R(\d+)$/;
+// Phase 49E: temperature only. ENV_RH_R{n} is retired (RH is no longer
+// recorded) and gets its own message below rather than the generic one.
+const ENV_PATTERN = /^ENV_(TEMP)_R(\d+)$/;
+const RETIRED_ENV_RH_PATTERN = /^ENV_RH_R\d+$/;
 
 /** How to name the current context in an error message. */
 function contextNoun(context: FormulaContextKind): string {
@@ -150,14 +196,40 @@ export const RETIRED_STANDARD_VARIABLES: Record<string, string> = {
  */
 export const REPORT_VARIABLES = ['REPORT_TO_N'];
 
+/**
+ * Every valid `UUC_*` name (Phase 49B). Record-scoped exactly like
+ * `REPORT_VARIABLES`: the unit under calibration is one item per record, so
+ * every row and every summary field sees the same value.
+ *
+ * `UUC_RES` is the item's resolution in its own unit; `UUC_TO_N` converts that
+ * unit to newtons, pairing with `STD_TO_N` and `REPORT_TO_N`. Both come from
+ * the Job item, never from the template.
+ */
+export const UUC_VARIABLES = ['UUC_RES', 'UUC_TO_N'];
+
 /** The reserved section prefixes an author may not shadow (§4). */
 function isReservedPrefix(name: string): boolean {
   return (
     name.startsWith('ENV_') ||
     name.startsWith('SUMMARY_') ||
     name.startsWith('STD_') ||
-    name.startsWith('REPORT_')
+    name.startsWith('REPORT_') ||
+    name.startsWith('UUC_') ||
+    name.startsWith('REC_') ||
+    name.startsWith('DIR_')
   );
+}
+
+/**
+ * The reserved-prefix message for a custom function name or parameter. The
+ * four original prefixes keep their established wording; `UUC_` (Phase 49B)
+ * gets its own sentence rather than a message that would not mention it.
+ */
+function reservedPrefixMessage(subject: string, name: string): string {
+  if (name.startsWith('UUC_')) return `${subject} cannot begin with 'UUC_'.`;
+  if (name.startsWith('REC_')) return `${subject} cannot begin with 'REC_'.`;
+  if (name.startsWith('DIR_')) return `${subject} cannot begin with 'DIR_'.`;
+  return `${subject} cannot begin with 'ENV_', 'SUMMARY_', 'STD_' or 'REPORT_'.`;
 }
 
 // ── Suggestions ─────────────────────────────────────────────────────────────
@@ -202,6 +274,12 @@ interface ResolutionOptions {
   params?: string[];
   /** Custom function being validated, so self-reference is reported as a cycle not an unknown. */
   ownName?: string;
+  /**
+   * Phase 50D2 — the text-placeholder flag on the Verify side: true only while
+   * checking one `{…}` of a report TEXT block (block context). FIXED, NUMTEXT,
+   * DECIMALS, DIR_NAME, DIR_UNIT and UUC_UNIT are accepted only then.
+   */
+  textPlaceholder?: boolean;
 }
 
 function functionSignatures(template: TemplateShape): Map<string, CustomFunctionSignature> {
@@ -213,7 +291,7 @@ function functionSignatures(template: TemplateShape): Map<string, CustomFunction
  */
 function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  const { context, template, params } = options;
+  const { context, template, params, textPlaceholder } = options;
   const signatures = functionSignatures(template);
   const insideFunctionBody = params !== undefined;
 
@@ -284,6 +362,66 @@ function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): Val
         return;
       }
 
+      // Phase 50D3B: POINTS_WHERE and CROSSOVER_POINT are report text only and
+      // take two bare column names, like a column aggregate. In a text
+      // placeholder the names are marked handled (they are names, not values),
+      // then the count, the shape and each name are checked. Anywhere else they
+      // are refused by name unless the template declares a custom function of
+      // that name, exactly as FIXED below.
+      if (isColumnTextFunction(callee)) {
+        if (textPlaceholder) {
+          for (const arg of node.args) {
+            if (arg.type === 'Identifier') namesHandledAsAggregateArguments.add(arg);
+          }
+          const arity = columnTextFunctionArity(callee);
+          if (node.args.length !== arity) {
+            issues.push({ message: `${callee} expects ${arity} arguments, got ${node.args.length}.`, ...position });
+            return;
+          }
+          if (node.args.some((arg) => arg.type !== 'Identifier')) {
+            const [first, second] = columnTextFunctionExample(callee);
+            issues.push({
+              message: `The arguments to ${callee} must be plain column names, not expressions. Write ${callee}(${first}, ${second}), not ${callee}(${first} * 2, ${second}).`,
+              ...position,
+            });
+            return;
+          }
+          for (const arg of node.args) {
+            if (arg.type === 'Identifier' && !template.columns.includes(arg.name)) {
+              issues.push({
+                message: `'${arg.name}' is not a column in this template.${suggest(arg.name, template.columns)}`,
+                line: arg.position.line,
+                column: arg.position.column,
+              });
+            }
+          }
+          return;
+        }
+        if (!signatures.has(callee)) {
+          issues.push({ message: textOnlyMessage(callee), ...position });
+          return;
+        }
+      }
+
+      // Phase 50D2: FIXED, NUMTEXT and DECIMALS are report text only
+      // (textFunctions.ts). In a text placeholder their arity is checked like
+      // a builtin's; anywhere else they are refused by name, unless the
+      // template declares a custom function of that name, which is then
+      // checked below exactly as before this phase.
+      if (isTextFunction(callee)) {
+        if (textPlaceholder) {
+          const arity = textFunctionArity(callee);
+          if (node.args.length !== arity) {
+            issues.push({ message: `${callee} expects ${arity} argument(s), got ${node.args.length}.`, ...position });
+          }
+          return;
+        }
+        if (!signatures.has(callee)) {
+          issues.push({ message: textOnlyMessage(callee), ...position });
+          return;
+        }
+      }
+
       const signature = signatures.get(callee);
       if (!signature) {
         const known = [...Object.keys(BUILTIN_FUNCTIONS), ...signatures.keys()];
@@ -321,11 +459,34 @@ function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): Val
       return;
     }
 
+    // Phase 50D2: DIR_NAME, DIR_UNIT and UUC_UNIT come from the caller only
+    // while a report text block is filled (textFunctions.ts). Ahead of UUC_
+    // and DIR_ below, which would refuse them as an unknown unit-under-
+    // calibration or direction value. DIR_NAME also needs directions, and so
+    // does REMARK (Phase 50D3: a direction's free remark).
+    if (isTextPlaceholderName(name)) {
+      if (!textPlaceholder) {
+        issues.push({ message: textOnlyMessage(name), ...position });
+      } else if (name === 'DIR_NAME' && (template.directionIds ?? []).length === 0) {
+        issues.push({ message: DIR_NAME_WITHOUT_DIRECTIONS, ...position });
+      } else if (name === 'REMARK' && (template.directionIds ?? []).length === 0) {
+        issues.push({ message: REMARK_WITHOUT_DIRECTIONS, ...position });
+      }
+      return;
+    }
+
     if (name.startsWith('ENV_')) {
+      if (RETIRED_ENV_RH_PATTERN.test(name)) {
+        issues.push({
+          message: `'${name}' is no longer available: relative humidity is not recorded. Use ENV_TEMP_R{n}.`,
+          ...position,
+        });
+        return;
+      }
       const match = ENV_PATTERN.exec(name);
       if (!match) {
         issues.push({
-          message: `'${name}' is not a valid environment value. Use ENV_TEMP_R{n} or ENV_RH_R{n}.`,
+          message: `'${name}' is not a valid environment value. Use ENV_TEMP_R{n}.`,
           ...position,
         });
         return;
@@ -347,6 +508,75 @@ function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): Val
       if (!REPORT_VARIABLES.includes(name)) {
         issues.push({
           message: `'${name}' is not a valid report value.${suggest(name, REPORT_VARIABLES)}`,
+          ...position,
+        });
+      }
+      return;
+    }
+
+    // UUC_* is record-scoped like REPORT_*: the unit under calibration's own
+    // resolution and unit, from the Job item (Phase 49B). Valid in every
+    // context for the same reason.
+    if (name.startsWith('UUC_')) {
+      if (!UUC_VARIABLES.includes(name)) {
+        issues.push({
+          message: `'${name}' is not a valid unit-under-calibration value.${suggest(name, UUC_VARIABLES)}`,
+          ...position,
+        });
+      }
+      return;
+    }
+
+    // REC_* (Phase 49D) is a record-input checkbox: 1 ticked, 0 not. Record-
+    // scoped like UUC_*, so valid in every context. Only a CHECKBOX the
+    // template defines may be named; a text field is not a formula value.
+    if (name.startsWith('REC_')) {
+      const id = name.slice('REC_'.length);
+      const checkboxIds = template.recordCheckboxIds ?? [];
+      if (!checkboxIds.includes(id)) {
+        issues.push({
+          message: `'${name}' is not a record-input checkbox in this template.${suggest(
+            name,
+            checkboxIds.map((checkboxId) => `REC_${checkboxId}`),
+          )}`,
+          ...position,
+        });
+      }
+      return;
+    }
+
+    // DIR_* (Phase 49F): the whole prefix is reserved, and the only value in it
+    // is DIR_IS_<ID> — 1 while direction <ID> is being evaluated, 0 for every
+    // other direction. The template is evaluated once per direction, so this
+    // is one value per evaluation, like REC_*, and valid in every context.
+    //
+    // Phase 49G2: and DIR_IN_<ID>, the number typed into direction input <ID>
+    // for the direction being evaluated — also one value per evaluation, so
+    // valid in every context too.
+    if (name.startsWith('DIR_IN_')) {
+      const inputIds = template.directionInputIds ?? [];
+      if (!inputIds.includes(name.slice('DIR_IN_'.length))) {
+        issues.push({
+          message: `'${name}' is not a direction input in this template.${suggest(
+            name,
+            inputIds.map((inputId) => `DIR_IN_${inputId}`),
+          )}`,
+          ...position,
+        });
+      }
+      return;
+    }
+    if (name.startsWith('DIR_')) {
+      const ids = template.directionIds ?? [];
+      const candidates = ids.map((directionId) => `DIR_IS_${directionId}`);
+      if (!name.startsWith('DIR_IS_')) {
+        issues.push({
+          message: `'${name}' is not a valid direction value. Write DIR_IS_ followed by a direction id.${suggest(name, candidates)}`,
+          ...position,
+        });
+      } else if (!ids.includes(name.slice('DIR_IS_'.length))) {
+        issues.push({
+          message: `'${name}' is not a direction in this template.${suggest(name, candidates)}`,
           ...position,
         });
       }
@@ -407,17 +637,33 @@ function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): Val
     }
 
     if (name.startsWith('SUMMARY_')) {
-      // ADR-017 D4: a block sees SUMMARY_*. ADR-010's hard invariant — a ROW
-      // formula may never reference a summary field, because summary fields
-      // depend on all rows — is untouched, and is what this `=== 'row'` states.
+      const id = name.slice('SUMMARY_'.length);
+      // ADR-017 D4: a block sees SUMMARY_*. ADR-010's invariant — a ROW formula
+      // may not read a summary field that depends on the rows — is what this
+      // `=== 'row'` states. Phase 49G narrowed it: a field built only from
+      // typed data (`rowSummaryIds`) is computed before the rows, so it cannot
+      // depend on a column formula and is allowed. Without `rowSummaryIds`
+      // every field is refused, with the wording used before 49G.
       if (context === 'row') {
+        const rowIds = template.rowSummaryIds;
+        if (rowIds?.includes(id)) return;
+        if (rowIds && !template.summaryFieldIds.includes(id)) {
+          issues.push({
+            message: `'${name}' is not a summary field in this template.${suggest(id, rowIds)}`,
+            ...position,
+          });
+          return;
+        }
+        const refusal = 'Summary fields can only be used in other summary fields and report blocks, not in column formulas.';
+        const reason = template.rowSummaryReasons?.[id] ?? 'is not built only from typed columns';
         issues.push({
-          message: 'Summary fields can only be used in other summary fields and report blocks, not in column formulas.',
+          message: rowIds
+            ? `${refusal} ${name} ${reason}, so it can't be used in a column formula. Only a summary built from typed columns can.`
+            : refusal,
           ...position,
         });
         return;
       }
-      const id = name.slice('SUMMARY_'.length);
       if (!template.summaryFieldIds.includes(id)) {
         issues.push({
           message: `'${name}' is not a summary field in this template.${suggest(
@@ -439,9 +685,11 @@ function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): Val
 
     // A plain column reference.
     if (!template.columns.includes(name)) {
+      // Phase 49G: a column formula is offered only the summary fields it may read.
+      const offeredSummaryIds = context !== 'row' ? template.summaryFieldIds : (template.rowSummaryIds ?? []);
       const known = [
         ...template.columns,
-        ...(context !== 'row' ? template.summaryFieldIds.map((id) => `SUMMARY_${id}`) : []),
+        ...offeredSummaryIds.map((id) => `SUMMARY_${id}`),
         ...(context === 'block' ? blockColumns : []),
       ];
       issues.push({
@@ -476,10 +724,13 @@ function syntaxIssue(error: unknown): ValidationIssue {
 /**
  * Validates one formula-bar expression (a formula column or a summary field).
  * Steps 1, 2, 3, 4 and 6.
+ *
+ * Phase 50D2: `textPlaceholder` marks one `{…}` of a report text block
+ * (block context), the only place the report-text names are accepted.
  */
 export function validateExpression(
   source: string,
-  options: { context: FormulaContextKind; template: TemplateShape },
+  options: { context: FormulaContextKind; template: TemplateShape; textPlaceholder?: boolean },
 ): ExpressionValidationResult {
   let ast: ExpressionNode;
   try {
@@ -488,7 +739,11 @@ export function validateExpression(
     return { issues: [syntaxIssue(error)] };
   }
   return {
-    issues: resolveExpression(ast, { context: options.context, template: options.template }),
+    issues: resolveExpression(ast, {
+      context: options.context,
+      template: options.template,
+      textPlaceholder: options.textPlaceholder,
+    }),
     ast,
   };
 }
@@ -536,7 +791,7 @@ export function validateCustomFunctions(
     } else if (template.columns.includes(name)) {
       issues.push({ message: `'${name}' is already a column in this template and cannot be reused as a function name.`, ...position });
     } else if (isReservedPrefix(name)) {
-      issues.push({ message: `A custom function name cannot begin with 'ENV_', 'SUMMARY_', 'STD_' or 'REPORT_'.`, ...position });
+      issues.push({ message: reservedPrefixMessage('A custom function name', name), ...position });
     } else if (seen.has(name)) {
       issues.push({ message: `A custom function named '${name}' is already defined.`, ...position });
     }
@@ -552,7 +807,7 @@ export function validateCustomFunctions(
       if (template.columns.includes(param)) {
         issues.push({ message: `Parameter '${param}' is already a column in this template. Choose a different name.`, ...paramPosition });
       } else if (isReservedPrefix(param)) {
-        issues.push({ message: `A parameter name cannot begin with 'ENV_', 'SUMMARY_', 'STD_' or 'REPORT_'.`, ...paramPosition });
+        issues.push({ message: reservedPrefixMessage('A parameter name', param), ...paramPosition });
       } else if (seenParams.has(param)) {
         issues.push({ message: `Parameter '${param}' is listed more than once.`, ...paramPosition });
       }

@@ -102,7 +102,15 @@ const AppContent: React.FC = () => {
           {/* Jobs */}
           <Route path="jobs" element={<JobsPage />} />
           <Route path="jobs/:jobId" element={<JobDetailPage />} />
-          <Route path="jobs/:jobId/items/:itemId/record" element={<RecordEntryPage />} />
+          {/* Recording sheet (Admin Only while the recorder is in development) */}
+          <Route
+            path="jobs/:jobId/items/:itemId/record"
+            element={
+              <AdminRoute>
+                <RecordEntryPage />
+              </AdminRoute>
+            }
+          />
 
           {/* Pending Requests */}
           <Route path="pending-jobs" element={<PendingJobsPage />} />

@@ -35,6 +35,8 @@ interface FakeSheet {
   SetRange: ReturnType<typeof vi.fn>;
   GetRange: ReturnType<typeof vi.fn>;
   ApplyStyle: ReturnType<typeof vi.fn>;
+  ApplyBorders: ReturnType<typeof vi.fn>;
+  RenameSheet: ReturnType<typeof vi.fn>;
   MergeCells: ReturnType<typeof vi.fn>;
   SetValidation: ReturnType<typeof vi.fn>;
   SetColumnWidth: ReturnType<typeof vi.fn>;
@@ -70,6 +72,8 @@ function createFakeSheet(): FakeSheet {
     SetRange: vi.fn(),
     GetRange: vi.fn(() => gridRangeValue),
     ApplyStyle: vi.fn(),
+    ApplyBorders: vi.fn(),
+    RenameSheet: vi.fn(),
     MergeCells: vi.fn(),
     SetValidation: vi.fn(),
     SetColumnWidth: vi.fn(),
@@ -88,6 +92,7 @@ function createFakeSheet(): FakeSheet {
     DeleteRows: vi.fn(),
     GetSheetID: vi.fn(() => nextFakeSheetId++),
     AddSheet: vi.fn(() => nextFakeSheetId++),
+    ActivateSheet: vi.fn(),
     ScrollTo: vi.fn(),
     __trigger: (event) => changeCallback?.(event),
   };

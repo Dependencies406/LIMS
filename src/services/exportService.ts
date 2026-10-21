@@ -170,7 +170,7 @@ export const exportJobDetailsToCSV = (job: Job): void => {
   lines.push(`Customer Contact,${job.customerContact || 'N/A'}`);
   lines.push(`PO Number,${job.poNumber?.trim() || 'N/A'}`);
   lines.push(`Assigned Staff,${job.assignedStaff || 'Unassigned'}`);
-  lines.push(`Start Date,${job.startDate || 'Not set'}`);
+  lines.push(`Received Date,${job.startDate || 'Not set'}`);
   lines.push(`Appointment Date,${job.appointmentDate || 'Not set'}`);
   lines.push(`End Date,${job.completedDate || 'Not completed'}`);
   lines.push(`Created At,${new Date(job.createdAt).toLocaleString()}`);

@@ -62,6 +62,26 @@ export const BUILTIN_FUNCTIONS: Record<string, BuiltinFunction> = {
     maxArgs: 2,
     apply: (args) => truncateToDecimals(args[0], args.length > 1 ? args[1] : 0),
   },
+  // Excel INT: rounds DOWN toward −∞, so INT(-0.3) is -1. Not TRUNC, which
+  // goes toward zero — the two differ for every negative non-integer, and the
+  // significant-figure pattern ROUND(x, 1-INT(LOG10(ABS(x)))) depends on it
+  // for any |x| < 1.
+  INT: {
+    minArgs: 1,
+    maxArgs: 1,
+    apply: ([x]) => Math.floor(x),
+  },
+  LOG10: {
+    minArgs: 1,
+    maxArgs: 1,
+    apply: ([x]) => {
+      // §3/§6: outside the domain is an error, never NaN or -Infinity.
+      if (x <= 0) {
+        throw invalidComputation('LOG10 is only defined for a number greater than 0.');
+      }
+      return Math.log10(x);
+    },
+  },
   MAX: {
     minArgs: 1,
     maxArgs: null,

@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import type { PdfElement, TextElement, LineElement, RectangleElement, ImageElement, CheckboxElement, ChartElement, EquipmentTableElement, EquipmentTableColumnDef, DocumentsTableElement, DocumentsTableColumnDef, TrebTableElement, TrainingTableElement, TrainingTableColumnDef, RecordTableElement, RecordTableOverflowMode, PdfPage } from '../types';
+import type { PdfElement, TextElement, LineElement, RectangleElement, ImageElement, CheckboxElement, ChartElement, EquipmentTableElement, EquipmentTableColumnDef, DocumentsTableElement, DocumentsTableColumnDef, TrebTableElement, TrainingTableElement, TrainingTableColumnDef, RecordTableElement, RecordTableOverflowMode, RecordTableColumnWidthMode, RecordTableColumnNumberFormat, StandardsTableElement, PdfPage } from '../types';
 import { EQUIPMENT_TABLE_DEFAULT_COLUMNS, DOCUMENTS_TABLE_DEFAULT_COLUMNS, TRAINING_TABLE_DEFAULT_COLUMNS } from '../types';
 import { DataSourceBrowser } from './DataSourceBrowser';
 import { getDataSourceDiscovery } from '../../../services/dataSourceDiscoveryService';
@@ -19,6 +19,7 @@ import {
   RECORD_TABLE_MAX_WRAP_LINES,
   evaluateRecordTableOverflowFit,
   clampRecordTableMaxWrapLines,
+  declaredRecordTableColumnWidths,
 } from '../../../services/pdf-renderers/renderRecordTable';
 import { useAuth } from '../../../contexts/AuthContext';
 
@@ -403,6 +404,30 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
     return null;
   }, [element]);
 
+  // Phase 50D1: the directions a page or element rule can name — the union, by
+  // id, of the directions of every recorder template a record table anywhere
+  // in this PDF template points at (from the list loaded above). Empty = no
+  // rule controls are shown.
+  const ruleDirections = useMemo(() => {
+    const allElements: PdfElement[] = [
+      ...((template?.pages ?? []) as PdfPage[]).flatMap((p) => p.elements ?? []),
+      ...((template?.elements ?? []) as PdfElement[]),
+    ];
+    const recorderTemplateIds: string[] = [];
+    for (const el of allElements) {
+      const id = el.type === 'record-table' ? (el as RecordTableElement).recorderTemplateId : undefined;
+      if (id && !recorderTemplateIds.includes(id)) recorderTemplateIds.push(id);
+    }
+    const byId = new Map<string, { id: string; label: string }>();
+    for (const id of recorderTemplateIds) {
+      for (const d of recorderTemplates.find((t) => t.id === id)?.directions ?? []) {
+        if (!byId.has(d.id)) byId.set(d.id, { id: d.id, label: d.label });
+      }
+    }
+    return Array.from(byId.values());
+  }, [template, recorderTemplates]);
+  const ruleDirectionLabel = (id: string) => ruleDirections.find((d) => d.id === id)?.label;
+
   // Show Page Settings when no element is selected
   if (!element) {
     const pageSizeValue = page?.pageSize || template?.pageSize || 'A4';
@@ -452,6 +477,29 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
               <option value="landscape">Landscape</option>
             </select>
           </div>
+
+          {ruleDirections.length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-2">Print this page</label>
+              <select
+                value={page?.directionRule?.directionId ?? ''}
+                onChange={(e) => {
+                  const directionId = e.target.value;
+                  onPageUpdate?.({ directionRule: directionId ? { directionId, when: 'performed' } : undefined });
+                }}
+                className="w-full px-3 py-2 text-sm border rounded-md"
+                style={{ borderColor: '#D1D5DB' }}
+              >
+                <option value="">Always</option>
+                {page?.directionRule && !ruleDirectionLabel(page.directionRule.directionId) && (
+                  <option value={page.directionRule.directionId}>{page.directionRule.directionId} (not in this template)</option>
+                )}
+                {ruleDirections.map((d) => (
+                  <option key={d.id} value={d.id}>Only when {d.label} was performed</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-2">Page Number Pattern</label>
@@ -606,9 +654,37 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
     </div>
   );
 
+  // Phase 50D1: each element type returns its own panel; "Print this element"
+  // is added once, below whichever one it returns.
+  const renderTypePanel = (): React.ReactElement | null => {
+  if (!element) return null;
+
   // Render based on element type
   if (element.type === 'text') {
     const textEl = element as TextElement;
+    // Phase 50D2B: the sentences a certificate-text element can print — the
+    // kind 'text' blocks of the recorder templates named by this PDF
+    // template's record tables (the same templates as ruleDirections), by id.
+    const certificateText = textEl.certificateText;
+    const sentenceBlocks: Array<{ id: string; text: string }> = [];
+    if (certificateText) {
+      const recorderTemplateIds: string[] = [];
+      for (const el of [
+        ...((template?.pages ?? []) as PdfPage[]).flatMap((p) => p.elements ?? []),
+        ...((template?.elements ?? []) as PdfElement[]),
+      ]) {
+        const id = el.type === 'record-table' ? (el as RecordTableElement).recorderTemplateId : undefined;
+        if (id && !recorderTemplateIds.includes(id)) recorderTemplateIds.push(id);
+      }
+      for (const id of recorderTemplateIds) {
+        const blocks = [...(recorderTemplates.find((t) => t.id === id)?.reportBlocks ?? [])].sort((a, b) => a.order - b.order);
+        for (const block of blocks) {
+          if (block.kind === 'text' && !sentenceBlocks.some((b) => b.id === block.id)) {
+            sentenceBlocks.push({ id: block.id, text: block.text ?? '' });
+          }
+        }
+      }
+    }
     return (
       <>
         <div className="p-6 space-y-4" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
@@ -667,6 +743,58 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
             </div>
           </PropertySection>
 
+          {certificateText && (
+            <PropertySection title="Certificate sentence">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Sentence</label>
+                <select
+                  value={certificateText.blockId}
+                  onChange={(e) => handleUpdate({ certificateText: { ...certificateText, blockId: e.target.value } })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+                >
+                  <option value="">— choose a sentence —</option>
+                  {certificateText.blockId && !sentenceBlocks.some((b) => b.id === certificateText.blockId) && (
+                    <option value={certificateText.blockId}>{certificateText.blockId} (not in this template)</option>
+                  )}
+                  {sentenceBlocks.map((b) => (
+                    <option key={b.id} value={b.id}>{b.id} — {b.text.slice(0, 50)}</option>
+                  ))}
+                </select>
+              </div>
+              {ruleDirections.length > 0 && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Direction</label>
+                  <select
+                    value={certificateText.directionId ?? ''}
+                    onChange={(e) => handleUpdate({
+                      certificateText: e.target.value
+                        ? { ...certificateText, directionId: e.target.value }
+                        : { blockId: certificateText.blockId },
+                    })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+                  >
+                    <option value="">All performed directions (joined with ; )</option>
+                    {certificateText.directionId && !ruleDirectionLabel(certificateText.directionId) && (
+                      <option value={certificateText.directionId}>{certificateText.directionId} (not in this template)</option>
+                    )}
+                    {ruleDirections.map((d) => (
+                      <option key={d.id} value={d.id}>{d.label}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {sentenceBlocks.length === 0 && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-300 rounded-md p-2">
+                  No sentence to choose: add a Record Table, choose its recorder template, and give that template a text block (Report Blocks tab).
+                </p>
+              )}
+              <p className="text-xs text-gray-500">
+                Prints the sentence frozen on the record at commit. A missing sentence is listed before printing.
+              </p>
+            </PropertySection>
+          )}
+
+          {!certificateText && (
           <PropertySection title="Content">
             {/* Text Content - Static or Data Source */}
             <div>
@@ -786,6 +914,7 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
               )}
             </div>
           </PropertySection>
+          )}
 
           <PropertySection title="Formatting">
             {/* Font */}
@@ -1464,6 +1593,10 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
   if (element.type === 'record-table') {
     const tableEl = element as RecordTableElement;
     const selectedRecorderTemplate = recorderTemplates.find((t) => t.id === tableEl.recorderTemplateId) ?? null;
+    // Phase 50B: a template with directions (Tension / Compression…) keeps each
+    // direction's points apart, so the table has to say which one it prints.
+    const templateDirections = selectedRecorderTemplate?.directions ?? [];
+    const directionIsListed = templateDirections.some((d) => d.id === tableEl.directionId);
 
     // Phase 27 Task 1, Phase 29 Task 1: `sections` filters WHICH sections
     // appear before `columns` narrows within them. `undefined` (the field
@@ -1551,6 +1684,72 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
     const tableWidthForWarning = tableEl.width ?? 500;
     const columnFit = evaluateRecordTableOverflowFit(selectedKeys.length, tableWidthForWarning, overflowMode);
 
+    // Phase 51: width mode, custom % and alignment per column. Entries are
+    // keyed like `columns`; unchecking a column leaves its entries in place,
+    // so checking it again brings them back.
+    const columnWidthMode: RecordTableColumnWidthMode = tableEl.columnWidthMode ?? 'auto';
+    const columnWidthPercents = tableEl.columnWidthPercents ?? {};
+    const columnAlign = tableEl.columnAlign ?? {};
+    const printedColumnDefs = selectedKeys
+      .map((key) => allColumnDefs.find((c) => c.key === key))
+      .filter((c): c is (typeof allColumnDefs)[number] => Boolean(c));
+    const setColumnAlign = (key: string, value: string) => {
+      const next = { ...columnAlign };
+      if (value === 'left' || value === 'center' || value === 'right') next[key] = value;
+      else delete next[key];
+      onUpdate({ columnAlign: Object.keys(next).length > 0 ? next : undefined });
+    };
+    // Phase 54C1: printed decimals per column. Blank = Auto (the recorder
+    // template's format); "E" (scientific) needs decimals.
+    const columnNumberFormat = tableEl.columnNumberFormat ?? {};
+    const setColumnNumberFormat = (key: string, next: RecordTableColumnNumberFormat | undefined) => {
+      const map = { ...columnNumberFormat };
+      if (next) map[key] = next;
+      else delete map[key];
+      onUpdate({ columnNumberFormat: Object.keys(map).length > 0 ? map : undefined });
+    };
+    const setColumnDecimals = (key: string, raw: string) => {
+      const value = Number(raw);
+      if (raw.trim() === '' || !Number.isFinite(value)) {
+        setColumnNumberFormat(key, undefined);
+        return;
+      }
+      const decimals = Math.min(10, Math.max(0, Math.trunc(value)));
+      const scientific = columnNumberFormat[key]?.scientific === true;
+      setColumnNumberFormat(key, scientific ? { decimals, scientific: true } : { decimals });
+    };
+    const setColumnScientific = (key: string, scientific: boolean) => {
+      const entry = columnNumberFormat[key];
+      if (!entry) return;
+      setColumnNumberFormat(key, scientific ? { decimals: entry.decimals, scientific: true } : { decimals: entry.decimals });
+    };
+    const setColumnWidthPercent = (key: string, raw: string) => {
+      const next = { ...columnWidthPercents };
+      const value = parseFloat(raw);
+      if (raw.trim() === '' || !Number.isFinite(value)) delete next[key];
+      else next[key] = Math.min(100, Math.max(0, value));
+      onUpdate({ columnWidthPercents: Object.keys(next).length > 0 ? next : undefined });
+    };
+    const customPercentTotal = printedColumnDefs.reduce((sum, col) => {
+      const value = columnWidthPercents[col.key];
+      return typeof value === 'number' && Number.isFinite(value) ? sum + value : sum;
+    }, 0);
+    // The renderer's own calculation, at the current table width.
+    const customWidths = columnWidthMode === 'custom'
+      ? declaredRecordTableColumnWidths(printedColumnDefs.map((c) => c.key), tableWidthForWarning, 'custom', columnWidthPercents) ?? []
+      : [];
+    const narrowCustomColumns = printedColumnDefs.filter((_, i) => customWidths[i] < RECORD_TABLE_MIN_COLUMN_WIDTH);
+
+    // A printed header cell's text only; rows and spans are never changed here.
+    const setHeaderCellText = (rowIndex: number, cellIndex: number, text: string) => {
+      onUpdate({
+        headerRows: (tableEl.headerRows ?? []).map((row, ri) => (ri !== rowIndex ? row : {
+          ...row,
+          cells: row.cells.map((cell, ci) => (ci === cellIndex ? { ...cell, text } : cell)),
+        })),
+      });
+    };
+
     return (
       <div className="p-6 space-y-4" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
         <div className="flex items-center justify-between mb-4">
@@ -1596,7 +1795,7 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
             onUpdate={handleUpdate}
             widthLabel="Table Width (pt)"
             heightLabel="Table Height (pt) ⚠️ Required for pagination"
-            heightNote="Must be set: rows that don't fit within this height continue on the next page. Match this to the vertical space allocated for the table on your template. Column widths are computed from this total at render time — proportional to each column's content, with a minimum width per column — so they can't be fixed per column."
+            heightNote="Must be set: rows that don't fit within this height continue on the next page. Match this to the vertical space allocated for the table on your template. Column widths are shares of the table width: by default proportional to each column's content, with a minimum width per column, or Equal / Custom % (Column Width, below)."
             minWidth={100}
             minHeight={40}
           />
@@ -1616,7 +1815,7 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
           </div>
           <select
             value={tableEl.recorderTemplateId ?? ''}
-            onChange={(e) => onUpdate({ recorderTemplateId: e.target.value || undefined, sections: undefined, columns: undefined })}
+            onChange={(e) => onUpdate({ recorderTemplateId: e.target.value || undefined, sections: undefined, columns: undefined, directionId: undefined })}
             className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
           >
             <option value="">— Select a recorder template —</option>
@@ -1624,6 +1823,29 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
               <option key={t.id} value={t.id}>{t.name}</option>
             ))}
           </select>
+          {templateDirections.length > 0 && (
+            <div className="mt-3">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Direction</label>
+              <select
+                value={tableEl.directionId ?? ''}
+                onChange={(e) => onUpdate({ directionId: e.target.value || undefined })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+              >
+                <option value="">— choose a direction —</option>
+                {tableEl.directionId && !directionIsListed && (
+                  <option value={tableEl.directionId}>{tableEl.directionId} (not in this template)</option>
+                )}
+                {templateDirections.map((d) => (
+                  <option key={d.id} value={d.id}>{d.label}</option>
+                ))}
+              </select>
+              {!tableEl.directionId && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-300 rounded-md p-2 mt-2">
+                  Pick a direction — this table prints nothing until one is chosen.
+                </p>
+              )}
+            </div>
+          )}
           <p className="text-xs text-gray-500 mt-1">
             {recorderTemplatesLoading
               ? 'Loading templates…'
@@ -1753,7 +1975,7 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
                 <p className="text-xs text-gray-500 p-1">No sections selected above — this table will render nothing.</p>
               )}
               {allColumnDefs.map((col) => (
-                <div key={col.key} className="flex items-center gap-2 border-b border-gray-100 pb-2 last:border-0">
+                <div key={col.key} className="flex flex-wrap items-center gap-2 border-b border-gray-100 pb-2 last:border-0">
                   <input
                     type="checkbox"
                     checked={selectedKeys.includes(col.key)}
@@ -1762,11 +1984,106 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
                   />
                   <span className="text-xs text-gray-500 min-w-[80px]">{col.sectionLabel}</span>
                   <span className="text-sm font-medium text-gray-700">{col.label}</span>
+                  {/* Phase 51: only a printed (checked) column gets these. */}
+                  {selectedKeys.includes(col.key) && (
+                    <span className="ml-auto flex items-center gap-2">
+                      <label className="flex items-center gap-1 text-xs text-gray-500">
+                        Align
+                        <select
+                          aria-label={`Align ${col.label}`}
+                          value={columnAlign[col.key] ?? ''}
+                          onChange={(e) => setColumnAlign(col.key, e.target.value)}
+                          className="px-1 py-0.5 border border-gray-300 rounded text-xs"
+                        >
+                          <option value="">Auto</option>
+                          <option value="left">Left</option>
+                          <option value="center">Centre</option>
+                          <option value="right">Right</option>
+                        </select>
+                      </label>
+                      {/* Phase 54C1: blank = Auto (the recorder template's format). */}
+                      <label className="flex items-center gap-1 text-xs text-gray-500">
+                        Decimals
+                        <input
+                          type="number"
+                          aria-label={`Decimals ${col.label}`}
+                          min={0}
+                          max={10}
+                          step={1}
+                          placeholder="Auto"
+                          value={columnNumberFormat[col.key]?.decimals ?? ''}
+                          onChange={(e) => setColumnDecimals(col.key, e.target.value)}
+                          className="w-14 px-1 py-0.5 border border-gray-300 rounded text-xs"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1 text-xs text-gray-500" title="Scientific notation, e.g. 1.16E+04">
+                        <input
+                          type="checkbox"
+                          aria-label={`Scientific ${col.label}`}
+                          checked={columnNumberFormat[col.key]?.scientific === true}
+                          disabled={columnNumberFormat[col.key] === undefined}
+                          onChange={(e) => setColumnScientific(col.key, e.target.checked)}
+                          className="w-3.5 h-3.5"
+                        />
+                        E
+                      </label>
+                      {columnWidthMode === 'custom' && (
+                        <label className="flex items-center gap-1 text-xs text-gray-500">
+                          <input
+                            type="number"
+                            aria-label={`% width ${col.label}`}
+                            min={0}
+                            max={100}
+                            value={columnWidthPercents[col.key] ?? ''}
+                            onChange={(e) => setColumnWidthPercent(col.key, e.target.value)}
+                            className="w-14 px-1 py-0.5 border border-gray-300 rounded text-xs"
+                          />
+                          % width
+                        </label>
+                      )}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
+            {columnWidthMode === 'custom' && (
+              <div className="mt-2 space-y-1">
+                <p className="text-xs text-gray-600">
+                  Total: {Number(customPercentTotal.toFixed(2))}% — widths are scaled to fill the table.
+                </p>
+                {narrowCustomColumns.map((col) => (
+                  <p key={col.key} className="text-xs text-amber-800 bg-amber-50 border border-amber-300 rounded-md p-2">
+                    Column {col.label} is very narrow; text may be cut off.
+                  </p>
+                ))}
+              </div>
+            )}
           </PropertySection>
         )}
+
+        <PropertySection title="Column Width">
+          <div className="space-y-2">
+            {([
+              { value: 'auto' as const, label: 'Auto', hint: 'From each column\'s content, with a minimum width. (Default.)' },
+              { value: 'equal' as const, label: 'Equal', hint: 'Every printed column the same width.' },
+              { value: 'custom' as const, label: 'Custom', hint: 'Type each column\'s % of the table width in the Columns list.' },
+            ]).map((opt) => (
+              <label key={opt.value} className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name={`record-table-column-width-mode-${tableEl.id}`}
+                  checked={columnWidthMode === opt.value}
+                  onChange={() => handleUpdate({ columnWidthMode: opt.value })}
+                  className="w-4 h-4 mt-0.5"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-gray-700">{opt.label}</span>
+                  <span className="block text-xs text-gray-500">{opt.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </PropertySection>
 
         <PropertySection title="Overflow Handling">
           <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1823,6 +2140,40 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
             />
             <label className="text-sm text-gray-700">Show section-grouping header row</label>
           </div>
+          {/* Phase 50H2A: a printed header's rows and spans are written by the 50H2 script.
+              Its cell TEXT can be edited here; the spans cannot, so the header always still fills its columns. */}
+          {(tableEl.headerRows?.length ?? 0) > 0 && (
+            <div className="mt-3 space-y-2">
+              <p className="text-xs text-gray-500">
+                Printed header ({tableEl.headerRows!.length} rows): the layout is set by script; the text of each cell
+                can be changed here. {'{DIR_UNIT}'} prints the reporting unit; a new line in a cell prints as a line break.
+              </p>
+              {tableEl.headerRows!.map((row, ri) => (
+                <div key={ri} className="border border-gray-200 rounded-md p-2 space-y-1">
+                  <span className="block text-xs font-medium text-gray-700">Row {ri + 1}</span>
+                  {(Array.isArray(row?.cells) ? row.cells : []).map((cell, ci) => {
+                    const text = String(cell?.text ?? '');
+                    const span = [
+                      (cell?.colSpan ?? 1) > 1 ? `${cell.colSpan} columns` : '',
+                      (cell?.rowSpan ?? 1) > 1 ? `${cell.rowSpan} rows` : '',
+                    ].filter(Boolean).join(' · ');
+                    return (
+                      <div key={ci} className="flex items-start gap-2">
+                        <textarea
+                          aria-label={`Header row ${ri + 1} cell ${ci + 1}`}
+                          rows={text.includes('\n') ? 2 : 1}
+                          value={text}
+                          onChange={(e) => setHeaderCellText(ri, ci, e.target.value)}
+                          className="flex-1 px-2 py-1 border border-gray-300 rounded text-xs resize-y"
+                        />
+                        {span && <span className="text-[10px] text-gray-400 whitespace-nowrap mt-1">{span}</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
         </PropertySection>
 
         <PropertySection title="Style">
@@ -2292,6 +2643,99 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
     );
   }
 
+  // ── Reference Standards table (Phase 50E) ───────────────────────────────────
+  // Nothing to author but where it sits, how big it is and the row text size:
+  // the lines come from the record itself (certificateStandardsList), the
+  // columns and headers are the Excel's, and the six line rows are fixed — so
+  // this element has no column picker, no data source and no pagination mode.
+  if (element.type === 'standards-table') {
+    const standardsEl = element as StandardsTableElement;
+    return (
+      <div className="p-6 space-y-4" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="font-semibold text-sm text-gray-900">Reference Standards Properties</h3>
+          {renderDeleteButton()}
+        </div>
+
+        <PropertySection title="Position & Size">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">X Position</label>
+              <input
+                type="number"
+                value={standardsEl.x ?? 0}
+                onChange={(e) => handleUpdate({ x: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Y Position</label>
+              <input
+                type="number"
+                value={standardsEl.y ?? 0}
+                onChange={(e) => handleUpdate({ y: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Width (pt)</label>
+              <input
+                type="number"
+                min={50}
+                value={standardsEl.width ?? 500}
+                onChange={(e) => handleUpdate({ width: parseFloat(e.target.value) || 500 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Height (pt)</label>
+              <input
+                type="number"
+                min={28}
+                value={standardsEl.height ?? 112}
+                onChange={(e) => handleUpdate({ height: parseFloat(e.target.value) || 112 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+          </div>
+          <p className="text-xs text-gray-500">
+            The height is shared equally by the header row and the six standard lines.
+          </p>
+        </PropertySection>
+
+        <PropertySection title="Style">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Font Size</label>
+            <input
+              type="number"
+              min={6}
+              max={24}
+              value={standardsEl.fontSize ?? 9}
+              onChange={(e) => handleUpdate({ fontSize: parseInt(e.target.value, 10) || 9 })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+            />
+          </div>
+          {/* Phase 54C1. Labelled "Column layout", not "Columns" (owner ruling 2026-10-21):
+              this element has no column picker. */}
+          <div>
+            <label htmlFor={`standards-columns-layout-${standardsEl.id}`} className="block text-sm font-medium text-gray-700 mb-1">
+              Column layout
+            </label>
+            <select
+              id={`standards-columns-layout-${standardsEl.id}`}
+              value={standardsEl.columnsLayout ?? 'certificate'}
+              onChange={(e) => handleUpdate({ columnsLayout: e.target.value === 'dataRecord' ? 'dataRecord' : undefined })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+            >
+              <option value="certificate">Certificate</option>
+              <option value="dataRecord">Data record (RawData)</option>
+            </select>
+          </div>
+        </PropertySection>
+      </div>
+    );
+  }
+
   // ── Checkbox element ─────────────────────────────────────────────────────────
   if (element.type === 'checkbox') {
     const cbEl = element as CheckboxElement;
@@ -2675,5 +3119,46 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
   }
 
   return null;
+  };
+
+  const typePanel = renderTypePanel();
+  if (!typePanel || ruleDirections.length === 0) return typePanel;
+
+  const elementRule = element.directionRule;
+  const elementRuleValue = elementRule ? `${elementRule.when}:${elementRule.directionId}` : '';
+  return (
+    <>
+      {typePanel}
+      <div className="px-6 pb-6" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
+        <div className="pt-3 border-t border-gray-200">
+          <label className="block text-sm font-medium text-gray-700 mb-1">Print this element</label>
+          <select
+            value={elementRuleValue}
+            onChange={(e) => {
+              const [when, ...rest] = e.target.value.split(':');
+              const directionId = rest.join(':');
+              onUpdate({
+                directionRule: directionId
+                  ? { directionId, when: when === 'notPerformed' ? 'notPerformed' : 'performed' }
+                  : undefined,
+              });
+            }}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+          >
+            <option value="">Always</option>
+            {elementRule && !ruleDirectionLabel(elementRule.directionId) && (
+              <option value={elementRuleValue}>{elementRule.directionId} (not in this template)</option>
+            )}
+            {ruleDirections.map((d) => (
+              <React.Fragment key={d.id}>
+                <option value={`performed:${d.id}`}>Only when {d.label} was performed</option>
+                <option value={`notPerformed:${d.id}`}>Only when {d.label} was NOT performed</option>
+              </React.Fragment>
+            ))}
+          </select>
+        </div>
+      </div>
+    </>
+  );
 };
 

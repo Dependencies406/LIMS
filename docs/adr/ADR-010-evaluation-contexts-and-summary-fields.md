@@ -1,5 +1,7 @@
 # ADR-010: Two evaluation contexts — row formulas and summary fields
 
+Amended by Phase 49G (2026-10-10): a column formula may read a summary field that is built only from typed columns (row-visible); such fields are evaluated first, over the rows that hold data.
+
 Date: 2026-07-30
 Status: Accepted
 

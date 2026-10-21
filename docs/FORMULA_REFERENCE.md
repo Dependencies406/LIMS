@@ -35,14 +35,22 @@ There are exactly **two places** you type a formula:
 
 | | English | ภาษาไทย |
 |---|---|---|
-| **Column formula** | Runs **once per row** — once per calibration point. Sees the other columns of that same row and the record's environment values. | คำนวณ **ครั้งเดียวต่อหนึ่งแถว** — ครั้งเดียวต่อจุดสอบเทียบหนึ่งจุด มองเห็นคอลัมน์อื่นในแถวเดียวกัน และค่าสภาพแวดล้อม (environment) ของบันทึกนั้น |
+| **Column formula** | Runs **once per row** — once per calibration point. Sees the other columns of that same row, the record's environment values, and summary fields built from typed columns only (see below). | คำนวณ **ครั้งเดียวต่อหนึ่งแถว** — ครั้งเดียวต่อจุดสอบเทียบหนึ่งจุด มองเห็นคอลัมน์อื่นในแถวเดียวกัน ค่าสภาพแวดล้อม (environment) ของบันทึกนั้น และช่องสรุปผลที่คำนวณจากคอลัมน์ที่กรอกค่าเองเท่านั้น (ดูด้านล่าง) |
 | **Summary field** | Runs **once per record**, after every row is filled in. Sees environment values, other summary fields, and can aggregate a whole column at once. | คำนวณ **ครั้งเดียวต่อหนึ่งบันทึก** หลังจากกรอกทุกแถวครบแล้ว มองเห็นค่าสภาพแวดล้อม ช่องสรุปผลอื่น และสามารถรวมค่าทั้งคอลัมน์ได้ในครั้งเดียว |
 
-A column formula can never see a summary field — a summary field depends on
-every row, so the reverse would be circular and could never resolve.
+A column formula can see a summary field only when that field is built from
+typed columns alone — for example `col_max(M_PT)`, the highest calibration
+point. Such a field is worked out first, from the rows that hold data, before
+any column formula runs. A summary field that reads a formula column (directly,
+or through another summary field) depends on the column formulas, so reading it
+from a column formula would be circular and could never resolve; **Verify**
+reports it (Phase 49G).
 
-คอลัมน์สูตรจะมองไม่เห็นช่องสรุปผลได้เลย — เพราะช่องสรุปผลขึ้นอยู่กับทุกแถว
-หากให้มองย้อนกลับได้จะกลายเป็นการอ้างอิงวนซ้ำที่ไม่มีวันคำนวณจบ
+คอลัมน์สูตรจะมองเห็นช่องสรุปผลได้ก็ต่อเมื่อช่องสรุปผลนั้นคำนวณจากคอลัมน์ที่กรอกค่าเองเท่านั้น
+เช่น `col_max(M_PT)` คือจุดสอบเทียบที่สูงที่สุด ช่องสรุปผลแบบนี้จะถูกคำนวณก่อน จากแถวที่มีข้อมูล
+ก่อนที่คอลัมน์สูตรใดๆ จะทำงาน ส่วนช่องสรุปผลที่อ่านคอลัมน์สูตร (โดยตรง หรือผ่านช่องสรุปผลอื่น)
+ขึ้นอยู่กับคอลัมน์สูตร หากให้คอลัมน์สูตรมองย้อนกลับได้จะกลายเป็นการอ้างอิงวนซ้ำที่ไม่มีวันคำนวณจบ
+**Verify** จึงแจ้งเป็นข้อผิดพลาด (Phase 49G)
 
 ### Referring to a column / การอ้างอิงถึงคอลัมน์
 
@@ -65,23 +73,32 @@ column — not the display labels shown on screen.
 
 ### Environment values / ค่าสภาพแวดล้อม
 
-`ENV_TEMP_R1`, `ENV_RH_R1`, `ENV_TEMP_R2`, `ENV_RH_R2`, … — one temperature
-and one humidity reading per round, numbered `R1`, `R2` and so on up to the
-template's round count. The same value is used by every row within that
-round (it is not per-row).
+`ENV_TEMP_R1`, `ENV_TEMP_R2`, … — one temperature reading per round, numbered
+`R1`, `R2` and so on up to the template's round count. The same value is used
+by every row within that round (it is not per-row). Relative humidity is no
+longer recorded, so `ENV_RH_R1` and the rest are not available (Phase 49E).
 
-`ENV_TEMP_R1`, `ENV_RH_R1`, `ENV_TEMP_R2`, `ENV_RH_R2` ฯลฯ — คือค่าอุณหภูมิและ
-ความชื้นหนึ่งค่าต่อหนึ่งรอบ กำหนดหมายเลขเป็น `R1`, `R2` ไปเรื่อยๆ จนถึงจำนวนรอบของ
+`ENV_TEMP_R1`, `ENV_TEMP_R2` ฯลฯ — คือค่าอุณหภูมิหนึ่งค่าต่อหนึ่งรอบ (ไม่มีการบันทึก
+ความชื้นแล้ว จึงใช้ `ENV_RH_R1` ฯลฯ ไม่ได้ ตั้งแต่ Phase 49E) กำหนดหมายเลขเป็น `R1`, `R2` ไปเรื่อยๆ จนถึงจำนวนรอบของ
 เทมเพลตนั้น ค่าเดียวกันนี้จะถูกใช้ร่วมกันในทุกแถวภายในรอบนั้น (ไม่ใช่ค่าเฉพาะต่อแถว)
 
 ### Referring to other summary fields / การอ้างอิงถึงช่องสรุปผลอื่น
 
 `SUMMARY_<id>` — the field ID you gave a summary field, prefixed with
-`SUMMARY_`. Valid **only inside another summary field**, never in a column
-formula.
+`SUMMARY_`. Valid inside another summary field. In a **column formula** it is
+valid **only when the field is built from typed columns alone**: every `col_*`
+in it names a column you type into (not a formula column), and every
+`SUMMARY_` it reads follows the same rule. For example, with a summary field
+`FN` = `col_max(M_PT)`, the column formula `M_U1 / SUMMARY_FN * 100` gives each
+reading as a percentage of the highest point. Rows left blank are not counted,
+and with directions each direction has its own `SUMMARY_FN`.
 
-`SUMMARY_<id>` — คือรหัสของช่องสรุปผลที่คุณตั้งไว้ นำหน้าด้วย `SUMMARY_` ใช้ได้
-**เฉพาะภายในช่องสรุปผลอื่นเท่านั้น** ห้ามใช้ในคอลัมน์สูตร
+`SUMMARY_<id>` — คือรหัสของช่องสรุปผลที่คุณตั้งไว้ นำหน้าด้วย `SUMMARY_` ใช้ได้ภายในช่องสรุปผลอื่น
+ส่วนใน**คอลัมน์สูตร** ใช้ได้**เฉพาะเมื่อช่องสรุปผลนั้นคำนวณจากคอลัมน์ที่กรอกค่าเองเท่านั้น** คือ
+`col_*` ทุกตัวในช่องนั้นต้องอ้างถึงคอลัมน์ที่กรอกค่า (ไม่ใช่คอลัมน์สูตร) และ `SUMMARY_` ทุกตัวที่อ่าน
+ต้องเป็นไปตามกฎเดียวกัน เช่น ถ้ามีช่องสรุปผล `FN` = `col_max(M_PT)` คอลัมน์สูตร
+`M_U1 / SUMMARY_FN * 100` จะให้ค่าที่อ่านได้แต่ละแถวเป็นร้อยละของจุดสูงสุด แถวที่เว้นว่างไว้จะไม่ถูกนับ
+และถ้ามีหลายทิศทาง (directions) แต่ละทิศทางจะมี `SUMMARY_FN` ของตัวเอง
 
 ### Reference-standard values / ค่าจากมาตรฐานอ้างอิง
 
@@ -380,6 +397,53 @@ round.
 TRUNC(12.789, 1)   →  12.7
 TRUNC(-12.789)     →  -12    (toward zero: -12 is LARGER than -12.789)
 ```
+
+#### `INT(value)`
+
+**Arity:** 1 argument.
+
+Rounds DOWN to the nearest whole number, toward minus infinity — matching
+Excel `INT`. For a negative number that is *more* negative, which is the
+opposite of `TRUNC`.
+
+ปัดลงเป็นจำนวนเต็มที่ใกล้ที่สุด โดยปัด "ลงไปทางลบอนันต์" — เหมือน `INT` ของ Excel
+สำหรับเลขลบจะได้ค่า "ลบมากขึ้น" ซึ่งตรงข้ามกับ `TRUNC`
+
+```
+INT(2.7)    →  2
+INT(-0.3)   →  -1    (rounds DOWN; TRUNC(-0.3) would give 0)
+```
+
+> ⚠ **`INT` is not `TRUNC`.** For a negative non-whole number they differ by 1.
+> Use `INT` when reproducing an Excel formula that uses `INT`.
+>
+> ⚠ **`INT` ไม่เหมือน `TRUNC`** สำหรับเลขลบที่ไม่ใช่จำนวนเต็ม ผลจะต่างกัน 1
+> ให้ใช้ `INT` เมื่อต้องการทำซ้ำสูตร Excel ที่ใช้ `INT`
+
+#### `LOG10(value)`
+
+**Arity:** 1 argument.
+
+The base-10 logarithm. Zero or a negative input is treated as an error
+(`invalid-computation`), not a missing/blank result and never `NaN` or `-Infinity`.
+
+ลอการิทึมฐาน 10 หากใส่ค่าศูนย์หรือค่าลบจะถือเป็นข้อผิดพลาด (error)
+ไม่ใช่ค่าว่าง
+
+```
+LOG10(100)                                  →  2
+LOG10(0)                                    →  error (not defined)
+LOG10(-1)                                   →  error (not defined)
+ROUND(0.6123, 1-INT(LOG10(ABS(0.6123))))    →  0.61
+```
+
+The last line rounds to 2 significant figures — the same pattern as Excel
+`ROUND(x, 1-INT(LOG10(ABS(x))))`. `INT(LOG10(0.6123))` is `-1`, so it is
+`ROUND(0.6123, 2)`.
+
+บรรทัดสุดท้ายปัดให้เหลือเลขนัยสำคัญ 2 ตัว ใช้รูปแบบเดียวกับ Excel
+`ROUND(x, 1-INT(LOG10(ABS(x))))` โดย `INT(LOG10(0.6123))` ได้ `-1`
+จึงเท่ากับ `ROUND(0.6123, 2)`
 
 #### `MAX(value1, value2, ...)`
 
@@ -708,3 +772,21 @@ scattered across the template.
 ที่จุดนิยาม แทนที่จะต้องไล่หาทุกคอลัมน์ที่คัดลอกสูตรนั้นไป และตัวนิยามฟังก์ชันเองก็เป็น
 ข้อความที่อ่านเข้าใจได้ชัดเจนเพียงจุดเดียวว่า "ค่าคลาดเคลื่อนร้อยละ" ของห้องปฏิบัติการนี้
 หมายถึงอะไร แทนที่จะเป็นข้อตกลงโดยนัยที่กระจัดกระจายอยู่ทั่วเทมเพลต
+
+---
+
+## Report text only / ใช้เฉพาะในประโยครายงาน
+
+These six work only inside the `{…}` of a report **text** block; anywhere else Verify refuses them. A placeholder that cannot be filled prints `[unresolved: …]`, and the record cannot be approved until it is fixed.
+
+ทั้งหกชื่อนี้ใช้ได้เฉพาะภายใน `{…}` ของบล็อกรายงานแบบ **ข้อความ** เท่านั้น หากใช้ที่อื่น Verify จะไม่ยอมรับ ส่วนที่เติมค่าไม่ได้จะแสดงเป็น `[unresolved: …]` และบันทึกจะอนุมัติ (Approve) ไม่ได้จนกว่าจะแก้ไข
+
+- `FIXED(x, n)` — x rounded to n decimals (a whole number 0–10, half away from zero like Excel ROUND), padded with zeros, a comma every three digits. / ปัด x ให้มีทศนิยม n ตำแหน่ง (จำนวนเต็ม 0–10 ปัดออกจากศูนย์แบบ ROUND ของ Excel) เติมศูนย์ให้ครบ และคั่นหลักพันด้วยจุลภาค — `{FIXED(5000, 2)}` → `5,000.00`
+- `NUMTEXT(x)` — x as recorded, not rounded: at most 15 significant digits, no trailing zeros, commas in the whole part. / ค่า x ตามที่บันทึก ไม่ปัดเศษ: ไม่เกิน 15 เลขนัยสำคัญ ไม่มีศูนย์ต่อท้าย และคั่นหลักพันด้วยจุลภาค — `{NUMTEXT(UUC_RES)}` → `0.01`
+- `DECIMALS(x)` — how many decimals `NUMTEXT(x)` writes, as a number, e.g. for the n of FIXED. / จำนวนตำแหน่งทศนิยมที่ `NUMTEXT(x)` เขียน เป็นตัวเลข เช่น ใช้เป็น n ของ FIXED — `{FIXED(0.0233, DECIMALS(UUC_RES))}` → `0.02`
+- `DIR_NAME` — the direction's name from the template, e.g. Tension; only in a template with directions. / ชื่อทิศทางตามที่ตั้งไว้ในเทมเพลต เช่น Tension ใช้ได้เฉพาะเทมเพลตที่มีทิศทาง — `{DIR_NAME}` → `Tension`
+- `DIR_UNIT` — the reporting unit of that direction (of the record, without directions). / หน่วยที่ใช้รายงานของทิศทางนั้น (หรือของบันทึก หากไม่มีทิศทาง) — `{FIXED(SUMMARY_FN, 0)} {DIR_UNIT}` → `50 kN`
+- `UUC_UNIT` — the unit of the unit under calibration used for that direction (or the record). / หน่วยของเครื่องมือที่ถูกสอบเทียบ (UUC) ที่ใช้กับทิศทางนั้น (หรือบันทึก) — `r = {NUMTEXT(UUC_RES)} {UUC_UNIT}` → `r = 0.01 N`
+- `REMARK` — Phase 50D3: the direction's free remark, typed by the technician while the record is a draft and frozen at commit (line breaks become single spaces, the ends trimmed); `""` when there is none, never a marker; only in a template with directions. Two placeholders print "Remark:" only when there is a remark. / หมายเหตุอิสระของทิศทางนั้น ที่ช่างพิมพ์ขณะบันทึกยังเป็นร่าง (Draft) และถูกตรึงไว้เมื่อ Commit (การขึ้นบรรทัดใหม่กลายเป็นช่องว่างหนึ่งช่อง และตัดช่องว่างหัวท้าย) ถ้าไม่มีหมายเหตุจะเป็นข้อความว่าง ไม่แสดงเครื่องหมาย ใช้ได้เฉพาะเทมเพลตที่มีทิศทาง ใช้สองช่องเพื่อให้พิมพ์ "Remark:" เฉพาะเมื่อมีหมายเหตุ — `{"Remark:  " if REMARK != "" else ""}{REMARK}` → `Remark:  Grip replaced.`
+- `POINTS_WHERE(PT, FLAG)` — Phase 50D3B: two column **names** (like `col_sum`), not values. The PT of every row whose FLAG is 1, in row order, written as `NUMTEXT` writes them and joined with ", "; `""` when no row is flagged. Use it with a 0/1 helper column. / ใส่ **ชื่อคอลัมน์** สองชื่อ (เหมือน `col_sum`) ไม่ใช่ค่า ให้ค่า PT ของทุกแถวที่ FLAG เท่ากับ 1 ตามลำดับแถว เขียนแบบ `NUMTEXT` และคั่นด้วย ", " ถ้าไม่มีแถวที่ถูกเลือกจะเป็นข้อความว่าง ใช้คู่กับคอลัมน์ช่วยที่ให้ค่า 0/1 — `{POINTS_WHERE(M_PT, M_NA)}` → `250, 300`
+- `CROSSOVER_POINT(PT, STD)` — Phase 50D3B: two column **names**. The first point equal to the point in the row before it that was measured with other equipment (the part of the standard before "::"; another equation of the same equipment does not count), written as `NUMTEXT` writes it; `""` when there is none. / ใส่ **ชื่อคอลัมน์** สองชื่อ ให้จุดสอบเทียบแรกที่มีค่าเท่ากับจุดในแถวก่อนหน้า แต่วัดด้วยเครื่องมือมาตรฐานคนละเครื่อง (ส่วนของมาตรฐานก่อน "::" ส่วนสมการอื่นของเครื่องเดียวกันไม่นับ) เขียนแบบ `NUMTEXT` ถ้าไม่มีจะเป็นข้อความว่าง — `{CROSSOVER_POINT(M_PT, M_STD)}` → `50`

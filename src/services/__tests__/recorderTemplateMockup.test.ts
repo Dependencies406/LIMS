@@ -111,6 +111,8 @@ describe('evaluateMockup — Phase 21 Task 1b: a dependent column names the real
             { id: 'A', label: 'a', order: 1, type: 'formula', expression: 'STD_C1' },
             { id: 'B', label: 'b', order: 2, type: 'formula', expression: 'CAL_A * 2' },
             { id: 'C', label: 'c', order: 3, type: 'formula', expression: 'CAL_B + 1' },
+            // Phase 49L: a typed value, so the row holds data and is evaluated.
+            { id: 'NOTE', label: 'note', order: 4, type: 'text' },
           ],
         },
       ],
@@ -119,7 +121,7 @@ describe('evaluateMockup — Phase 21 Task 1b: a dependent column names the real
   }
 
   it('test 4: one message names the real cause (A); B and C say they depend on a value that is not available; nothing claims a real column is unknown', () => {
-    const result = evaluateMockup(chainTemplate(), [{ CAL_STD: null }], {});
+    const result = evaluateMockup(chainTemplate(), [{ CAL_STD: null, CAL_NOTE: 'x' }], {});
 
     expect(result.rows[0].CAL_A.error?.message).toMatch(/no reference standard/i);
     expect(result.rows[0].CAL_B.error?.message).toBe(
@@ -135,7 +137,7 @@ describe('evaluateMockup — Phase 21 Task 1b: a dependent column names the real
   });
 
   it('test 5: error kinds are preserved down the chain — awaiting-input stays awaiting-input, never upgraded to invalid-computation', () => {
-    const result = evaluateMockup(chainTemplate(), [{ CAL_STD: null }], {});
+    const result = evaluateMockup(chainTemplate(), [{ CAL_STD: null, CAL_NOTE: 'x' }], {});
 
     expect(result.rows[0].CAL_A.error?.kind).toBe('awaiting-input');
     expect(result.rows[0].CAL_B.error?.kind).toBe('awaiting-input');
@@ -150,12 +152,13 @@ describe('evaluateMockup — Phase 21 Task 1b: a dependent column names the real
           columns: [
             { id: 'A', label: 'a', order: 0, type: 'formula', expression: '1 / 0' },
             { id: 'B', label: 'b', order: 1, type: 'formula', expression: 'CAL_A * 2' },
+            { id: 'NOTE', label: 'note', order: 2, type: 'text' },
           ],
         },
       ],
       summaryFields: [],
     });
-    const result = evaluateMockup(template, [{}], {});
+    const result = evaluateMockup(template, [{ CAL_NOTE: 'x' }], {});
 
     expect(result.rows[0].CAL_A.error?.kind).toBe('invalid-computation');
     expect(result.rows[0].CAL_B.error?.kind).toBe('invalid-computation');
@@ -169,12 +172,15 @@ describe('evaluateMockup — Phase 21 Task 1b: a dependent column names the real
       sections: [
         {
           id: 'CAL', label: 'x', order: 0,
-          columns: [{ id: 'A', label: 'a', order: 0, type: 'formula', expression: 'CAL_TYPO' }],
+          columns: [
+            { id: 'A', label: 'a', order: 0, type: 'formula', expression: 'CAL_TYPO' },
+            { id: 'NOTE', label: 'note', order: 1, type: 'text' },
+          ],
         },
       ],
       summaryFields: [],
     });
-    const result = evaluateMockup(template, [{}], {});
+    const result = evaluateMockup(template, [{ CAL_NOTE: 'x' }], {});
     expect(result.rows[0].CAL_A.error?.message).toBe("'CAL_TYPO' is not a known column.");
   });
 });
@@ -240,13 +246,16 @@ describe('evaluateMockup — custom functions', () => {
       sections: [
         {
           id: 'CAL', label: 'x', order: 0,
-          columns: [{ id: 'ERR', label: 'c', order: 0, type: 'formula', expression: 'broken(1)' }],
+          columns: [
+            { id: 'ERR', label: 'c', order: 0, type: 'formula', expression: 'broken(1)' },
+            { id: 'NOTE', label: 'note', order: 1, type: 'text' },
+          ],
         },
       ],
       summaryFields: [],
       customFunctions: [{ name: 'broken', params: ['a'], expression: 'a +' }], // syntax error
     });
-    const result = evaluateMockup(template, [{}], {});
+    const result = evaluateMockup(template, [{ CAL_NOTE: 'x' }], {});
     expect(result.rows[0].CAL_ERR.error).toBeDefined();
   });
 });

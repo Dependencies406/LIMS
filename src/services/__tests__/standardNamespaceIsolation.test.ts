@@ -162,12 +162,14 @@ describe('a row with NO standard selected (ADR-013 D4)', () => {
             columns: [
               { id: 'STDSEL', label: 'Standard', order: 0, type: 'standard' },
               { id: 'X', label: 'X', order: 1, type: 'formula', expression: `${variable} + 1` },
+              // Phase 49L: a typed value, so the row holds data and is evaluated.
+              { id: 'R', label: 'R', order: 2, type: 'number' },
             ],
           },
         ],
       });
       // No standard selected on this row.
-      const result = evaluateMockup(t, [{ M_STDSEL: null }], {}, STANDARDS);
+      const result = evaluateMockup(t, [{ M_STDSEL: null, M_R: 5 }], {}, STANDARDS);
       expect(result.rows[0].M_X.error?.kind).toBe('awaiting-input');
       expect(result.rows[0].M_X.value).toBeNull();
     },

@@ -35,6 +35,24 @@ vi.mock('../../hooks/usePermission', () => ({
   usePermission: () => ({ hasPermission: true, loading: false }),
 }));
 
+// Phase 49J: Test Data now shows the record page's grid, and TREB needs a real
+// browser — the same stand-in the record-page tests use.
+vi.mock('../../modules/recorder/components/RecordingGrid', async () => {
+  const ReactModule = await import('react');
+  const RecordingGrid = ReactModule.forwardRef(function RecordingGridStandIn(_props: any, ref) {
+    ReactModule.useImperativeHandle(ref, () => ({
+      updateComputedValues: () => {},
+      updateSummaryValues: () => {},
+      addRow: () => {},
+      deleteSelectedRow: () => {},
+      scrollToSection: () => {},
+      updateHeaders: () => {},
+    }));
+    return ReactModule.createElement('div', { 'data-testid': 'recording-grid' });
+  });
+  return { RecordingGrid };
+});
+
 import * as firebaseMock from '../../services/firebase';
 import { recorderTemplateService } from '../../services/recorderTemplateService';
 import { RecorderTemplateBuilderPage, BUILDER_TABS } from '../RecorderTemplateBuilderPage';
@@ -203,9 +221,11 @@ describe('test 12 — every control from the inventory still exists', () => {
     expect(screen.getByText('Test with sample data')).toBeTruthy();
     // The panel is collapsed by default; opening it must still work.
     fireEvent.click(screen.getByText('Test with sample data'));
-    expect(screen.getByText('Evaluate')).toBeTruthy();
-    expect(screen.getByText('+ Add row')).toBeTruthy();
-    expect(screen.getByLabelText('Report unit')).toBeTruthy();
+    // Phase 49J: laid out like the record page, which calculates as you type —
+    // there is no Evaluate button (owner ruling 2026-10-11). Add row and the
+    // reporting unit are the record page's own controls.
+    expect(await screen.findByText('+ Add Row')).toBeTruthy();
+    expect(screen.getByLabelText('Reporting unit')).toBeTruthy();
   });
 
   it('SETTINGS tab: every template-level field and the published-versions panel', async () => {

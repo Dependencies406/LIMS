@@ -1,5 +1,7 @@
 # ADR-009: Environment values are referenced via a reserved `ENV` section
 
+Amended by Phase 49E (2026-10-09): RH is no longer recorded; rounds carry labels and may be skipped by an unticked record-input checkbox.
+
 Date: 2026-07-30
 Status: Accepted
 Resolves: the open question left by [ADR-006](ADR-006-rounds-and-environment.md)

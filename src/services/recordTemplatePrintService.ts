@@ -11,13 +11,20 @@
  * the live (possibly since-edited) RecorderTemplate document. This is the
  * only place that resolution happens, so it can't be forgotten by a caller.
  *
- * Lifecycle gating (Phase 7, confirmed with the owner): a draft has no
- * record number and no evaluated summary, so there is nothing to certify —
- * printing is blocked entirely (see assertPrintable). Anything else prints,
- * but committed/reviewed/superseded records get a watermark stamped on
- * every page (reusing documentPdfService's existing addWatermark helper) so
- * a working copy or a historical record is never mistaken for the current,
- * approved certificate. Only 'approved' prints clean.
+ * Lifecycle gating (Phase 50C2, owner decisions P1/P2; was Phase 7's "a
+ * draft is blocked entirely"): every status prints. A draft arrives here
+ * already evaluated as commit would evaluate it
+ * (calibrationRecordService.buildDraftPreview). Draft, committed and reviewed
+ * records get "DRAFT" stamped on every page, superseded ones "SUPERSEDED"
+ * (reusing documentPdfService's existing addWatermark helper), so a working
+ * copy or a historical record is never mistaken for the current, approved
+ * certificate. Only 'approved' prints clean. A voided record never prints or
+ * previews at all (Phase 50F) — assertPrintable refuses it.
+ *
+ * Phase 54B (owner decision 2): the data record (`document: 'dataRecord'`) is
+ * signed by the Reviewer, so it prints clean from Reviewed on: draft and
+ * committed get "DRAFT", superseded "SUPERSEDED — SEE REVISION", reviewed and
+ * approved nothing. The certificate's map is unchanged.
  */
 
 import type { PdfTemplate } from '../modules/pdf-template-builder/types';
@@ -26,22 +33,40 @@ import { pdfTemplateRenderer } from './pdfTemplateRenderer';
 import { pdfDataResolver, type MissingDataReport } from './pdfDataResolver';
 import { recorderTemplateService } from './recorderTemplateService';
 import { getCompanyInfo, formatCompanyAddress } from './companyInfoService';
+import { resolveCompanyLogo } from './companyLogo';
 import { addWatermark } from './documentPdfService';
 import { unitConversionRuleService } from './unitConversionRuleService';
 
 /** Thrown when a record cannot be printed at all (see assertPrintable). */
 export class RecordNotPrintableError extends Error {}
 
+/** Phase 50C2 (P2): one word for every status before Approved. Voided has none — it never prints (Phase 50F). */
 const WATERMARK_BY_STATUS: Partial<Record<CalibrationRecord['status'], string>> = {
-  committed: 'UNAPPROVED — NOT YET REVIEWED',
-  reviewed: 'UNAPPROVED — PENDING FINAL APPROVAL',
+  draft: 'DRAFT',
+  committed: 'DRAFT',
+  reviewed: 'DRAFT',
   superseded: 'SUPERSEDED — SEE REVISION',
 };
 
-/** A draft has no record number and no evaluated summary — nothing to certify yet. */
+/** Phase 54B: the data record's map — clean once Reviewed. */
+const DATA_RECORD_WATERMARK_BY_STATUS: Partial<Record<CalibrationRecord['status'], string>> = {
+  draft: 'DRAFT',
+  committed: 'DRAFT',
+  superseded: 'SUPERSEDED — SEE REVISION',
+};
+
+/** Which PDF of a record is printed (Phase 54B). */
+export type RecordPdfDocument = 'certificate' | 'dataRecord';
+
+/**
+ * The one place a record's status can refuse printing, called by
+ * validateTemplate and generatePdfBlob before anything else is read. Since
+ * Phase 50C2 (P1) a draft prints as a DRAFT-watermarked preview; since Phase
+ * 50F a voided record is refused outright. Every other status prints.
+ */
 export function assertPrintable(record: CalibrationRecord): void {
-  if (record.status === 'draft') {
-    throw new RecordNotPrintableError('This record is still a Draft and has nothing to certify yet. Commit it first.');
+  if (record.status === 'voided') {
+    throw new RecordNotPrintableError('This record is voided. A voided record cannot be printed.');
   }
 }
 
@@ -94,7 +119,7 @@ export class RecordTemplatePrintService {
         email: companyInfo?.contactInfo?.email || '',
         website: companyInfo?.contactInfo?.website || '',
         fax: companyInfo?.contactInfo?.fax || '',
-        logo: companyInfo?.logoBase64 || '',
+        logo: await resolveCompanyLogo(companyInfo),
         taxId: companyInfo?.additionalInfo?.taxId || '',
         registrationNumber: companyInfo?.additionalInfo?.registrationNumber || '',
         businessLicense: companyInfo?.additionalInfo?.businessLicense || '',
@@ -103,7 +128,7 @@ export class RecordTemplatePrintService {
     };
   }
 
-  /** Resolves the pinned template itself and validates against it. Throws RecordNotPrintableError for a draft or a missing pinned version. */
+  /** Resolves the pinned template itself and validates against it. Throws RecordNotPrintableError for a missing pinned version. */
   async validateTemplate(template: PdfTemplate, record: CalibrationRecord): Promise<MissingDataReport[]> {
     assertPrintable(record);
     const recordTemplate = await resolvePinnedTemplate(record);
@@ -114,7 +139,7 @@ export class RecordTemplatePrintService {
   async generatePdfBlob(
     template: PdfTemplate,
     record: CalibrationRecord,
-    options: { continueWithNA?: boolean } = {},
+    options: { continueWithNA?: boolean; document?: RecordPdfDocument } = {},
   ): Promise<{ blob: Blob; missingData: MissingDataReport[] }> {
     assertPrintable(record);
     const recordTemplate = await resolvePinnedTemplate(record);
@@ -124,7 +149,8 @@ export class RecordTemplatePrintService {
       missingDataLabel: 'N/A',
     });
 
-    const watermarkText = WATERMARK_BY_STATUS[record.status];
+    const watermarks = options.document === 'dataRecord' ? DATA_RECORD_WATERMARK_BY_STATUS : WATERMARK_BY_STATUS;
+    const watermarkText = watermarks[record.status];
     if (watermarkText) {
       const pageCount = result.pdf.getNumberOfPages();
       for (let i = 1; i <= pageCount; i++) {

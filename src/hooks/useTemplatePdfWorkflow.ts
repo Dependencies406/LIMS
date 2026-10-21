@@ -4,7 +4,7 @@ import type { PdfTemplate, PdfTemplateScope } from '../modules/pdf-template-buil
 import { pdfTemplateRenderer } from '../services/pdfTemplateRenderer';
 import { pdfDataResolver, type MissingDataReport } from '../services/pdfDataResolver';
 import { documentsTemplatePrintService } from '../services/documentsTemplatePrintService';
-import { recordTemplatePrintService } from '../services/recordTemplatePrintService';
+import { recordTemplatePrintService, type RecordPdfDocument } from '../services/recordTemplatePrintService';
 
 type Mode = 'job' | 'documents' | 'record';
 
@@ -17,9 +17,11 @@ interface Params {
   record?: CalibrationRecord;
   /** When provided, the TemplateSelectorModal will filter to this scope + global templates. */
   scope?: PdfTemplateScope;
+  /** mode: 'record' only (Phase 54B) — which PDF of the record; omitted = the certificate. */
+  document?: RecordPdfDocument;
 }
 
-export function useTemplatePdfWorkflow({ mode, job, selectedEquipmentIndex, documentIndexItems, record, scope }: Params) {
+export function useTemplatePdfWorkflow({ mode, job, selectedEquipmentIndex, documentIndexItems, record, scope, document: recordDocument }: Params) {
   const [selectedTemplate, setSelectedTemplate] = useState<PdfTemplate | null>(null);
   const [showTemplateSelector, setShowTemplateSelector] = useState(false);
   const [showMissingDataWarning, setShowMissingDataWarning] = useState(false);
@@ -59,7 +61,11 @@ export function useTemplatePdfWorkflow({ mode, job, selectedEquipmentIndex, docu
         resultMissing = result.missingData;
       } else if (mode === 'record') {
         if (!record) throw new Error('Record context missing.');
-        const result = await recordTemplatePrintService.generatePdfBlob(template, record, { continueWithNA });
+        const result = await recordTemplatePrintService.generatePdfBlob(
+          template,
+          record,
+          recordDocument ? { continueWithNA, document: recordDocument } : { continueWithNA },
+        );
         blob = result.blob;
         resultMissing = result.missingData;
       } else {
@@ -83,7 +89,7 @@ export function useTemplatePdfWorkflow({ mode, job, selectedEquipmentIndex, docu
       generatingRef.current = false;
       setIsGenerating(false);
     }
-  }, [cleanupPreviewUrl, job, mode, selectedEquipmentIndex, documentIndexItems, record]);
+  }, [cleanupPreviewUrl, job, mode, selectedEquipmentIndex, documentIndexItems, record, recordDocument]);
 
   const validateTemplate = useCallback(async (template: PdfTemplate) => {
     if (mode === 'documents') {

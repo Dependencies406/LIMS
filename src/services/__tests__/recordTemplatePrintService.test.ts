@@ -94,12 +94,8 @@ function pinnedSnapshot(overrides: Partial<RecorderTemplate> = {}): RecorderTemp
 
 const fakePdfTemplate: PdfTemplate = { name: 't', description: '', pageSize: 'A4', elements: [] };
 
-describe('assertPrintable (Task 3: draft is blocked entirely)', () => {
-  it('throws RecordNotPrintableError for a draft', () => {
-    expect(() => assertPrintable(baseRecord({ status: 'draft' }))).toThrow(RecordNotPrintableError);
-  });
-
-  it.each(['committed', 'reviewed', 'approved', 'superseded'] as const)('does not throw for status %s', (status) => {
+describe('assertPrintable (Phase 50C2: a draft prints too, as a DRAFT-watermarked preview)', () => {
+  it.each(['draft', 'committed', 'reviewed', 'approved', 'superseded'] as const)('does not throw for status %s', (status) => {
     expect(() => assertPrintable(baseRecord({ status }))).not.toThrow();
   });
 });
@@ -162,10 +158,11 @@ describe('recordTemplatePrintService.generatePdfBlob', () => {
     mocks.renderTemplateWithContext.mockResolvedValue({ pdf: fakePdf, missingData: [] });
   });
 
-  it('rejects a draft record before ever resolving a template version', async () => {
+  it('prints a draft record too (Phase 50C2): resolves its pinned template version and renders it', async () => {
     const record = baseRecord({ status: 'draft' });
-    await expect(recordTemplatePrintService.generatePdfBlob(fakePdfTemplate, record)).rejects.toThrow(RecordNotPrintableError);
-    expect(mocks.getVersion).not.toHaveBeenCalled();
+    await recordTemplatePrintService.generatePdfBlob(fakePdfTemplate, record);
+    expect(mocks.getVersion).toHaveBeenCalledWith('tpl1', 2);
+    expect(mocks.renderTemplateWithContext.mock.calls[0][1].record).toBe(record);
   });
 
   it('passes record + the PINNED recordTemplate snapshot into the render context', async () => {
@@ -199,8 +196,9 @@ describe('recordTemplatePrintService.generatePdfBlob', () => {
   });
 
   it.each([
-    ['committed', 'UNAPPROVED — NOT YET REVIEWED'],
-    ['reviewed', 'UNAPPROVED — PENDING FINAL APPROVAL'],
+    ['draft', 'DRAFT'],
+    ['committed', 'DRAFT'],
+    ['reviewed', 'DRAFT'],
     ['superseded', 'SUPERSEDED — SEE REVISION'],
   ] as const)('stamps a watermark on every page for status %s', async (status, expectedText) => {
     const record = baseRecord({ status });

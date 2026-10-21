@@ -34,7 +34,7 @@ import {
   type DraftStorage,
   type LocalDraftBackup,
 } from '../../../services/draftRecovery';
-import type { RecordRow, RoundEnvironment } from '../../../types';
+import type { RecordDirectionData, RecordRow, RoundEnvironment } from '../../../types';
 
 function browserStorage(): DraftStorage | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;
@@ -45,6 +45,13 @@ export interface UseDraftAutosaveOptions {
   recordId: string;
   rows: RecordRow[];
   environment: RoundEnvironment[];
+  /**
+   * Phase 49F2: the record's whole `directions` map, for a template with
+   * directions only. When given it is part of the change snapshot, the server
+   * save and the local backup; when omitted, this hook saves and backs up
+   * exactly what it did before.
+   */
+  directions?: Record<string, RecordDirectionData>;
   /** False for read-only / non-draft records — no autosave, local or server, runs at all. */
   enabled: boolean;
   debounceMs?: number;
@@ -83,18 +90,21 @@ export function findRecoverableDraft(
   serverRows: RecordRow[],
   serverEnvironment: RoundEnvironment[],
   storage?: DraftStorage,
+  /** Phase 49F2: the server's `directions` map, for a template with directions only. */
+  serverDirections?: Record<string, RecordDirectionData>,
 ): LocalDraftBackup | null {
   const store = storage ?? browserStorage();
   if (!store) return null;
   const local = loadLocalDraftBackup(store, recordId);
   if (!local) return null;
-  return localBackupDiffersFromServer(local, serverRows, serverEnvironment) ? local : null;
+  return localBackupDiffersFromServer(local, serverRows, serverEnvironment, serverDirections) ? local : null;
 }
 
 export function useDraftAutosave({
   recordId,
   rows,
   environment,
+  directions,
   enabled,
   debounceMs = 1500,
   storage,
@@ -110,16 +120,16 @@ export function useDraftAutosave({
   useEffect(() => {
     if (!enabled || !store) return;
 
-    saveLocalDraftBackup(store, recordId, rows, environment);
+    saveLocalDraftBackup(store, recordId, rows, environment, directions);
 
-    const snapshot = JSON.stringify({ rows, environment });
+    const snapshot = JSON.stringify(directions ? { rows, environment, directions } : { rows, environment });
     if (snapshot === lastSavedSnapshotRef.current) return;
 
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       setIsSaving(true);
       calibrationRecordService
-        .updateDraftRecord(recordId, { rows, environment })
+        .updateDraftRecord(recordId, directions ? { rows, environment, directions } : { rows, environment })
         .then(() => {
           lastSavedSnapshotRef.current = snapshot;
           setLastSavedAt(new Date());
@@ -135,7 +145,7 @@ export function useDraftAutosave({
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recordId, rows, environment, enabled, store, debounceMs]);
+  }, [recordId, rows, environment, directions, enabled, store, debounceMs]);
 
   return { isSaving, lastSavedAt, lastError };
 }

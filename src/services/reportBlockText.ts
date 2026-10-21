@@ -27,6 +27,7 @@
  */
 
 import type { FormulaValue } from '../modules/recorder/formula';
+import type { ReportBlock } from '../types';
 
 /**
  * The visible marker for a placeholder that could not be resolved (D7).
@@ -163,4 +164,28 @@ export function effectiveBlockText(args: {
   if (args.snapshot !== undefined) return args.snapshot;
   if (args.override !== undefined) return args.override;
   return args.templateDefault ?? '';
+}
+
+/**
+ * Phase 50D3 (R3): a direction's free remark as commit freezes it and REMARK
+ * reads it — every line break (CR LF, LF or CR) becomes one space, then the
+ * ends are trimmed. Spaces inside are kept as typed. "" means no remark.
+ */
+export function normaliseRemark(text: string): string {
+  return text.replace(/\r\n|\n|\r/g, ' ').trim();
+}
+
+/**
+ * Phase 50D3: does some report TEXT block read REMARK? True when one of its
+ * placeholders' expressions holds the word REMARK. The one test for "this
+ * template prints the free remark": commit stores the remark only then, and
+ * only then does the direction panel show its box. A table block is never
+ * looked at — REMARK is not available there.
+ */
+export function textBlocksUseRemark(blocks: readonly ReportBlock[] | undefined): boolean {
+  return (blocks ?? []).some(
+    (block) =>
+      block.kind === 'text' &&
+      extractPlaceholders(block.text ?? '').some((placeholder) => /\bREMARK\b/.test(placeholder.expression)),
+  );
 }

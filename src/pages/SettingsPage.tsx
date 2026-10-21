@@ -7,6 +7,7 @@ import { UsersAndRolesManagementModal } from '../components/UsersAndRolesManagem
 import { useJobIdSettings } from '../hooks/useJobIdSettings';
 import { useCustomerIdSettings } from '../hooks/useCustomerIdSettings';
 import { useCompanyInfo } from '../contexts/CompanyInfoContext';
+import { usePermissions } from '../contexts/PermissionContext';
 import { previewJobId } from '../services/jobIdService';
 import { previewCustomerId } from '../services/customerIdService';
 import { CustomerIdSettingsModal } from '../components/CustomerIdSettingsModal';
@@ -115,6 +116,7 @@ export const SettingsPage: React.FC = () => {
   const { settings: jobIdSettings, updateSettings, refreshSettings } = useJobIdSettings();
   const { settings: customerIdSettings, updateSettings: updateCustomerIdSettings, refreshSettings: refreshCustomerIdSettings } = useCustomerIdSettings();
   const { companyInfo, updateCompanyInfo, refreshCompanyInfo } = useCompanyInfo();
+  const { can } = usePermissions();
 
   const [showJobIdSettings, setShowJobIdSettings] = useState(false);
   const [showCustomerIdSettings, setShowCustomerIdSettings] = useState(false);
@@ -230,15 +232,18 @@ export const SettingsPage: React.FC = () => {
         <section>
           <SectionHeader title="Documents & Certificates" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <SettingsCard
-              icon={<FileTextIcon className="w-5 h-5" />}
-              iconBg="bg-purple-50"
-              iconColor="text-purple-600"
-              accentHover="hover:border-purple-300"
-              title="PDF Templates"
-              description="Design and manage reusable templates for calibration certificates, job reports, and staff records."
-              onClick={() => setShowPdfTemplateManager(true)}
-            />
+            {/* pdfTemplates.view gates only this management screen; printing stays open (Phase 48G). */}
+            {can('pdfTemplates.view') && (
+              <SettingsCard
+                icon={<FileTextIcon className="w-5 h-5" />}
+                iconBg="bg-purple-50"
+                iconColor="text-purple-600"
+                accentHover="hover:border-purple-300"
+                title="PDF Templates"
+                description="Design and manage reusable templates for calibration certificates, job reports, and staff records."
+                onClick={() => setShowPdfTemplateManager(true)}
+              />
+            )}
             <SettingsCard
               icon={<FilterIcon className="w-5 h-5" />}
               iconBg="bg-emerald-50"

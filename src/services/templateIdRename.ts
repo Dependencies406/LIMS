@@ -517,7 +517,8 @@ export interface PdfLayoutElementChange {
    * so scanning only the first would silently miss a reference.
    */
   pageNumber: number | null;
-  field: 'sections' | 'columns';
+  /** Phase 51 / 54C1: for the per-column maps, `before` / `after` list the map's keys. */
+  field: 'sections' | 'columns' | 'columnWidthPercents' | 'columnAlign' | 'columnNumberFormat';
   before: string[];
   after: string[];
 }
@@ -560,6 +561,18 @@ function rewriteRecordTableElement(
     if (after.some((key, i) => key !== table.columns![i])) {
       changes.push({ elementId: element.id, field: 'columns', before: table.columns, after });
       next = { ...next, columns: after };
+    }
+  }
+
+  // Phase 51 (54C1 adds columnNumberFormat): the per-column maps are keyed like `columns`, so their keys move too.
+  for (const field of ['columnWidthPercents', 'columnAlign', 'columnNumberFormat'] as const) {
+    const map = table[field] as Record<string, unknown> | undefined;
+    if (columnKeyRenames.size === 0 || !map) continue;
+    const before = Object.keys(map);
+    const after = before.map((key) => columnKeyRenames.get(key) ?? key);
+    if (after.some((key, i) => key !== before[i])) {
+      changes.push({ elementId: element.id, field, before, after });
+      next = { ...next, [field]: Object.fromEntries(after.map((key, i) => [key, map[before[i]]])) };
     }
   }
 

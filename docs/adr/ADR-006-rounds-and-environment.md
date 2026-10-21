@@ -1,5 +1,7 @@
 # ADR-006: Rounds are ordinary columns; round count is a template-level setting
 
+Amended by Phase 49E (2026-10-09): RH is no longer recorded; rounds carry labels and may be skipped by an unticked record-input checkbox.
+
 Date: 2026-07-30
 Status: Accepted
 

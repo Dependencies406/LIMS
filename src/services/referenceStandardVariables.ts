@@ -365,12 +365,16 @@ export function toStandardSnapshot(
   // the shape it had before ADR-021.
   const constants = equipment.constants;
   const hasConstants = !!constants && Object.keys(constants).length > 0;
+  // Phase 49H: written only when typed, so blank never reaches a certificate as "".
+  const traceability = equipment.traceability?.trim();
 
   return {
     equipmentId: equipment.id,
     ...(hasConstants ? { constants } : {}),
     equationId: equation.id,
     displayName: `${equipment.name} — ${equation.name}`,
+    equipmentName: equipment.name,
+    ...(traceability ? { traceability } : {}),
     equipmentCode: equipment.id,
     coefficients: toCanonicalAscending(equation),
     inputUnit: equation.inputUnit,

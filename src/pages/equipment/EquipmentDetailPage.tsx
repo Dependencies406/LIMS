@@ -263,6 +263,8 @@ function OverviewTab({
         model: form.model,
         serialNumber: form.serialNumber,
         capacity: form.capacity,
+        // Phase 49H: sent even when empty so that clearing the field is saved
+        traceability: form.traceability?.trim() ?? '',
         usageRange: form.usageRange,
         usageCriteria: form.usageCriteria,
         location: form.location,
@@ -304,6 +306,7 @@ function OverviewTab({
               { key: 'model', label: 'Model' },
               { key: 'serialNumber', label: 'Serial Number' },
               { key: 'capacity', label: 'Capacity' },
+              { key: 'traceability', label: 'Traceability' },
               { key: 'usageRange', label: 'Usage Range' },
               { key: 'usageCriteria', label: 'Usage Criteria' },
             ].map(({ key, label }) => (
@@ -552,6 +555,7 @@ function OverviewTab({
           <FieldRow label="Model" value={eq.model} />
           <FieldRow label="Serial Number" value={eq.serialNumber} mono />
           {eq.capacity && <FieldRow label="Capacity" value={eq.capacity} />}
+          {eq.traceability && <FieldRow label="Traceability" value={eq.traceability} />}
           {eq.usageRange && <FieldRow label="Usage Range" value={eq.usageRange} />}
           {eq.usageCriteria && <FieldRow label="Usage Criteria" value={eq.usageCriteria} />}
         </div>

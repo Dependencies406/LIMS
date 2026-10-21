@@ -17,6 +17,7 @@ import type {
   DocumentsTableColumnDef,
   TrebTableElement,
   RecordTableElement,
+  StandardsTableElement,
   PdfElementType,
 } from '../types';
 import { DOCUMENTS_TABLE_DEFAULT_COLUMNS, EQUIPMENT_TABLE_DEFAULT_COLUMNS, TRAINING_TABLE_DEFAULT_COLUMNS, assertNever } from '../types';
@@ -263,6 +264,21 @@ export function createPdfElement(
       } as RecordTableElement;
     }
 
+    case 'standards-table': {
+      // Phase 50E: a fixed header + 6 lines, read from the record itself —
+      // nothing to author but position, size and font size. Static: it never
+      // splits across pages (see StandardsTableElement).
+      const standardsOpts = options as StandardsTableElement;
+      return {
+        ...baseElement,
+        type: 'standards-table',
+        paginationMode: standardsOpts?.paginationMode ?? 'static',
+        width: standardsOpts?.width ?? 500,
+        height: standardsOpts?.height ?? 112,
+        fontSize: standardsOpts?.fontSize ?? 9,
+      } as StandardsTableElement;
+    }
+
     default:
       // If TypeScript raises an error here, a new PdfElementType was added
       // but createPdfElement has no case for it. Add a case above to fix.
@@ -320,6 +336,10 @@ export function getElementLabel(element: PdfElement): string {
   switch (element.type) {
     case 'text':
       const textEl = element as TextElement;
+      if (textEl.certificateText) {
+        // Phase 50D2B
+        return `🧾 Certificate text: ${textEl.certificateText.blockId || '(choose a sentence)'} · ${textEl.certificateText.directionId || 'all directions'}`;
+      }
       if (!textEl.dataSource && textEl.staticText) {
         return `📄 Static Text`;
       }
@@ -403,6 +423,11 @@ export function getElementLabel(element: PdfElement): string {
       const colCount = recordEl.columns?.length;
       return colCount ? `🧾 Record Table (${colCount} columns)` : '🧾 Record Table (all columns)';
     }
+
+    case 'standards-table':
+      // Phase 50E: the Layers row reads "Reference Standards" (layerDisplayName
+      // drops the emoji), the same words as the Add panel item.
+      return '📐 Reference Standards';
 
     default:
       // If TypeScript raises an error here, a new PdfElementType was added
