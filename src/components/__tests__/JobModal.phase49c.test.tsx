@@ -1,10 +1,11 @@
 /** @vitest-environment jsdom */
 /**
- * Phase 49C — the Record button on the Job item card is admin only.
+ * Phase 49C added the Record button on the Job item card; Phase 56 opened it
+ * to every signed-in user.
  *
- * Admin sees it and it opens /jobs/<jobId>/items/<itemId>/record; a non-admin
- * does not see it. The route guard (AdminRoute in App.tsx) is not covered here:
- * App has no render test, so the owner's browser check covers it.
+ * Admin and non-admin both see it, and it opens /jobs/<jobId>/items/<itemId>/record.
+ * The App route guard has no render test (App has no render test), so the
+ * owner's browser check covers it.
  *
  * Mocks follow JobModal.phase48c.test.tsx, with a shared navigate spy.
  */
@@ -164,7 +165,7 @@ function renderJobOnItemsTab(job: any, expectedCards: number) {
   );
 }
 
-describe('JobModal — Record button on the item card (Phase 49C, admin only)', () => {
+describe('JobModal — Record button on the item card (Phase 49C, every signed-in user since Phase 56)', () => {
   it('admin sees one Record button per saved item', () => {
     setRole(true);
     renderJobOnItemsTab(savedJob, 2);
@@ -172,11 +173,11 @@ describe('JobModal — Record button on the item card (Phase 49C, admin only)', 
     expect(screen.getAllByTitle(RECORD_TITLE)).toHaveLength(2);
   });
 
-  it('non-admin sees no Record button', () => {
+  it('non-admin sees one Record button per saved item', () => {
     setRole(false);
     renderJobOnItemsTab(savedJob, 2);
 
-    expect(screen.queryByTitle(RECORD_TITLE)).toBeNull();
+    expect(screen.getAllByTitle(RECORD_TITLE)).toHaveLength(2);
   });
 
   it('the button opens /jobs/<jobId>/items/<itemId>/record for its own item', () => {

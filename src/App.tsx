@@ -102,15 +102,8 @@ const AppContent: React.FC = () => {
           {/* Jobs */}
           <Route path="jobs" element={<JobsPage />} />
           <Route path="jobs/:jobId" element={<JobDetailPage />} />
-          {/* Recording sheet (Admin Only while the recorder is in development) */}
-          <Route
-            path="jobs/:jobId/items/:itemId/record"
-            element={
-              <AdminRoute>
-                <RecordEntryPage />
-              </AdminRoute>
-            }
-          />
+          {/* Recording sheet — every signed-in user (Phase 56, owner decision 2026-10-22); actions inside are gated by role permissions */}
+          <Route path="jobs/:jobId/items/:itemId/record" element={<RecordEntryPage />} />
 
           {/* Pending Requests */}
           <Route path="pending-jobs" element={<PendingJobsPage />} />

@@ -38,6 +38,7 @@ import {
 import type { RecorderTemplate, RecorderTemplateVersion } from '../types';
 import { verifyTemplate, findMissingConversionFactorWarnings, type ConversionFactorWarning } from './recorderTemplateValidation';
 import type { ValidationIssue } from '../modules/recorder/formula';
+import { getTemplateEquipmentTypeIds } from '../utils/templateEquipmentTypes';
 
 const TEMPLATES_COLLECTION = 'recorderTemplates';
 const VERSIONS_COLLECTION = 'recorderTemplateVersions';
@@ -99,11 +100,13 @@ export class TemplateVersionDeleteBlockedError extends Error {
 }
 
 const documentToTemplate = (docData: any, docId: string): RecorderTemplate => {
+  const equipmentTypeIds = getTemplateEquipmentTypeIds(docData);
   return {
     id: docId,
     name: docData.name || '',
     description: docData.description || undefined,
-    equipmentTypeId: docData.equipmentTypeId || '',
+    equipmentTypeId: equipmentTypeIds[0] ?? '',
+    equipmentTypeIds,
     roundCount: docData.roundCount ?? 1,
     defaultRowCount: docData.defaultRowCount ?? 1,
     allowRowAdd: docData.allowRowAdd !== false,
@@ -177,9 +180,11 @@ function stripUndefinedDeep<T>(value: T): T {
 const templateToDocument = (
   template: Omit<RecorderTemplate, 'id' | 'createdAt' | 'updatedAt'> & { createdAt?: Date; updatedAt?: Date }
 ): any => {
+  const equipmentTypeIds = getTemplateEquipmentTypeIds(template);
   const docData: any = {
     name: template.name,
-    equipmentTypeId: template.equipmentTypeId,
+    equipmentTypeId: equipmentTypeIds[0] ?? '',
+    equipmentTypeIds,
     roundCount: template.roundCount,
     defaultRowCount: template.defaultRowCount,
     allowRowAdd: template.allowRowAdd,
@@ -294,6 +299,21 @@ export const recorderTemplateService = {
   /** The currently active template for an equipment type, if any (for template lookup at record creation, later phases). */
   async getActiveTemplateByEquipmentTypeId(equipmentTypeId: string): Promise<RecorderTemplate | null> {
     try {
+      // The lock document is keyed by equipment type, so it finds a template
+      // that serves this type as a SECONDARY type too, which the equality
+      // query below (primary type only) cannot.
+      const lockSnap = await getDoc(doc(db, LOCKS_COLLECTION, equipmentTypeId));
+      if (lockSnap.exists()) {
+        const locked = await this.getTemplateById(lockSnap.data().templateId);
+        if (
+          locked &&
+          locked.status === 'active' &&
+          getTemplateEquipmentTypeIds(locked).includes(equipmentTypeId)
+        ) {
+          return locked;
+        }
+      }
+
       const q = query(
         collection(db, TEMPLATES_COLLECTION),
         where('equipmentTypeId', '==', equipmentTypeId),
@@ -308,13 +328,32 @@ export const recorderTemplateService = {
     }
   },
 
+  /**
+   * Which active template holds each equipment type, for the builder's type
+   * picker to grey out types another template already owns. Advisory only:
+   * publishTemplate is what enforces it.
+   */
+  async getEquipmentTypeClaims(): Promise<Map<string, { templateId: string; templateName: string }>> {
+    const [locks, templates] = await Promise.all([
+      getDocs(query(collection(db, LOCKS_COLLECTION))),
+      this.getAllTemplates(),
+    ]);
+    const names = new Map(templates.map((t) => [t.id, t.name]));
+    const claims = new Map<string, { templateId: string; templateName: string }>();
+    locks.docs.forEach((d) => {
+      const templateId = d.data().templateId as string;
+      claims.set(d.id, { templateId, templateName: names.get(templateId) ?? templateId });
+    });
+    return claims;
+  },
+
   /** Creates a new draft. Does not touch the active-lock — only publishing does. */
   async createTemplate(
     template: Omit<RecorderTemplate, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'version'>
   ): Promise<string> {
     try {
       if (!template.name.trim()) throw new Error('Name is required');
-      if (!template.equipmentTypeId) throw new Error('An equipment type is required');
+      if (getTemplateEquipmentTypeIds(template).length === 0) throw new Error('An equipment type is required');
 
       const now = new Date();
       const docData = templateToDocument({
@@ -354,20 +393,34 @@ export const recorderTemplateService = {
       const existing = await this.getTemplateById(id);
       if (!existing) throw new Error('Recorder template not found');
 
-      if (
-        updates.equipmentTypeId !== undefined &&
-        updates.equipmentTypeId !== existing.equipmentTypeId &&
-        existing.status === 'active'
-      ) {
-        throw new Error(
-          'Cannot change the equipment type of an active template. Archive it first.',
-        );
+      // `equipmentTypeIds` wins when both are given; a caller that only knows
+      // the single `equipmentTypeId` means "exactly this one type".
+      let newTypeIds: string[] | undefined;
+      if (updates.equipmentTypeIds !== undefined) {
+        newTypeIds = getTemplateEquipmentTypeIds({ equipmentTypeIds: updates.equipmentTypeIds });
+      } else if (updates.equipmentTypeId !== undefined) {
+        newTypeIds = getTemplateEquipmentTypeIds({ equipmentTypeId: updates.equipmentTypeId });
+      }
+      if (newTypeIds) {
+        if (newTypeIds.length === 0) throw new Error('An equipment type is required');
+        const currentTypeIds = getTemplateEquipmentTypeIds(existing);
+        const changed =
+          newTypeIds.length !== currentTypeIds.length ||
+          newTypeIds.some((typeId) => !currentTypeIds.includes(typeId));
+        if (changed && existing.status === 'active') {
+          throw new Error(
+            'Cannot change the equipment types of an active template. Archive it first.',
+          );
+        }
       }
 
       const updateData: any = {};
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.description !== undefined) updateData.description = updates.description;
-      if (updates.equipmentTypeId !== undefined) updateData.equipmentTypeId = updates.equipmentTypeId;
+      if (newTypeIds) {
+        updateData.equipmentTypeId = newTypeIds[0];
+        updateData.equipmentTypeIds = newTypeIds;
+      }
       if (updates.roundCount !== undefined) updateData.roundCount = updates.roundCount;
       if (updates.defaultRowCount !== undefined) updateData.defaultRowCount = updates.defaultRowCount;
       if (updates.allowRowAdd !== undefined) updateData.allowRowAdd = updates.allowRowAdd;
@@ -417,14 +470,21 @@ export const recorderTemplateService = {
           throw new TemplateNotPublishableError(issues);
         }
 
-        const lockRef = doc(db, LOCKS_COLLECTION, template.equipmentTypeId);
-        const lockSnap = await transaction.get(lockRef);
+        // Every type is claimed in this one transaction: if ANY of them is
+        // held by another template, nothing is claimed at all.
+        const typeIds = getTemplateEquipmentTypeIds(template);
+        if (typeIds.length === 0) throw new Error('An equipment type is required');
+        const lockRefs = typeIds.map((typeId) => doc(db, LOCKS_COLLECTION, typeId));
+        const lockSnaps = [];
+        for (const lockRef of lockRefs) lockSnaps.push(await transaction.get(lockRef));
 
-        if (lockSnap.exists() && lockSnap.data().templateId !== id) {
-          throw new Error(
-            `Equipment type already has a different active template (${lockSnap.data().templateId}). Archive it first.`,
-          );
-        }
+        lockSnaps.forEach((lockSnap, i) => {
+          if (lockSnap.exists() && lockSnap.data().templateId !== id) {
+            throw new Error(
+              `Equipment type "${typeIds[i]}" already has a different active template (${lockSnap.data().templateId}). Archive it first.`,
+            );
+          }
+        });
 
         const nextVersion = template.version + 1;
         const versionId = `${id}_v${nextVersion}`;
@@ -452,10 +512,12 @@ export const recorderTemplateService = {
           updatedBy: publishedBy,
         });
 
-        transaction.set(lockRef, {
-          templateId: id,
-          equipmentTypeId: template.equipmentTypeId,
-          updatedAt: serverTimestamp(),
+        lockRefs.forEach((lockRef, i) => {
+          transaction.set(lockRef, {
+            templateId: id,
+            equipmentTypeId: typeIds[i],
+            updatedAt: serverTimestamp(),
+          });
         });
 
         return { version: nextVersion };
@@ -486,12 +548,15 @@ export const recorderTemplateService = {
         }
         const template = documentToTemplate(templateSnap.data(), templateSnap.id);
 
-        const lockRef = doc(db, LOCKS_COLLECTION, template.equipmentTypeId);
-        const lockSnap = await transaction.get(lockRef);
-
-        if (lockSnap.exists() && lockSnap.data().templateId === id) {
-          transaction.delete(lockRef);
+        const lockRefs = getTemplateEquipmentTypeIds(template).map((typeId) =>
+          doc(db, LOCKS_COLLECTION, typeId),
+        );
+        const ownedLockRefs = [];
+        for (const lockRef of lockRefs) {
+          const lockSnap = await transaction.get(lockRef);
+          if (lockSnap.exists() && lockSnap.data().templateId === id) ownedLockRefs.push(lockRef);
         }
+        ownedLockRefs.forEach((lockRef) => transaction.delete(lockRef));
 
         transaction.update(templateRef, {
           status: 'archived',
@@ -503,6 +568,39 @@ export const recorderTemplateService = {
       console.error('Error archiving recorder template:', error);
       if (error.message) throw error;
       throw new Error('Failed to archive recorder template');
+    }
+  },
+
+  /**
+   * Brings an archived template back as a draft. The version counter is
+   * kept: records pin `(templateId, version)` snapshots (ADR-005), so the
+   * next publish must become a NEW version, never reuse an old number.
+   * No lock is claimed here — publishing claims them, and is refused then
+   * if another template has taken any of this template's types meanwhile.
+   */
+  async restoreTemplate(id: string, updatedBy: string): Promise<void> {
+    try {
+      const templateRef = doc(db, TEMPLATES_COLLECTION, id);
+
+      await runTransaction(db, async (transaction) => {
+        const templateSnap = await transaction.get(templateRef);
+        if (!templateSnap.exists()) {
+          throw new Error('Recorder template not found');
+        }
+        if (templateSnap.data().status !== 'archived') {
+          throw new Error('Only archived templates can be restored.');
+        }
+
+        transaction.update(templateRef, {
+          status: 'draft',
+          updatedAt: serverTimestamp(),
+          updatedBy,
+        });
+      });
+    } catch (error: any) {
+      console.error('Error restoring recorder template:', error);
+      if (error.message) throw error;
+      throw new Error('Failed to restore recorder template');
     }
   },
 
@@ -623,12 +721,14 @@ export const recorderTemplateService = {
         }
         const template = documentToTemplate(templateSnap.data(), templateSnap.id);
 
-        let lockRefToDelete: ReturnType<typeof doc> | null = null;
+        const lockRefsToDelete: ReturnType<typeof doc>[] = [];
         if (template.status === 'active') {
-          const lockRef = doc(db, LOCKS_COLLECTION, template.equipmentTypeId);
-          const lockSnap = await transaction.get(lockRef);
-          if (lockSnap.exists() && lockSnap.data().templateId === id) {
-            lockRefToDelete = lockRef;
+          for (const typeId of getTemplateEquipmentTypeIds(template)) {
+            const lockRef = doc(db, LOCKS_COLLECTION, typeId);
+            const lockSnap = await transaction.get(lockRef);
+            if (lockSnap.exists() && lockSnap.data().templateId === id) {
+              lockRefsToDelete.push(lockRef);
+            }
           }
         }
 
@@ -645,9 +745,7 @@ export const recorderTemplateService = {
 
         if (template.status === 'active') {
           updates.status = 'draft';
-          if (lockRefToDelete) {
-            transaction.delete(lockRefToDelete);
-          }
+          lockRefsToDelete.forEach((lockRef) => transaction.delete(lockRef));
         }
 
         transaction.update(templateRef, updates);

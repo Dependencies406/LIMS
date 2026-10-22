@@ -27,6 +27,13 @@ import { getNextCustomerId, incrementCustomerIdSequence } from '../services/cust
 import { IconButton, PlusIcon, DuplicateIcon, ExcelIcon, CheckIcon } from './common';
 import { JobAttachmentsPanel } from './JobAttachmentsPanel';
 import { JobAssignmentModal, type JobAssignmentResult } from './JobAssignmentModal';
+import { ItemSearchPopup } from './ItemSearchPopup';
+import {
+  listPreviousCertificates,
+  itemHasDetails,
+  fillItemFromCertificate,
+  type PreviousCertificate,
+} from '../utils/previousCertificates';
 
 interface JobModalProps {
   job: Job | null;
@@ -1299,6 +1306,80 @@ export const JobModal: React.FC<JobModalProps> = ({
     });
   };
 
+  // ── Item Search (Phase 55): fill an item from a previous certificate ──
+  // Jobs are loaded once per form, as soon as a customer code is on it, so the
+  // popup opens ready; a customer change only re-filters the loaded jobs.
+  const [previousJobs, setPreviousJobs] = useState<Job[] | null>(null);
+  const [previousJobsLoading, setPreviousJobsLoading] = useState(false);
+  const [previousJobsError, setPreviousJobsError] = useState('');
+  const [itemSearchRow, setItemSearchRow] = useState<number | null>(null);
+  const searchCustomerCode = String(form.customerCode ?? '').trim();
+
+  const loadPreviousJobs = useCallback(() => {
+    const failed = () => {
+      setPreviousJobsLoading(false);
+      setPreviousJobsError('Could not load previous certificates.');
+    };
+    setPreviousJobsLoading(true);
+    setPreviousJobsError('');
+    let pending: Promise<Job[]>;
+    try {
+      // Inside try: a service without getAllJobs (as in the JobModal test
+      // mocks) throws synchronously here, before any promise exists.
+      pending = jobService.getAllJobs();
+    } catch {
+      failed();
+      return;
+    }
+    pending.then(
+      (jobs) => {
+        setPreviousJobs(jobs);
+        setPreviousJobsLoading(false);
+      },
+      failed
+    );
+  }, []);
+
+  useEffect(() => {
+    // A failed load is retried only when the popup is opened again.
+    if (!searchCustomerCode || previousJobs !== null || previousJobsLoading || previousJobsError) return;
+    loadPreviousJobs();
+  }, [searchCustomerCode, previousJobs, previousJobsLoading, previousJobsError, loadPreviousJobs]);
+
+  const previousCertificates = useMemo(
+    () => listPreviousCertificates(previousJobs ?? [], searchCustomerCode, currentJob?.id ?? null),
+    [previousJobs, searchCustomerCode, currentJob?.id]
+  );
+
+  const itemSearchBlockedReason = (eq: Equipment): string => {
+    if (!searchCustomerCode) return 'Pick the customer from the customer list first';
+    if (String(eq.certificateNumber ?? '').trim()) return 'This item already has a certificate number';
+    return '';
+  };
+
+  const openItemSearch = (index: number) => {
+    if (previousJobsError && !previousJobsLoading) loadPreviousJobs();
+    setItemSearchRow(index);
+  };
+
+  const applyPreviousCertificate = (index: number, certificate: PreviousCertificate) => {
+    const target = equipment[index];
+    if (!target) return;
+    if (
+      itemHasDetails(target) &&
+      !window.confirm(`Replace the details in Item ${index + 1} with certificate ${certificate.certificateNumber}?`)
+    ) {
+      return;
+    }
+    const filled = fillItemFromCertificate(target, certificate.item);
+    setEquipment((prev) => prev.map((eq, i) => (i === index ? fillItemFromCertificate(eq, certificate.item) : eq)));
+    if (!filled.equipmentTypeId && filled.name.trim()) {
+      // Resolve the equipment type the same way as typing the name.
+      handleEquipmentTypeNameChange(index, filled.name);
+    }
+    setItemSearchRow(null);
+  };
+
   const toggleItemPanel = (index: number) => {
     setItemExpanded((prev) =>
       prev.map((open, i) => (i === index ? !open : open))
@@ -1687,6 +1768,18 @@ export const JobModal: React.FC<JobModalProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Item Search (Phase 55) — fill an item from a previous certificate */}
+        {itemSearchRow !== null && (
+          <ItemSearchPopup
+            itemNumber={itemSearchRow + 1}
+            certificates={previousCertificates}
+            loading={previousJobsLoading}
+            error={previousJobsError}
+            onSelect={(c) => applyPreviousCertificate(itemSearchRow, c)}
+            onClose={() => setItemSearchRow(null)}
+          />
         )}
 
         {/* Move to Recycle Bin — first-step confirmation (soft delete) */}
@@ -2883,8 +2976,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                         : <ExcelIcon className="w-4 h-4" />
                       }
                     </button>
-                    {/* Admin-only while the recorder is in development (owner decision 2026-10-08). */}
-                    {isAdmin && currentJob?.id && eq.id ? (
+                    {/* Every signed-in user (Phase 56, owner decision 2026-10-22). */}
+                    {currentJob?.id && eq.id ? (
                       <button
                         type="button"
                         onClick={() => navigate(`/jobs/${currentJob.id}/items/${eq.id}/record`)}
@@ -2896,6 +2989,18 @@ export const JobModal: React.FC<JobModalProps> = ({
                         </svg>
                       </button>
                     ) : null}
+                    <button
+                      type="button"
+                      onClick={() => openItemSearch(index)}
+                      disabled={formDisabled || Boolean(itemSearchBlockedReason(eq))}
+                      title={itemSearchBlockedReason(eq) || 'Fill this item from a previous certificate'}
+                      className="shrink-0 p-1.5 rounded-lg border border-gray-200 bg-white text-gray-500 hover:text-blue-600 hover:bg-blue-50 hover:border-blue-200 transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-500 disabled:hover:border-gray-200"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="11" cy="11" r="7" />
+                        <path d="M21 21l-4.35-4.35" />
+                      </svg>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -3456,6 +3561,15 @@ export const JobModal: React.FC<JobModalProps> = ({
                               ? <CheckIcon className="w-3.5 h-3.5" />
                               : <ExcelIcon className="w-3.5 h-3.5" />
                             }
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openItemSearch(index)}
+                            disabled={formDisabled || Boolean(itemSearchBlockedReason(eq))}
+                            className="shrink-0 rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs font-medium text-blue-600 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
+                            title={itemSearchBlockedReason(eq) || 'Fill this item from a previous certificate'}
+                          >
+                            Find
                           </button>
                           <button
                             type="button"

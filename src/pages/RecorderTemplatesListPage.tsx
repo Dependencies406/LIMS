@@ -7,6 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { recorderTemplateService } from '../services/recorderTemplateService';
+import { getTemplateEquipmentTypeIds } from '../utils/templateEquipmentTypes';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
 import { useToast } from '../hooks/useToast';
 import { usePermission } from '../hooks/usePermission';
@@ -30,6 +31,8 @@ export const RecorderTemplatesListPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  // Phase 59: archived templates are hidden; ticking this lists only them.
+  const [showArchived, setShowArchived] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEquipmentTypeId, setNewEquipmentTypeId] = useState('');
 
@@ -53,6 +56,8 @@ export const RecorderTemplatesListPage: React.FC = () => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const visibleTemplates = templates.filter((t) => (t.status === 'archived') === showArchived);
 
   const equipmentTypeName = (id: string) => equipmentTypes.find((t) => t.id === id)?.name || id;
 
@@ -165,7 +170,18 @@ export const RecorderTemplatesListPage: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-2">
-            {templates.map((template) => (
+            <label className="flex items-center gap-2 mb-4 text-sm text-gray-600">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(e) => setShowArchived(e.target.checked)}
+              />
+              Show archived templates
+            </label>
+            {showArchived && visibleTemplates.length === 0 && (
+              <p className="text-sm text-gray-500">No archived templates</p>
+            )}
+            {visibleTemplates.map((template) => (
               <div key={template.id} className="rounded-xl border border-gray-200 bg-white px-4 py-3.5 flex items-center gap-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -177,7 +193,7 @@ export const RecorderTemplatesListPage: React.FC = () => {
                       <span className="text-xs text-gray-400">v{template.version}</span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">{equipmentTypeName(template.equipmentTypeId)}</p>
+                  <p className="text-xs text-gray-400 mt-1">{getTemplateEquipmentTypeIds(template).map(equipmentTypeName).join(', ')}</p>
                 </div>
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   <button

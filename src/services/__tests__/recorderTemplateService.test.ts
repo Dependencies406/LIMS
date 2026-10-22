@@ -670,3 +670,172 @@ describe('recorderTemplateService.deleteVersion — Phase 25 Task 2b/2c: per-ver
     expect(countFn).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('recorderTemplateService — one template, several equipment types', () => {
+  const lockPaths = () =>
+    [...(firebaseMock as any).store.keys()].filter((p: string) => p.startsWith('recorderTemplateActiveLocks/')).sort();
+
+  it('stores every type and keeps the first as the primary equipmentTypeId', async () => {
+    const id = await recorderTemplateService.createTemplate(
+      newTemplate({ equipmentTypeId: 'a', equipmentTypeIds: ['a', 'b', 'c'] }),
+    );
+    const stored = await recorderTemplateService.getTemplateById(id);
+    expect(stored!.equipmentTypeIds).toEqual(['a', 'b', 'c']);
+    expect(stored!.equipmentTypeId).toBe('a');
+  });
+
+  it('a template with only the old single equipmentTypeId reads as a one-item list', async () => {
+    (firebaseMock as any).store.set('recorderTemplates/legacy', {
+      data: { name: 'Legacy', equipmentTypeId: 'old-type', status: 'draft', version: 0 },
+    });
+    const stored = await recorderTemplateService.getTemplateById('legacy');
+    expect(stored!.equipmentTypeIds).toEqual(['old-type']);
+    expect(stored!.equipmentTypeId).toBe('old-type');
+  });
+
+  it('publishing claims one lock per type', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate({ equipmentTypeIds: ['a', 'b'] }));
+    await recorderTemplateService.publishTemplate(id, 'admin1');
+    expect(lockPaths()).toEqual(['recorderTemplateActiveLocks/a', 'recorderTemplateActiveLocks/b']);
+  });
+
+  it('refuses to publish when ANY of its types is held by another active template, and claims nothing', async () => {
+    const idA = await recorderTemplateService.createTemplate(newTemplate({ name: 'A', equipmentTypeIds: ['a', 'b'] }));
+    const idB = await recorderTemplateService.createTemplate(newTemplate({ name: 'B', equipmentTypeIds: ['c', 'b'] }));
+    await recorderTemplateService.publishTemplate(idA, 'admin1');
+
+    await expect(recorderTemplateService.publishTemplate(idB, 'admin1')).rejects.toThrow(
+      /already has a different active template/,
+    );
+    expect(lockPaths()).toEqual(['recorderTemplateActiveLocks/a', 'recorderTemplateActiveLocks/b']);
+    expect((await recorderTemplateService.getTemplateById(idB))!.status).toBe('draft');
+  });
+
+  it('two templates with different types publish side by side', async () => {
+    const idA = await recorderTemplateService.createTemplate(newTemplate({ name: 'A', equipmentTypeIds: ['a', 'b'] }));
+    const idB = await recorderTemplateService.createTemplate(newTemplate({ name: 'B', equipmentTypeIds: ['c', 'd'] }));
+    await recorderTemplateService.publishTemplate(idA, 'admin1');
+    await expect(recorderTemplateService.publishTemplate(idB, 'admin1')).resolves.toEqual({ version: 1 });
+  });
+
+  it('archiving releases every lock, so another template can take those types', async () => {
+    const idA = await recorderTemplateService.createTemplate(newTemplate({ name: 'A', equipmentTypeIds: ['a', 'b'] }));
+    const idB = await recorderTemplateService.createTemplate(newTemplate({ name: 'B', equipmentTypeIds: ['b', 'a'] }));
+    await recorderTemplateService.publishTemplate(idA, 'admin1');
+    await recorderTemplateService.archiveTemplate(idA, 'admin1');
+    expect(lockPaths()).toEqual([]);
+    await expect(recorderTemplateService.publishTemplate(idB, 'admin1')).resolves.toEqual({ version: 1 });
+  });
+
+  it('resetting an active template releases every lock', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate({ equipmentTypeIds: ['a', 'b'] }));
+    await recorderTemplateService.publishTemplate(id, 'admin1');
+    await recorderTemplateService.resetTemplateVersion(id, 'admin1', vi.fn().mockResolvedValue(0));
+    expect(lockPaths()).toEqual([]);
+  });
+
+  it('is transactional across types: two concurrent publishes sharing one type — exactly one wins', async () => {
+    const idA = await recorderTemplateService.createTemplate(newTemplate({ name: 'A', equipmentTypeIds: ['a', 'x'] }));
+    const idB = await recorderTemplateService.createTemplate(newTemplate({ name: 'B', equipmentTypeIds: ['b', 'x'] }));
+    const results = await Promise.allSettled([
+      recorderTemplateService.publishTemplate(idA, 'admin1'),
+      recorderTemplateService.publishTemplate(idB, 'admin1'),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    const lockOwners = new Set(
+      lockPaths().map((p: string) => (firebaseMock as any).store.get(p).data.templateId),
+    );
+    expect(lockOwners.size).toBe(1);
+  });
+
+  it('getActiveTemplateByEquipmentTypeId finds the template by a SECONDARY type', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate({ equipmentTypeIds: ['a', 'b'] }));
+    await recorderTemplateService.publishTemplate(id, 'admin1');
+    expect((await recorderTemplateService.getActiveTemplateByEquipmentTypeId('b'))?.id).toBe(id);
+    expect((await recorderTemplateService.getActiveTemplateByEquipmentTypeId('a'))?.id).toBe(id);
+  });
+
+  it('changing the types of an active template is refused until it is archived', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate({ equipmentTypeIds: ['a', 'b'] }));
+    await recorderTemplateService.publishTemplate(id, 'admin1');
+    await expect(
+      recorderTemplateService.updateTemplate(id, { equipmentTypeIds: ['a', 'b', 'c'] }),
+    ).rejects.toThrow(/Archive it first/);
+    // Re-saving the SAME types (what the builder's Save does) is fine.
+    await expect(
+      recorderTemplateService.updateTemplate(id, { equipmentTypeId: 'a', equipmentTypeIds: ['a', 'b'] }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('refuses to save a template with no equipment type left', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate());
+    await expect(recorderTemplateService.updateTemplate(id, { equipmentTypeIds: [] })).rejects.toThrow(
+      /equipment type is required/,
+    );
+  });
+
+  it('restoreTemplate turns an archived template back into a draft, keeping its version and claiming no lock', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate({ equipmentTypeIds: ['a', 'b'] }));
+    await recorderTemplateService.publishTemplate(id, 'admin1'); // v1
+    await recorderTemplateService.publishTemplate(id, 'admin1'); // v2
+    await recorderTemplateService.archiveTemplate(id, 'admin1');
+
+    await recorderTemplateService.restoreTemplate(id, 'admin2');
+
+    const restored = await recorderTemplateService.getTemplateById(id);
+    expect(restored!.status).toBe('draft');
+    expect(restored!.version).toBe(2);
+    expect(restored!.updatedBy).toBe('admin2');
+    expect(lockPaths()).toEqual([]);
+    // The old snapshots are untouched.
+    expect(await recorderTemplateService.getVersion(id, 2)).not.toBeNull();
+  });
+
+  it('publishing a restored template makes it the NEXT version and claims its locks again', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate({ equipmentTypeIds: ['a', 'b'] }));
+    await recorderTemplateService.publishTemplate(id, 'admin1'); // v1
+    await recorderTemplateService.archiveTemplate(id, 'admin1');
+    await recorderTemplateService.restoreTemplate(id, 'admin1');
+
+    await expect(recorderTemplateService.publishTemplate(id, 'admin1')).resolves.toEqual({ version: 2 });
+    expect((await recorderTemplateService.getTemplateById(id))!.status).toBe('active');
+    expect(lockPaths()).toEqual(['recorderTemplateActiveLocks/a', 'recorderTemplateActiveLocks/b']);
+  });
+
+  it('a restored template whose type was taken meanwhile stays a draft: its publish is refused', async () => {
+    const idA = await recorderTemplateService.createTemplate(newTemplate({ name: 'A', equipmentTypeIds: ['a', 'b'] }));
+    await recorderTemplateService.publishTemplate(idA, 'admin1');
+    await recorderTemplateService.archiveTemplate(idA, 'admin1');
+    const idB = await recorderTemplateService.createTemplate(newTemplate({ name: 'B', equipmentTypeIds: ['b'] }));
+    await recorderTemplateService.publishTemplate(idB, 'admin1');
+
+    await recorderTemplateService.restoreTemplate(idA, 'admin1');
+    await expect(recorderTemplateService.publishTemplate(idA, 'admin1')).rejects.toThrow(
+      /already has a different active template/,
+    );
+    expect((await recorderTemplateService.getTemplateById(idA))!.status).toBe('draft');
+  });
+
+  it('restoreTemplate refuses a template that is not archived', async () => {
+    const id = await recorderTemplateService.createTemplate(newTemplate());
+    await expect(recorderTemplateService.restoreTemplate(id, 'admin1')).rejects.toThrow(
+      /Only archived templates can be restored/,
+    );
+    await recorderTemplateService.publishTemplate(id, 'admin1');
+    await expect(recorderTemplateService.restoreTemplate(id, 'admin1')).rejects.toThrow(
+      /Only archived templates can be restored/,
+    );
+    expect((await recorderTemplateService.getTemplateById(id))!.status).toBe('active');
+  });
+
+  it('getEquipmentTypeClaims names the active template holding each type', async () => {
+    const id = await recorderTemplateService.createTemplate(
+      newTemplate({ name: 'Force', equipmentTypeIds: ['a', 'b'] }),
+    );
+    await recorderTemplateService.publishTemplate(id, 'admin1');
+    const claims = await recorderTemplateService.getEquipmentTypeClaims();
+    expect(claims.get('b')).toEqual({ templateId: id, templateName: 'Force' });
+    expect(claims.has('zzz')).toBe(false);
+  });
+});

@@ -45,10 +45,10 @@ export const UserGridView: React.FC<UserGridViewProps> = ({
 
             {/* Name */}
             <div>
-              <h3 className="text-sm font-semibold text-gray-900 truncate">
+              <h3 className="text-base font-semibold text-gray-900 truncate">
                 {user.firstName} {user.lastName}
               </h3>
-              <p className="text-xs text-gray-500 truncate">{user.position || 'No position'}</p>
+              <p className="text-sm text-gray-500 truncate">{user.position || 'No position'}</p>
             </div>
 
             {/* Role Badge */}

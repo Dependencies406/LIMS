@@ -514,6 +514,63 @@ function resolveSelectedTraceableCell(
   };
 }
 
+/**
+ * Phase 58A — on-screen keyboard on tablets. TREB 38.6.2 sets
+ * `edit_node.inputMode = 'none'` on its in-cell editor (`.treb-overlay-editor`,
+ * treb-grid/src/editors/overlay_editor.ts:139, "attempting to cancel 'auto'
+ * keyboard on ios"; dist/chunk-SEIMDT3R.mjs line 6 in the installed copy),
+ * so tapping a cell never brings up a keyboard. Where that editor gets focus:
+ * types/grid.ts:1880-1885 `Focus()` focuses the container when `is_mobile`
+ * (util/ua.ts:39-49 — iPad/iPhone/android/samsung in the userAgent; iPadOS
+ * Safari usually reports "Macintosh", so an iPad likely takes the desktop
+ * path and focuses the editor on a single tap), and grid.ts:4406-4411
+ * focuses the editor on a double-tap when `is_mobile`. TREB has no touch
+ * handling of its own. TREB is not patched; this sets inputMode back on the
+ * editor node from outside.
+ *
+ * Event order: the `selection` event reaches our Subscribe through two
+ * Promise.resolve() deferrals (grid_events, then the embed's own events), so
+ * it runs AFTER TREB has already focused the editor for that tap. A browser
+ * that reads inputMode only at focus time may therefore show the keyboard
+ * chosen for the PREVIOUS selection — the mount-time 'decimal' covers the
+ * first tap. Only a device test shows this.
+ *
+ * Keyboard per cell (owner rulings 2026-10-22): a `number` input column gets
+ * 'decimal' (readings, may be negative); a `text`/`selection` input column
+ * gets 'text' (columnRoleFor calls these 'input' too); formula, standard,
+ * header rows, the Summary tab, a multi-cell range and no selection get
+ * 'none' so the keyboard does not cover the screen there.
+ */
+type EditorInputMode = 'decimal' | 'text' | 'none';
+
+/** Sets inputMode on the grid's in-cell editor; does nothing if TREB has no such node. */
+function setEditorInputMode(container: HTMLElement, mode: EditorInputMode): void {
+  const editor = container.querySelector<HTMLElement>('.treb-overlay-editor');
+  if (editor) editor.inputMode = mode;
+}
+
+/** The keyboard for the current selection — same selection parsing as `resolveSelectedTraceableCell`. */
+function editorInputModeForSelection(
+  sheet: EmbeddedSpreadsheet,
+  layout: GridLayout,
+  summarySheetId: number | null,
+): EditorInputMode {
+  const qualified = sheet.GetSelection(true);
+  if (!qualified) return 'none';
+  const plain = sheet.GetSelection(false);
+  const match = /^([A-Z]+)(\d+)(?::|$)/.exec(plain);
+  if (!match) return 'none';
+  if (plain.includes(':')) return 'none'; // multi-cell range
+  if (isSummarySelection(sheet, qualified, summarySheetId)) return 'none';
+
+  const rowNumber = parseInt(match[2], 10) - 1; // GetSelection's row is 1-based
+  if (rowNumber < FIRST_DATA_ROW) return 'none'; // a header row
+  const columnIndex = getColumnIndex(match[1]);
+  const column = layout.columns.find((c) => c.gridColumnIndex === columnIndex);
+  if (!column || columnRoleFor(column.column) !== 'input') return 'none';
+  return column.column.type === 'number' ? 'decimal' : 'text';
+}
+
 function applyLayout(
   sheet: EmbeddedSpreadsheet,
   layout: GridLayout,
@@ -818,6 +875,10 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
         sheet.ActivateSheet(0);
       }
 
+      // Phase 58A: let the tablet keyboard appear (see setEditorInputMode's
+      // comment). A read-only grid keeps TREB's 'none'.
+      if (!isReadOnly) setEditorInputMode(container, 'decimal');
+
       // Phase 20 Task 4: TREB's own doc says Resize() "should be called
       // automatically by a resize observer set in the containing tag class"
       // — but CreateSpreadsheet is handed a plain div here, so nothing does
@@ -837,6 +898,9 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       const token: number = sheet.Subscribe((event: EmbeddedSheetEvent) => {
         if (event.type === 'selection') {
           onCellSelectRef.current?.(resolveSelectedTraceableCell(sheet, layoutRef.current, template, summarySheetIdRef.current));
+          if (!isReadOnly) {
+            setEditorInputMode(container, editorInputModeForSelection(sheet, layoutRef.current, summarySheetIdRef.current));
+          }
           return;
         }
         if (event.type !== 'document-change' || isReadOnly) return;

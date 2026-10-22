@@ -16,6 +16,7 @@ import {
   TemplateVersionResetBlockedError,
   TemplateVersionDeleteBlockedError,
 } from '../services/recorderTemplateService';
+import { getTemplateEquipmentTypeIds } from '../utils/templateEquipmentTypes';
 import { calibrationRecordService } from '../services/calibrationRecordService';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
 import { evaluateMockup, type MockupResult } from '../services/recorderTemplateMockup';
@@ -93,7 +94,7 @@ const RENAME_KIND_LABEL: Record<TemplateIdRename['kind'], string> = {
 
 type EditableTemplate = Pick<
   RecorderTemplate,
-  | 'name' | 'description' | 'equipmentTypeId' | 'roundCount' | 'defaultRowCount'
+  | 'name' | 'description' | 'equipmentTypeId' | 'equipmentTypeIds' | 'roundCount' | 'defaultRowCount'
   | 'allowRowAdd' | 'recordNumberFormat' | 'sections' | 'summaryFields' | 'customFunctions'
   | 'reportBlocks' | 'recordInputs' | 'environmentRounds' | 'directions' | 'directionInputs'
 >;
@@ -514,6 +515,9 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
   const [original, setOriginal] = useState<RecorderTemplate | null>(null);
   const [draft, setDraft] = useState<EditableTemplate | null>(null);
   const [equipmentTypes, setEquipmentTypes] = useState<CertificateNumberConfig[]>([]);
+  // Equipment type id -> the active template holding it. Advisory (greys out
+  // taken types); publishTemplate is what actually enforces it.
+  const [typeClaims, setTypeClaims] = useState<Map<string, { templateId: string; templateName: string }>>(new Map());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [issues, setIssues] = useState<ValidationIssue[] | null>(null);
@@ -596,6 +600,17 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
     }
   };
 
+  // Its own try/catch: the claims only grey out the picker, so a failure here
+  // must never stop the template itself from loading. Re-run after publish,
+  // archive and restore, which are what change who holds which type.
+  const loadTypeClaims = async () => {
+    try {
+      setTypeClaims(await recorderTemplateService.getEquipmentTypeClaims());
+    } catch {
+      setTypeClaims(new Map());
+    }
+  };
+
   useEffect(() => {
     if (!templateId) return;
     (async () => {
@@ -615,6 +630,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
           name: tpl.name,
           description: tpl.description,
           equipmentTypeId: tpl.equipmentTypeId,
+          equipmentTypeIds: getTemplateEquipmentTypeIds(tpl),
           roundCount: tpl.roundCount,
           defaultRowCount: tpl.defaultRowCount,
           allowRowAdd: tpl.allowRowAdd,
@@ -643,6 +659,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
       }
     })();
     void loadVersions(templateId);
+    void loadTypeClaims();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateId]);
 
@@ -928,6 +945,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
       const refreshed = await recorderTemplateService.getTemplateById(templateId);
       if (refreshed) setOriginal(refreshed);
       void loadVersions(templateId);
+      void loadTypeClaims();
     } catch (e: any) {
       if (e?.issues) {
         setIssues(e.issues);
@@ -1034,8 +1052,27 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
       success('Archived');
       const refreshed = await recorderTemplateService.getTemplateById(templateId);
       if (refreshed) setOriginal(refreshed);
+      void loadTypeClaims();
     } catch (e: any) {
       showError(e.message || 'Failed to archive');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Archived -> draft, version kept; Publish then makes it active again. */
+  const handleRestore = async () => {
+    if (!templateId || !original) return;
+    if (!window.confirm(`Restore "${original.name}" as a draft? Publish it afterwards to make it active again.`)) return;
+    setSaving(true);
+    try {
+      await recorderTemplateService.restoreTemplate(templateId, currentUser?.uid || '');
+      success('Restored as draft — publish it to make it active again.');
+      const refreshed = await recorderTemplateService.getTemplateById(templateId);
+      if (refreshed) setOriginal(refreshed);
+      void loadTypeClaims();
+    } catch (e: any) {
+      showError(e.message || 'Failed to restore');
     } finally {
       setSaving(false);
     }
@@ -1260,6 +1297,11 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
               {canPublish && original.status === 'active' && (
                 <button type="button" onClick={handleArchive} disabled={saving} className="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-700 text-sm font-medium hover:bg-amber-50 transition-colors disabled:opacity-50">
                   Archive
+                </button>
+              )}
+              {canPublish && original.status === 'archived' && (
+                <button type="button" onClick={handleRestore} disabled={saving} className="px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 text-sm font-medium hover:bg-emerald-50 transition-colors disabled:opacity-50">
+                  Restore
                 </button>
               )}
               {/*
@@ -2290,12 +2332,27 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
             </div>
             <div className="space-y-1">
               <label className="block text-xs font-medium text-gray-600">Equipment type</label>
-              <select value={draft.equipmentTypeId} disabled={readOnly || original.status === 'active'}
-                onChange={(e) => setDraft({ ...draft, equipmentTypeId: e.target.value })} className="input w-full text-sm">
-                <option value="" disabled>Select…</option>
-                {equipmentTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
-              {original.status === 'active' && <p className="text-[10px] text-gray-400">Archive first to change equipment type.</p>}
+              <div className="rounded-lg border border-gray-200 max-h-40 overflow-y-auto divide-y divide-gray-100" role="group" aria-label="Equipment types">
+                {equipmentTypes.map((t) => {
+                  const selected = getTemplateEquipmentTypeIds(draft).includes(t.id);
+                  const claim = typeClaims.get(t.id);
+                  const takenByOther = !!claim && claim.templateId !== templateId;
+                  const disabled = readOnly || original.status === 'active' || (takenByOther && !selected);
+                  return (
+                    <label key={t.id} className={`flex items-center gap-2 px-2.5 py-1.5 text-sm ${disabled ? 'text-gray-400' : 'text-gray-800 cursor-pointer'}`}>
+                      <input type="checkbox" checked={selected} disabled={disabled}
+                        onChange={() => {
+                          const current = getTemplateEquipmentTypeIds(draft);
+                          const next = selected ? current.filter((id) => id !== t.id) : [...current, t.id];
+                          setDraft({ ...draft, equipmentTypeIds: next, equipmentTypeId: next[0] ?? '' });
+                        }} />
+                      <span>{t.name}</span>
+                      {takenByOther && <span className="text-[10px] text-gray-400">In use by {claim.templateName}</span>}
+                    </label>
+                  );
+                })}
+              </div>
+              {original.status === 'active' && <p className="text-[10px] text-gray-400">Archive first to change equipment types.</p>}
             </div>
             <div className="space-y-1">
               <label className="block text-xs font-medium text-gray-600">Description</label>

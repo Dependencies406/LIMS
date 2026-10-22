@@ -267,7 +267,7 @@ export const UserModal: React.FC<UserModalProps> = ({ user, onClose, onSuccess, 
 
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-content max-w-3xl relative" onClick={e => e.stopPropagation()}>
+      <div className="modal-content !max-w-[1000px] relative" onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4">
           <div className="flex justify-between items-center">
@@ -278,22 +278,6 @@ export const UserModal: React.FC<UserModalProps> = ({ user, onClose, onSuccess, 
               ×
             </button>
           </div>
-
-          {/* Tabs - Prepared for future features */}
-          {user && (
-            <div className="flex space-x-4 mt-4 border-b border-gray-200">
-              <button
-                onClick={() => setActiveTab('basic')}
-                className={`pb-3 px-2 font-medium transition-colors ${
-                  activeTab === 'basic'
-                    ? 'border-b-2 border-primary-600 text-primary-600'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                Basic Information
-              </button>
-            </div>
-          )}
         </div>
 
         {user && user.isActive === false && (
@@ -337,7 +321,7 @@ export const UserModal: React.FC<UserModalProps> = ({ user, onClose, onSuccess, 
           )}
 
           {activeTab === 'basic' && (
-            <>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
               {/* Basic Information Section */}
               <div className="space-y-4">
                 <h3 className="text-lg font-semibold text-gray-900 border-b pb-2">
@@ -441,99 +425,101 @@ export const UserModal: React.FC<UserModalProps> = ({ user, onClose, onSuccess, 
                 </div>
               </div>
 
-              {/* Account Settings Section */}
-              <div className="space-y-4">
-                <h3 className="text-lg font-semibold text-gray-900 border-b pb-2">
-                  Account Settings
-                </h3>
+              <div className="space-y-6">
+                {/* Account Settings Section */}
+                <div className="space-y-4">
+                  <h3 className="text-lg font-semibold text-gray-900 border-b pb-2">
+                    Account Settings
+                  </h3>
 
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="user-modal-role">
-                    Role <span className="text-red-500">*</span>
-                  </label>
-                  {rolesLoading ? (
-                    <p className="text-sm text-gray-500 py-2">Loading roles…</p>
-                  ) : roleSelectOptions.length === 0 ? (
-                    <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
-                      No roles available. Check Firestore and Settings → Roles & permissions.
-                    </p>
-                  ) : (
-                    <>
-                      <select
-                        id="user-modal-role"
-                        className="input w-full"
-                        value={form.role}
-                        onChange={(e) => handleChange('role', e.target.value)}
-                        required
-                      >
-                        {roleSelectOptions.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.name}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Same roles as in Roles & permissions. New or renamed roles there appear in this list automatically.
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="user-modal-role">
+                      Role <span className="text-red-500">*</span>
+                    </label>
+                    {rolesLoading ? (
+                      <p className="text-sm text-gray-500 py-2">Loading roles…</p>
+                    ) : roleSelectOptions.length === 0 ? (
+                      <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                        No roles available. Check Firestore and Settings → Roles & permissions.
                       </p>
-                    </>
+                    ) : (
+                      <>
+                        <select
+                          id="user-modal-role"
+                          className="input w-full"
+                          value={form.role}
+                          onChange={(e) => handleChange('role', e.target.value)}
+                          required
+                        >
+                          {roleSelectOptions.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-xs text-gray-500 mt-1">
+                          Same roles as in Roles & permissions. New or renamed roles there appear in this list automatically.
+                        </p>
+                      </>
+                    )}
+                  </div>
+
+                  {user && (
+                    <div>
+                      <label className="flex items-center space-x-3">
+                        <input
+                          type="checkbox"
+                          checked={form.isActive}
+                          onChange={(e) => handleChange('isActive', e.target.checked)}
+                          className="w-4 h-4 text-primary-600 rounded"
+                        />
+                        <div>
+                          <span className="font-medium text-gray-900">Active Account</span>
+                          <p className="text-sm text-gray-500">
+                            Inactive users cannot log in to the system
+                          </p>
+                        </div>
+                      </label>
+                    </div>
                   )}
                 </div>
 
+                {/* User Information Display (for existing users) */}
                 {user && (
-                  <div>
-                    <label className="flex items-center space-x-3">
-                      <input
-                        type="checkbox"
-                        checked={form.isActive}
-                        onChange={(e) => handleChange('isActive', e.target.checked)}
-                        className="w-4 h-4 text-primary-600 rounded"
-                      />
+                  <div className="space-y-4">
+                    <h3 className="text-lg font-semibold text-gray-900 border-b pb-2">
+                      Account Information
+                    </h3>
+
+                    <div className="grid grid-cols-2 gap-4 text-sm">
                       <div>
-                        <span className="font-medium text-gray-900">Active Account</span>
-                        <p className="text-sm text-gray-500">
-                          Inactive users cannot log in to the system
+                        <span className="text-gray-600">User ID:</span>
+                        <p className="font-mono text-xs text-gray-800 mt-1 break-all">{user.uid}</p>
+                      </div>
+                      <div>
+                        <span className="text-gray-600">Last Login:</span>
+                        <p className="text-gray-800 mt-1">
+                          {user.lastLogin ? new Date(user.lastLogin).toLocaleString() : 'Never logged in'}
                         </p>
                       </div>
-                    </label>
+                      <div>
+                        <span className="text-gray-600">Created:</span>
+                        <p className="text-gray-800 mt-1">
+                          {user.createdAt ? new Date(user.createdAt).toLocaleDateString('en-GB') : 'N/A'}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-gray-600">Last Updated:</span>
+                        <p className="text-gray-800 mt-1">
+                          {user.updatedAt ? new Date(user.updatedAt).toLocaleDateString('en-GB') : 'N/A'}
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* User Information Display (for existing users) */}
-              {user && (
-                <div className="space-y-4">
-                  <h3 className="text-lg font-semibold text-gray-900 border-b pb-2">
-                    Account Information
-                  </h3>
-
-                  <div className="grid grid-cols-2 gap-4 text-sm">
-                    <div>
-                      <span className="text-gray-600">User ID:</span>
-                      <p className="font-mono text-xs text-gray-800 mt-1">{user.uid}</p>
-                    </div>
-                    <div>
-                      <span className="text-gray-600">Last Login:</span>
-                      <p className="text-gray-800 mt-1">
-                        {user.lastLogin ? new Date(user.lastLogin).toLocaleString() : 'Never logged in'}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-gray-600">Created:</span>
-                      <p className="text-gray-800 mt-1">
-                        {user.createdAt ? new Date(user.createdAt).toLocaleDateString('en-GB') : 'N/A'}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-gray-600">Last Updated:</span>
-                      <p className="text-gray-800 mt-1">
-                        {user.updatedAt ? new Date(user.updatedAt).toLocaleDateString('en-GB') : 'N/A'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-            </>
+            </div>
           )}
 
 

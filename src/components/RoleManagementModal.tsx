@@ -7,6 +7,9 @@ import type { Role, RoleInput, PermissionAction } from '../types';
 /** Set of permission actions that exist in the app (strips legacy forms/documents/masterLists). */
 const VALID_PERMISSION_ACTIONS = new Set(ALL_PERMISSIONS.map((p) => p.action));
 
+/** Value of the Group dropdown option that shows every permission group. */
+const ALL_PERMISSION_GROUPS = '__all__';
+
 interface RoleManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -32,7 +35,9 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
   const [selectedRole, setSelectedRole] = useState<Role | null>(null);
   const [roleToDelete, setRoleToDelete] = useState<Role | null>(null);
   const [deleting, setDeleting] = useState(false);
-  
+  /** Display-only filter for the permission list in the Edit Role window; '__all__' = every group. */
+  const [permissionGroup, setPermissionGroup] = useState<string>(ALL_PERMISSION_GROUPS);
+
   // Form state
   const [formData, setFormData] = useState<RoleInput>({
     name: '',
@@ -99,6 +104,7 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
       description: '',
       permissions: [],
     });
+    setPermissionGroup(ALL_PERMISSION_GROUPS);
     setShowCreateModal(true);
   };
 
@@ -113,6 +119,7 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
       description: role.description || '',
       permissions: validPermissions,
     });
+    setPermissionGroup(ALL_PERMISSION_GROUPS);
     setShowEditModal(true);
   };
 
@@ -236,6 +243,16 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
 
   // Group permissions by category
   const permissionsByCategory = roleService.getPermissionsByCategory();
+  const permissionEntries = Object.entries(permissionsByCategory);
+  const tickedIn = (perms: { action: PermissionAction }[]) =>
+    perms.filter((p) => formData.permissions.includes(p.action)).length;
+  const totalPermissionCount = permissionEntries.reduce((n, [, perms]) => n + perms.length, 0);
+  const tickedPermissionCount = permissionEntries.reduce((n, [, perms]) => n + tickedIn(perms), 0);
+  // Filtering is display-only: ticks in hidden groups stay in formData and are saved.
+  const singleGroup = permissionGroup !== ALL_PERMISSION_GROUPS && permissionGroup in permissionsByCategory;
+  const visiblePermissionEntries = singleGroup
+    ? permissionEntries.filter(([category]) => category === permissionGroup)
+    : permissionEntries;
 
   const listSection = (
           <div className="p-6">
@@ -243,10 +260,11 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
               <div className="flex flex-wrap gap-4 flex-1">
                 {/* Search Box */}
-                <div className="relative flex-1 max-w-md">
+                <div className="relative w-80 max-w-full">
                   <input
                     type="text"
                     placeholder="Search roles..."
+                    aria-label="Search roles"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="input w-full"
@@ -288,7 +306,7 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                 {filteredRoles.map((role) => (
                   <div
                     key={role.id}
@@ -309,7 +327,7 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                           )}
                         </h3>
                         {role.description && (
-                          <p className="text-sm text-gray-600 mt-1">{role.description}</p>
+                          <p className="text-base text-gray-600 mt-1">{role.description}</p>
                         )}
                       </div>
                     </div>
@@ -318,21 +336,23 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                       <span className="font-medium">{role.permissions.length}</span> permission{role.permissions.length !== 1 ? 's' : ''}
                     </div>
 
-                    <div className="mt-4 flex justify-end gap-1">
+                    <div className="mt-4 flex justify-end gap-2">
                       <button
                         onClick={() => handleEditRole(role)}
                         title={role.id === 'admin' ? 'Edit administrator permissions' : role.id === 'staff' ? 'Edit standard user permissions' : 'Edit role'}
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:border-primary-300 hover:text-primary-700 hover:bg-primary-50 transition-colors"
                       >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                        Edit
                       </button>
                       {role.id !== 'admin' && role.id !== 'staff' && (
                         <button
                           onClick={() => handleDeleteRole(role)}
                           title="Delete role"
-                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 bg-white text-sm font-medium text-red-700 hover:bg-red-50 transition-colors"
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                          Delete
                         </button>
                       )}
                     </div>
@@ -352,8 +372,9 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
           setShowEditModal(false);
           setSelectedRole(null);
         }}>
-          <div className="bg-white rounded-xl shadow-2xl p-6 max-w-4xl w-full mx-4 h-[85vh] max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-4 flex-shrink-0">
+          <div className="bg-white rounded-xl shadow-2xl w-[94vw] max-w-[1200px] h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            {/* Header — fixed at top */}
+            <div className="flex justify-between items-center px-6 pt-5 pb-3 flex-shrink-0">
               <h3 className="text-xl font-bold text-gray-900">
                 {selectedRole ? 'Edit Role' : 'Create New Role'}
               </h3>
@@ -369,12 +390,12 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 grid grid-rows-[30fr_70fr_auto] gap-4">
-              {/* Role Name + Description — 30% of content height */}
-              <div className="min-h-0 flex flex-col overflow-y-auto space-y-3">
+            <div className="flex-1 min-h-0 flex flex-col gap-4 px-6">
+              {/* Role Name + Description — one compact row */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-shrink-0">
                 {/* Role Name */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
                     Role Name <span className="text-red-500">*</span>
                   </label>
                   <input
@@ -390,8 +411,8 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                 </div>
 
                 {/* Description */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
                     Description
                   </label>
                   <textarea
@@ -405,23 +426,49 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                 </div>
               </div>
 
-              {/* Permissions — 70% of content height */}
-              <div className="min-h-0 flex flex-col flex-shrink-0">
+              {/* Permissions — takes all remaining height, scrolls inside */}
+              <div className="flex-1 min-h-0 flex flex-col">
                 <label className="block text-sm font-medium text-gray-700 mb-2 flex-shrink-0">
                   Permissions <span className="text-red-500">*</span>
                   <span className="text-sm font-normal text-gray-500 ml-2">
                     ({formData.permissions.length} selected)
                   </span>
                 </label>
-                
-                <div className="flex-1 min-h-0 overflow-y-auto border border-gray-200 rounded-lg p-4 space-y-4">
-                  {Object.entries(permissionsByCategory).map(([category, permissions]) => {
+
+                {/* Group filter — display only, never changes what is saved */}
+                <div className="flex items-center gap-2 mb-3 flex-shrink-0">
+                  <label htmlFor="role-permission-group" className="text-sm font-medium text-gray-700">
+                    Group
+                  </label>
+                  <select
+                    id="role-permission-group"
+                    className="input !w-80 max-w-full text-sm bg-white"
+                    value={singleGroup ? permissionGroup : ALL_PERMISSION_GROUPS}
+                    onChange={(e) => setPermissionGroup(e.target.value)}
+                  >
+                    <option value={ALL_PERMISSION_GROUPS}>
+                      All groups ({tickedPermissionCount}/{totalPermissionCount})
+                    </option>
+                    {permissionEntries.map(([category, perms]) => (
+                      <option key={category} value={category}>
+                        {category} ({tickedIn(perms)}/{perms.length})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div
+                  className={`flex-1 min-h-0 overflow-y-auto border border-gray-200 rounded-lg p-4 grid ${
+                    singleGroup ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3'
+                  } gap-4 items-start content-start`}
+                >
+                  {visiblePermissionEntries.map(([category, permissions]) => {
                     const categoryPermissions = permissions.map(p => p.action);
                     const allSelected = categoryPermissions.every(p => formData.permissions.includes(p));
                     const someSelected = categoryPermissions.some(p => formData.permissions.includes(p));
 
                     return (
-                      <div key={category} className="border-b border-gray-200 pb-4 last:border-b-0">
+                      <div key={category} className="border border-gray-200 rounded-lg p-4">
                         <div className="flex items-center justify-between mb-3">
                           <h4 className="font-semibold text-gray-900">{category}</h4>
                           <button
@@ -439,7 +486,7 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                             {allSelected ? 'Deselect All' : 'Select All'}
                           </button>
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <div className={singleGroup ? 'grid grid-cols-1 lg:grid-cols-2 gap-1' : 'space-y-1'}>
                           {permissions.map((perm) => (
                             <label
                               key={perm.action}
@@ -456,7 +503,7 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                                 <div className="text-sm font-medium text-gray-900">
                                   {perm.action.split('.').pop()?.replace(/([A-Z])/g, ' $1').trim()}
                                 </div>
-                                <div className="text-xs text-gray-500">{perm.description}</div>
+                                <div className="text-sm text-gray-500">{perm.description}</div>
                               </div>
                             </label>
                           ))}
@@ -466,9 +513,14 @@ export const RoleManagementModal: React.FC<RoleManagementModalProps> = ({
                   })}
                 </div>
               </div>
+            </div>
 
-              {/* Actions */}
-              <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200 flex-shrink-0">
+            {/* Actions — fixed at the bottom, always visible */}
+            <div className="flex items-center justify-between gap-3 px-6 py-4 mt-4 border-t border-gray-200 flex-shrink-0">
+              <span className="text-sm text-gray-500">
+                {formData.permissions.length} selected
+              </span>
+              <div className="flex space-x-3">
                 <button
                   type="button"
                   onClick={() => {

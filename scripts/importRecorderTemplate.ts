@@ -162,6 +162,8 @@ export function buildTemplateDocument(
   const docData: Record<string, any> = {
     name: template.name,
     equipmentTypeId,
+    // Same shape recorderTemplateService writes: the one chosen type, as a list.
+    equipmentTypeIds: [equipmentTypeId],
     roundCount: template.roundCount,
     defaultRowCount: template.defaultRowCount,
     allowRowAdd: template.allowRowAdd,

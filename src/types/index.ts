@@ -1121,8 +1121,14 @@ export interface RecorderTemplate {
   id: string;
   name: string;
   description?: string;
-  /** Unique among templates with status 'active' (ADR-003). */
+  /** Unique among templates with status 'active' (ADR-003). The PRIMARY type: always `equipmentTypeIds[0]`. */
   equipmentTypeId: string;
+  /**
+   * Every equipment type this template serves. A type belongs to at most one
+   * active template (ADR-003 lock, one doc per type). Absent on templates
+   * written before multi-type support; the service normalises it on read.
+   */
+  equipmentTypeIds?: string[];
 
   /** Drives the Environment Block only (ADR-006). Reading columns remain free-form. */
   roundCount: number;
