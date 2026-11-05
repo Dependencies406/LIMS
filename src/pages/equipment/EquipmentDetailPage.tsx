@@ -10,7 +10,7 @@ import {
   checkOutputUnitRecognised,
   type StandardWarning,
 } from '../../services/referenceStandardVariables';
-import { FORCE_UNITS } from '../../services/forceUnits';
+import { FORCE_UNITS, LENGTH_UNITS, isLengthUnit } from '../../services/forceUnits';
 import { equipmentConstantService } from '../../services/equipmentConstantService';
 import { userService } from '../../services/userService';
 import { useAuth } from '../../contexts/AuthContext';
@@ -1906,7 +1906,7 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Load Cell Calibration Curve"
+              placeholder="e.g. Calibration curve"
               className="input-field w-full"
             />
           </div>
@@ -1921,7 +1921,7 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
                 type="text"
                 value={inputUnit}
                 onChange={(e) => setInputUnit(e.target.value)}
-                placeholder="e.g. mV/V, kN, N"
+                placeholder="Unit of the standard's reading"
                 className="input-field w-full"
               />
             </div>
@@ -1946,8 +1946,14 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
                 {FORCE_UNITS.map((u) => (
                   <option key={u} value={u}>{u}</option>
                 ))}
-                {outputUnit && !FORCE_UNITS.includes(outputUnit as never) && (
-                  <option value={outputUnit}>{outputUnit} (not a known force unit)</option>
+                {/* Phase 61A: mm, for a displacement standard (no newton factor). */}
+                <optgroup label="Length">
+                  {LENGTH_UNITS.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </optgroup>
+                {outputUnit && !FORCE_UNITS.includes(outputUnit as never) && !isLengthUnit(outputUnit) && (
+                  <option value={outputUnit}>{outputUnit} (unknown unit)</option>
                 )}
               </select>
             </div>
@@ -1989,7 +1995,7 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
               type="text"
               value={divisorRaw}
               onChange={(e) => setDivisorRaw(e.target.value)}
-              placeholder="e.g. 1, 1000, 9.81"
+              placeholder="e.g. 1"
               className="input-field w-48 font-mono"
             />
             <p className="text-[11px] text-gray-400 mt-1">The entire numerator is divided by this value. Use 1 to skip division.</p>
@@ -2094,7 +2100,7 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
           {/* Uncertainty parameters (Stage D — LCDB u_cal/A/B/C) */}
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-2">
-              ค่าความไม่แน่นอน (%) — Stage D
+              ค่าความไม่แน่นอน (%)
             </label>
             <div className="grid grid-cols-4 gap-3">
               <div>
@@ -2139,7 +2145,7 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
               </div>
             </div>
             <p className="text-[11px] text-gray-400 mt-1">
-              ค่าจาก LCDB ของมาตรฐานอ้างอิง ใช้คำนวณ Uncertainty Budget — เว้นว่างได้หากยังไม่ทราบค่า
+              ค่าจากใบ certificate ของมาตรฐานอ้างอิง — เว้นว่างได้หากไม่ใช้
             </p>
           </div>
 

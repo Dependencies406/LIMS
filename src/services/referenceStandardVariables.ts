@@ -58,7 +58,7 @@ import type {
   ReferenceStandardSnapshot,
 } from '../types';
 import { toCanonicalAscending } from './conversionEquationAdapter';
-import { forceUnitToNewtons } from './forceUnits';
+import { forceUnitToNewtons, isLengthUnit } from './forceUnits';
 
 /** Highest coefficient slot exposed to formulas (ADR-013 D4). */
 export const MAX_COEFFICIENT_INDEX = 5;
@@ -367,6 +367,8 @@ export function toStandardSnapshot(
   const hasConstants = !!constants && Object.keys(constants).length > 0;
   // Phase 49H: written only when typed, so blank never reaches a certificate as "".
   const traceability = equipment.traceability?.trim();
+  // Phase 61A: the same rule, for the certificate's Manufacturer (ASTM E2309 15.1.5).
+  const manufacturer = equipment.manufacturer?.trim();
 
   return {
     equipmentId: equipment.id,
@@ -375,6 +377,7 @@ export function toStandardSnapshot(
     displayName: `${equipment.name} — ${equation.name}`,
     equipmentName: equipment.name,
     ...(traceability ? { traceability } : {}),
+    ...(manufacturer ? { manufacturer } : {}),
     equipmentCode: equipment.id,
     coefficients: toCanonicalAscending(equation),
     inputUnit: equation.inputUnit,
@@ -553,7 +556,7 @@ export function checkDivisorAgreement(
       `"${equation.name}" stores a divisor of ${equation.divisor}, but its output unit is ` +
       `"${equation.outputUnit}". Those disagree: dividing by ${equation.divisor} means the ` +
       `polynomial does not produce ${equation.outputUnit} directly. The recorder ignores the ` +
-      `divisor and converts using the output unit, so forces from this equation would be off ` +
+      `divisor and converts using the output unit, so values from this equation would be off ` +
       `by a factor of ${equation.divisor}. Correct the coefficients or the output unit.`,
   };
 }
@@ -568,9 +571,11 @@ export function checkOutputUnitRecognised(
   standard: { displayName: string; outputUnit: string },
 ): StandardWarning | null {
   if (forceUnitToNewtons(standard.outputUnit) !== null) return null;
+  // Phase 61A: mm is a known unit too, for a displacement standard.
+  if (isLengthUnit(standard.outputUnit)) return null;
   return {
     kind: 'unit',
-    message: `${standard.displayName} has output unit "${standard.outputUnit}", which is not a known force unit (N, kN, kgF, gF). Force cannot be converted until this is corrected.`,
+    message: `${standard.displayName} has output unit "${standard.outputUnit}", which LIMS does not recognise. Values cannot be converted until this is corrected — choose an Output Unit from the list.`,
   };
 }
 

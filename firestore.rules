@@ -101,7 +101,60 @@ service cloud.firestore {
       // screen already offers (Phase 36).
       allow delete: if request.auth != null && callerHasPermission('customers.delete');
     }
-    
+
+    // Customer instrument register (Phase 68) - one document per customer +
+    // Serial No. Same level as editing a customer (any signed-in user); the
+    // customer and serial of a saved instrument never change; no delete of an
+    // instrument. Photos are only added; only an Admin can make the stored
+    // photo list shorter (Phase 68D, R24: delete the shown photo).
+    match /customerInstruments/{instrumentId} {
+      function isAdminCaller() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      }
+      function storedPhotoCount(data) {
+        return data.get('photos', {}).get('instrument', []).size() +
+          data.get('photos', {}).get('nameplate', []).size();
+      }
+      allow read: if request.auth != null;
+      allow create: if request.auth != null &&
+        request.resource.data.customerCode is string &&
+        request.resource.data.customerCode.size() > 0;
+      allow update: if request.auth != null &&
+        request.resource.data.customerCode == resource.data.customerCode &&
+        request.resource.data.serialKey == resource.data.serialKey &&
+        (storedPhotoCount(request.resource.data) >= storedPhotoCount(resource.data) || isAdminCaller());
+      allow delete: if false;
+    }
+
+    // Manual work entries on a customer instrument (Phase 68B) - repair, PM,
+    // installation, training, retrofit, other. Any signed-in user (R18). An
+    // entry stays on its instrument; revisions are only appended (R15). Files
+    // are only appended too, and an entry is only deleted, by an Admin
+    // (Phase 68D, R22/R23).
+    match /customerInstrumentLogs/{logId} {
+      function nonEmptyString(field) {
+        return request.resource.data[field] is string && request.resource.data[field].size() > 0;
+      }
+      function isAdminCaller() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      }
+      allow read: if request.auth != null;
+      allow create: if request.auth != null &&
+        nonEmptyString('instrumentId') &&
+        nonEmptyString('customerCode') &&
+        nonEmptyString('date') &&
+        nonEmptyString('kind') &&
+        nonEmptyString('description');
+      allow update: if request.auth != null &&
+        request.resource.data.instrumentId == resource.data.instrumentId &&
+        request.resource.data.customerCode == resource.data.customerCode &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        request.resource.data.revisions.size() >= resource.data.revisions.size() &&
+        (request.resource.data.attachments.size() >= resource.data.attachments.size() || isAdminCaller());
+      allow delete: if request.auth != null && isAdminCaller();
+    }
+
     // Settings collection - authenticated users can read/write
     match /settings/{settingId} {
       allow read, write: if request.auth != null;
@@ -538,7 +591,74 @@ service cloud.firestore {
       allow read: if true; // Public read for autocomplete
       allow write: if request.auth != null;
     }
-    
+
+    // Pop-up Lists (Phase 68F, R33-R37) - the four lists added beside
+    // manufacturerList / modelList. Documents are { name, createdAt, updatedAt }.
+    // Read: any signed-in user (the instrument forms read them in 68G).
+    // Create / update / delete: Admin only (the Pop-up Lists screen is in Settings).
+    match /equipmentNameList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /equipmentTypeList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /softwareNameList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /softwareVersionList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Job Pop-up Lists (Phase 70A, R3/R7) - Unit, Accessories, SoC requirements,
+    // Decision rule. Same shape and rules as equipmentNameList above.
+    // Read: any signed-in user (the Job form reads them in 70B).
+    // Create / update / delete: Admin only (the Pop-up Lists screen is in Settings).
+    match /unitList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /accessoriesList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /socRequirementList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /decisionRuleList/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Values hidden from a Pop-up List's "Found in Register" section (Phase 68F, R37).
+    // One document per hide: { listKey, value, hiddenAt, hiddenBy }. Hidden is
+    // permanent: never updated, never deleted. Only an Admin hides, as themself.
+    match /popupListHidden/{hiddenId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' &&
+        request.resource.data.hiddenBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
     // Calibration Method List collection - authenticated users can read/write
     match /calibrationMethodList/{methodId} {
       allow read, write: if request.auth != null;

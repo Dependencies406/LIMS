@@ -259,6 +259,7 @@ export type ReferenceSite =
   | 'summary-expression'
   | 'block-column-expression'
   | 'block-text'
+  | 'summary-warning'
   | 'unit-source';
 
 export interface TemplateReferenceChange {
@@ -468,6 +469,12 @@ export function planTemplateRename(
       const label = field.label ? ` (${field.label})` : '';
       const after = noteExpression(changes, 'summary-expression', `SUMMARY_${field.id}${label}`, next.expression, variableRenames);
       if (after !== next.expression) next = { ...next, expression: after };
+    }
+    // Phase 62: a warning's `{…}` placeholders, rewritten as block text is.
+    if (next.warning?.trim()) {
+      const label = field.label ? ` (${field.label})` : '';
+      const after = noteExpression(changes, 'summary-warning', `SUMMARY_${field.id}${label} — warning`, next.warning, variableRenames, renameInBlockText);
+      if (after !== next.warning) next = { ...next, warning: after };
     }
     return next;
   });

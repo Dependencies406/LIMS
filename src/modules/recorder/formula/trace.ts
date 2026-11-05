@@ -58,6 +58,7 @@ import { FormulaEvaluationError, type FormulaErrorKind } from './errors';
 import { parseExpression } from './parser';
 import {
   evaluateWithProbe,
+  isRecordStandardName,
   type EvaluationContext,
   type EvaluationEvent,
   type FormulaValue,
@@ -459,6 +460,7 @@ function leafFor(
     case 'uuc':
     case 'rec':
     case 'dir':
+    case 'rstd':
       return { ...base, provenance: 'record-scalar' };
     case 'std':
       return {
@@ -520,11 +522,13 @@ function failedLeaf(name: string, error: TraceError, options: TraceOptions): Tra
           ? 'rec'
           : name.startsWith('DIR_IS_') || name.startsWith('DIR_IN_')
             ? 'dir'
-            : name.startsWith('STD_')
-              ? 'std'
-              : name.startsWith('SUMMARY_')
-                ? 'summary'
-                : 'row-column';
+            : isRecordStandardName(name)
+              ? 'rstd'
+              : name.startsWith('STD_')
+                ? 'std'
+                : name.startsWith('SUMMARY_')
+                  ? 'summary'
+                  : 'row-column';
   return leafFor(name, source, null, error, options);
 }
 

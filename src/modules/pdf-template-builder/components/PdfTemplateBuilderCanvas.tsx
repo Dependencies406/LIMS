@@ -13,6 +13,8 @@ import {
   STANDARDS_TABLE_DATA_RECORD_PERCENTS,
   STANDARDS_TABLE_HEADERS,
   STANDARDS_TABLE_LINE_COUNT,
+  STANDARDS_TABLE_MANUFACTURER_HEADERS,
+  STANDARDS_TABLE_MANUFACTURER_PERCENTS,
 } from '../../../services/pdf-renderers/renderStandardsTable';
 
 export interface PdfTemplateBuilderCanvasProps {
@@ -90,11 +92,20 @@ function getPageDimensions(pageSize: 'A4' | 'Letter' | 'A3' | 'A5', orientation:
  * themselves come from the record at print time, so there is nothing to show
  * here but the shape the author is positioning.
  */
-const StandardsTablePreview: React.FC<{ columnsLayout?: 'certificate' | 'dataRecord' }> = ({ columnsLayout }) => {
+const StandardsTablePreview: React.FC<{ columnsLayout?: 'certificate' | 'dataRecord'; showManufacturer?: boolean }> = ({
+  columnsLayout,
+  showManufacturer,
+}) => {
   // Phase 54C1: the chosen layout's headers and widths.
   const dataRecord = columnsLayout === 'dataRecord';
-  const headers: readonly string[] = dataRecord ? STANDARDS_TABLE_DATA_RECORD_HEADERS : STANDARDS_TABLE_HEADERS;
-  const percents: readonly number[] = dataRecord ? STANDARDS_TABLE_DATA_RECORD_PERCENTS : STANDARDS_TABLE_COLUMN_PERCENTS;
+  // Phase 61B: the certificate with Manufacturer, when switched on.
+  const withManufacturer = !dataRecord && showManufacturer === true;
+  const headers: readonly string[] = dataRecord
+    ? STANDARDS_TABLE_DATA_RECORD_HEADERS
+    : withManufacturer ? STANDARDS_TABLE_MANUFACTURER_HEADERS : STANDARDS_TABLE_HEADERS;
+  const percents: readonly number[] = dataRecord
+    ? STANDARDS_TABLE_DATA_RECORD_PERCENTS
+    : withManufacturer ? STANDARDS_TABLE_MANUFACTURER_PERCENTS : STANDARDS_TABLE_COLUMN_PERCENTS;
   return (
     <div className="w-full h-full overflow-hidden" data-testid="standards-table-preview">
       <table className="w-full h-full table-fixed border-collapse text-[7px] leading-none">
@@ -786,7 +797,10 @@ export const PdfTemplateBuilderCanvas: React.FC<PdfTemplateBuilderCanvasProps> =
             >
               {/* Element content */}
               {element.type === 'standards-table' ? (
-                <StandardsTablePreview columnsLayout={(element as StandardsTableElement).columnsLayout} />
+                <StandardsTablePreview
+                  columnsLayout={(element as StandardsTableElement).columnsLayout}
+                  showManufacturer={(element as StandardsTableElement).showManufacturer}
+                />
               ) : (
                 <div className="w-full h-full p-2 text-xs overflow-hidden">
                   {label}

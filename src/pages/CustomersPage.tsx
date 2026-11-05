@@ -15,21 +15,42 @@ import { exportService } from '../services/exportService';
 import { useJobs } from '../hooks/useJobs';
 import {
   buildEquipmentRows,
-  summarizeByCustomer,
+  summarizeMachinesByCustomer,
   type CustomerEquipmentSummary,
 } from '../services/customerEquipmentHistory';
+import { summarizeInstrumentsByCustomer, type CustomerInstrument } from '../services/customerInstrumentList';
+import { subscribeToAllCustomerInstruments } from '../services/customerInstrumentService';
+
+const NO_INSTRUMENTS: CustomerInstrument[] = [];
 
 export const CustomersPage: React.FC = () => {
   const { success, error: showError } = useToast();
   const navigate = useNavigate();
   const { jobs, loading: jobsLoading, error: jobsError } = useJobs();
   const equipmentRows = useMemo(() => buildEquipmentRows(jobs, new Date()), [jobs]);
+
+  // Phase 68E (R31): stored instruments with no calibration yet count in
+  // Instruments. Until the list arrives, or if it fails, the counts are the
+  // job-only counts exactly as before.
+  const [allInstruments, setAllInstruments] = useState<CustomerInstrument[] | null>(null);
+  useEffect(
+    () =>
+      subscribeToAllCustomerInstruments(
+        (list) => setAllInstruments(list),
+        () => setAllInstruments(null)
+      ),
+    []
+  );
+
   const countsByCustomer = useMemo(
     () =>
       new Map<string, CustomerEquipmentSummary>(
-        summarizeByCustomer(equipmentRows).map((s) => [s.customerCode, s])
+        (allInstruments
+          ? summarizeInstrumentsByCustomer(equipmentRows, allInstruments)
+          : summarizeMachinesByCustomer(equipmentRows)
+        ).map((s) => [s.customerCode, s])
       ),
-    [equipmentRows]
+    [equipmentRows, allInstruments]
   );
   // On a jobs load error, pass no counts at all rather than misleading zeros.
   const calibrationProps = {
@@ -245,7 +266,7 @@ export const CustomersPage: React.FC = () => {
           ) : jobsError ? (
             <div className="card p-4 text-red-600">Calibration overview unavailable: {jobsError}</div>
           ) : (
-            <CustomerCalibrationDashboard rows={equipmentRows} />
+            <CustomerCalibrationDashboard rows={equipmentRows} instruments={allInstruments ?? NO_INSTRUMENTS} />
           )}
         </div>
 

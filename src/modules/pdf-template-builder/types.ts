@@ -213,6 +213,25 @@ export interface ChartElement extends PdfElement {
     range?: string; // Optional range ref for spreadsheet (e.g. 'A1:B10')
   };
   condition?: ConditionalRule;
+  /** Phase 66A. Authoring only, like RecordTableElement's; never read by the renderer. */
+  recorderTemplateId?: string;
+  /** Phase 66A. PRESENT (even []) = a record chart; ABSENT = the old placeholder, unchanged. */
+  series?: RecordChartSeries[];
+  /** Phase 66A. Record chart text font; default 'Helvetica'. */
+  font?: string;
+  /** Phase 66A. Record chart text size (pt); default 9. */
+  fontSize?: number;
+}
+
+/** Phase 66A. One line of a record chart. */
+export interface RecordChartSeries {
+  /** TemplateDirection.id; used only when the record's pinned template has directions (as RecordTableElement). */
+  directionId?: string;
+  /** `${sectionId}_${columnId}`, as RecordTableElement.columns. */
+  xColumn: string;
+  yColumn: string;
+  /** Legend text. Blank/absent = the pinned template's direction label, else the Y column's label. */
+  label?: string;
 }
 
 /**
@@ -361,6 +380,17 @@ export type RecordTableColumnAlign = 'left' | 'center' | 'right';
 export interface RecordTableColumnNumberFormat {
   decimals: number;
   scientific?: boolean;
+  /**
+   * Phase 64B. Set by the 64C certificate script only — the builder shows it
+   * but cannot set or change it. When present, `decimals` and `scientific`
+   * are ignored (the script writes decimals 0):
+   *   - 'uucResolution': as many decimals as the direction's resolution r
+   *     has (r 0.01 → "25.00"), the rule the certificate's DECIMALS() uses.
+   *   - 'significant2': 2 significant figures, halves away from zero,
+   *     trailing zeros kept (0.04 → "0.040").
+   * Absent (or any other value) = exactly the Phase 54C1 behaviour.
+   */
+  mode?: 'uucResolution' | 'significant2';
 }
 
 /**
@@ -547,6 +577,7 @@ export interface RecordTableHeaderCell {
  * Columns are the Excel's, at fixed percentages of the element's width:
  * Standard Name 28%, Calibrated Range 20%, Serial Number 18%, Due Date 16%,
  * Traceability 18%.
+ * Phase 61B: `showManufacturer` adds a Manufacturer column after Standard Name (certificate layout only).
  */
 export interface StandardsTableElement extends PdfElement {
   type: 'standards-table';
@@ -564,6 +595,18 @@ export interface StandardsTableElement extends PdfElement {
    * 13%, each cell wrapped to its width. Its "→" needs `font` 'Sarabun'.
    */
   columnsLayout?: 'certificate' | 'dataRecord';
+  /**
+   * Phase 61B (ASTM E2309 15.1.5). Certificate layout only: adds Manufacturer
+   * after Standard Name — Standard Name 22%, Manufacturer 16%, Calibrated
+   * Range 18%, Serial Number 16%, Due Date 12%, Traceability 16%. Absent/false
+   * = the five columns as before. Ignored by 'dataRecord'.
+   */
+  showManufacturer?: boolean;
+  /**
+   * Phase 65A2. The Due Date column's date format, both layouts (e.g.
+   * 'MMMM D, YYYY'). Absent = 'DD/MM/YYYY', as before.
+   */
+  dueDateFormat?: string;
 }
 
 /**

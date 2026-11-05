@@ -22,12 +22,17 @@
  * instead (Excel RawData "Usage Standard Reference"), from the same lines,
  * with each cell wrapped to its width. Absent or 'certificate' draws exactly
  * as before.
+ *
+ * Phase 61B: `showManufacturer: true` adds Manufacturer after Standard Name in
+ * the certificate layout (ASTM E2309 15.1.5). Absent/false draws exactly as
+ * before; the data record layout ignores it.
  */
 
 import type jsPDF from 'jspdf';
 import type { StandardsTableElement } from '../../modules/pdf-template-builder/types';
 import type { CalibrationRecord, ReferenceStandardSnapshot } from '../../types';
-import { certificateStandardsList } from '../certificateStandards';
+import { certificateStandardsEntries, certificateStandardsList } from '../certificateStandards';
+import { isLengthUnit } from '../forceUnits';
 import { computeSafeLineHeight, layoutTextToLines } from '../pdfTextLayoutService';
 import { excelScientificText } from './excelNumberText';
 import { equationName } from './recordStandardLabel';
@@ -68,8 +73,9 @@ export function tooManyStandardsMessage(count: number): string {
  * Throws for more than six standards.
  */
 export function standardsTableCells(
-  record: Pick<CalibrationRecord, 'environmentInstrument' | 'standardSnapshots'>,
+  record: Pick<CalibrationRecord, 'environmentInstrument' | 'standardSnapshots' | 'recordStandardSnapshots'>,
   formatDate: RendererHelpers['formatDate'],
+  dueDateFormat: string = DUE_DATE_FORMAT,
 ): string[][] {
   const lines = certificateStandardsList(record);
   if (lines.length > STANDARDS_TABLE_LINE_COUNT) {
@@ -80,7 +86,7 @@ export function standardsTableCells(
     line.name,
     line.calibratedRange,
     line.serialNumber,
-    line.dueDate ? formatDate(line.dueDate, DUE_DATE_FORMAT) : MISSING,
+    line.dueDate ? formatDate(line.dueDate, dueDateFormat) : MISSING,
     line.traceability,
   ]);
   while (rows.length < STANDARDS_TABLE_LINE_COUNT) {
@@ -92,6 +98,49 @@ export function standardsTableCells(
 /** Column widths (pt) from the element's own width, in header order. */
 function columnWidths(totalWidth: number): number[] {
   return STANDARDS_TABLE_COLUMN_PERCENTS.map((percent) => (totalWidth * percent) / 100);
+}
+
+// ── Phase 61B: the certificate with Manufacturer (ASTM E2309 15.1.5) ──────
+
+/** The certificate's headers with Manufacturer straight after Standard Name. */
+export const STANDARDS_TABLE_MANUFACTURER_HEADERS = [
+  'Standard Name',
+  'Manufacturer',
+  'Calibrated Range',
+  'Serial Number',
+  'Due Date',
+  'Traceability',
+] as const;
+
+/** Each column's share of the width, in the header order above (sum 100). */
+export const STANDARDS_TABLE_MANUFACTURER_PERCENTS = [22, 16, 18, 16, 12, 16] as const;
+
+/**
+ * `standardsTableCells` with the manufacturer as the second cell ("-" when the
+ * record froze none). Same padding to six and the same refusal above six.
+ */
+export function standardsTableManufacturerCells(
+  record: Pick<CalibrationRecord, 'environmentInstrument' | 'standardSnapshots' | 'recordStandardSnapshots'>,
+  formatDate: RendererHelpers['formatDate'],
+  dueDateFormat: string = DUE_DATE_FORMAT,
+): string[][] {
+  const lines = certificateStandardsList(record);
+  if (lines.length > STANDARDS_TABLE_LINE_COUNT) {
+    throw new Error(tooManyStandardsMessage(lines.length));
+  }
+
+  const rows = lines.map((line) => [
+    line.name,
+    line.manufacturer ?? MISSING,
+    line.calibratedRange,
+    line.serialNumber,
+    line.dueDate ? formatDate(line.dueDate, dueDateFormat) : MISSING,
+    line.traceability,
+  ]);
+  while (rows.length < STANDARDS_TABLE_LINE_COUNT) {
+    rows.push(['', '', '', '', '', '']);
+  }
+  return rows;
 }
 
 // ── Phase 54C1: the data record's columns (Excel RawData) ─────────────────
@@ -111,7 +160,7 @@ export const STANDARDS_TABLE_DATA_RECORD_PERCENTS = [13, 18, 43, 13, 13] as cons
 /** The record fields and pinned-template directions the data-record cells read. */
 type DataRecordStandardsRecord = Pick<
   CalibrationRecord,
-  'environmentInstrument' | 'standardSnapshots' | 'directions' | 'reportUnit'
+  'environmentInstrument' | 'standardSnapshots' | 'recordStandardSnapshots' | 'directions' | 'reportUnit'
 >;
 type DataRecordStandardsTemplate = { directions?: Array<{ id: string }> } | null | undefined;
 
@@ -149,8 +198,9 @@ function equationTerm(snapshot: ReferenceStandardSnapshot): string {
 
 /**
  * The data record's rows, in header order — one per certificateStandardsList
- * line, in its order (the thermometer first, then the force devices by
- * equipment id). Throws for more than six standards, as the certificate does.
+ * line, in its order (the thermometer first, then the per-record standards,
+ * then the force devices by equipment id). Throws for more than six standards,
+ * as the certificate does.
  * `recordTemplate` is the record's pinned template, read only for its
  * direction order.
  */
@@ -158,20 +208,23 @@ export function dataRecordStandardsTableCells(
   record: DataRecordStandardsRecord,
   formatDate: RendererHelpers['formatDate'],
   recordTemplate?: DataRecordStandardsTemplate,
+  dueDateFormat: string = DUE_DATE_FORMAT,
 ): string[][] {
-  const lines = certificateStandardsList(record);
-  if (lines.length > STANDARDS_TABLE_LINE_COUNT) {
-    throw new Error(tooManyStandardsMessage(lines.length));
+  const entries = certificateStandardsEntries(record);
+  if (entries.length > STANDARDS_TABLE_LINE_COUNT) {
+    throw new Error(tooManyStandardsMessage(entries.length));
   }
 
   const reportingUnit = dataRecordReportingUnit(record, recordTemplate);
   const snapshots = Object.values(record.standardSnapshots ?? {});
 
-  return lines.map((line, index) => {
-    const isThermometer = index === 0 && Boolean(record.environmentInstrument);
+  return entries.map(({ kind, line }) => {
+    // Phase 67C: decided by what the line is, not its position. The
+    // thermometer and a per-record standard (e.g. the stopwatch) have no
+    // conversion equation.
     let equation = 'n/a';
     let unitConversion = 'None';
-    if (!isThermometer) {
+    if (kind === 'device') {
       const own = snapshots
         .filter((snapshot) => snapshot.equipmentId === line.equipmentId)
         .sort((a, b) => compareText(a.equationId, b.equationId));
@@ -179,7 +232,8 @@ export function dataRecordStandardsTableCells(
       if (first) {
         equation = `${own.map(equationTerm).join('; ')} (${first.inputUnit ?? ''}→${first.outputUnit ?? ''})`;
         const outputUnit = (first.outputUnit ?? '').trim();
-        if (outputUnit && outputUnit !== MISSING && outputUnit !== reportingUnit) {
+        // Phase 61B: displacement standards (a length output) have no conversion: "None".
+        if (outputUnit && outputUnit !== MISSING && outputUnit !== reportingUnit && !isLengthUnit(outputUnit)) {
           // Owner ruling 2026-10-21: no reporting unit known prints "<unit> → -".
           unitConversion = `${outputUnit} → ${reportingUnit ?? MISSING}`;
         }
@@ -190,7 +244,7 @@ export function dataRecordStandardsTableCells(
       `${line.name} / S/N ${line.serialNumber} / ${line.calibratedRange}`,
       equation,
       unitConversion,
-      line.dueDate ? formatDate(line.dueDate, DUE_DATE_FORMAT) : MISSING,
+      line.dueDate ? formatDate(line.dueDate, dueDateFormat) : MISSING,
     ];
   });
 }
@@ -325,7 +379,7 @@ function renderDataRecordStandardsTable(
   recordTemplate: DataRecordStandardsTemplate,
   helpers: RendererHelpers,
 ): void {
-  const cells = dataRecordStandardsTableCells(record, helpers.formatDate, recordTemplate);
+  const cells = dataRecordStandardsTableCells(record, helpers.formatDate, recordTemplate, element.dueDateFormat);
 
   const x = element.x ?? 0;
   const y = element.y ?? 0;
@@ -439,7 +493,12 @@ export function renderStandardsTable(
     return;
   }
 
-  const cells = standardsTableCells(record, helpers.formatDate);
+  // Phase 61B: Manufacturer only when the author switched it on; otherwise exactly as before.
+  const withManufacturer = element.showManufacturer === true;
+  const headers: readonly string[] = withManufacturer ? STANDARDS_TABLE_MANUFACTURER_HEADERS : STANDARDS_TABLE_HEADERS;
+  const cells = withManufacturer
+    ? standardsTableManufacturerCells(record, helpers.formatDate, element.dueDateFormat)
+    : standardsTableCells(record, helpers.formatDate, element.dueDateFormat);
   // Phase 51: the lines that hold a standard (standardsTableCells has already refused more than six).
   const usedLineCount = certificateStandardsList(record).length;
 
@@ -451,7 +510,9 @@ export function renderStandardsTable(
   // Phase 50H2A: one family for every cell; absent = 'Helvetica', as before.
   const family = element.font || 'Helvetica';
 
-  const widths = columnWidths(totalWidth);
+  const widths = withManufacturer
+    ? STANDARDS_TABLE_MANUFACTURER_PERCENTS.map((percent) => (totalWidth * percent) / 100)
+    : columnWidths(totalWidth);
   const colX: number[] = [];
   {
     let acc = x;
@@ -472,7 +533,7 @@ export function renderStandardsTable(
     }
   };
 
-  drawRow(0, STANDARDS_TABLE_HEADERS, true);
+  drawRow(0, headers, true);
   for (let line = 0; line < usedLineCount; line++) {
     drawRow(line + 1, cells[line], false);
   }

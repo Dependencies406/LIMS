@@ -77,7 +77,7 @@ async function seedTemplate(): Promise<string> {
         columns: [
           { id: 'STD', label: 'Standard', order: 0, type: 'standard' },
           { id: 'R1', label: 'Reading 1', order: 1, type: 'number', unitMode: 'selectable', unitChoices: ['N', 'kN'] },
-          { id: 'ERR', label: 'Error', order: 2, type: 'formula', expression: 'READ_R1', unitMode: 'fixed', unit: 'N' },
+          { id: 'ERR', label: 'Error', order: 2, type: 'formula', expression: 'READ_R1 / REPORT_TO_N', unitMode: 'fixed', unit: 'N' }, // Phase 63A: reads the reporting unit (owner ruling A)
         ],
       },
     ],

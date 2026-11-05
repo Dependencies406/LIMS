@@ -30,6 +30,9 @@
  * id and status, and their `onPatch` only updates local state. The only
  * Firestore calls are reads: the reference standards (only for a template
  * with a `standard` column, as before) and the unit-conversion rules.
+ * Phase 67B: and, only for a template declaring `recordStandards`, the
+ * Equipment Control list and the picked device's constants — one picker per
+ * entry (owner ruling 1ก), its RSTD_<ID>_K<n> names in small grey text (2ก).
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -43,14 +46,20 @@ import { traceRecord, standardIdentityFromEquipment } from '../../../services/re
 import {
   effectiveDirectionUuc,
   enabledDirections,
+  declaredRecordStandards,
   environmentToEnvMap,
   keepRequiredRounds,
+  recordStandardEnvFromKey,
+  recordStandardEnvKey,
   requiredRoundIndexes,
   tickedCheckboxKey,
+  type RecordStandardEnv,
 } from '../../../services/recordEnvironment';
 import { directionIds, recordCheckboxIds } from '../../../services/recorderTemplateValidation';
 import {
+  filterStandardOptionsByCategory,
   findMissingConstantErrors,
+  findMissingRecordStandardConstants,
   loadStandardOptions,
   optionsToStandardsById,
   type StandardOption,
@@ -62,13 +71,25 @@ import {
   formatColumnValueForDisplay,
   isValidColumnUnitChoice,
   templateReferencesReportUnit,
+  templateUsesReportUnit,
 } from '../../../services/recordingGridDocument';
 import { unitConversionRuleService } from '../../../services/unitConversionRuleService';
+import { equipmentControlService } from '../../../services/equipmentControlService';
+import { loadEquipmentConstants } from '../../../services/standardResolutionService';
+import type { EquipmentConstantValues } from '../../../services/referenceStandardVariables';
 import { FORCE_UNITS } from '../../../services/forceUnits';
 import { evaluateMockup } from '../../../services/recorderTemplateMockup';
 import { findUnresolvedMarkers, normaliseRemark, unresolvedMarker, type InterpolationResult } from '../../../services/reportBlockText';
 import type { ComputedTraceNode, TraceStandardIdentity } from '../formula';
-import type { ConversionRule, ForceUnit, RecordDirectionData, RecordRow, RecorderTemplate, RoundEnvironment } from '../../../types';
+import type {
+  ConversionRule,
+  EquipmentRecord,
+  ForceUnit,
+  RecordDirectionData,
+  RecordRow,
+  RecorderTemplate,
+  RoundEnvironment,
+} from '../../../types';
 
 /** Stand-ins for the record the reused parts expect. Never a real record id. */
 const TEST_RECORD_ID = 'test-data';
@@ -169,7 +190,14 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
   const gridRef = useRef<RecordingGridHandle>(null);
 
   // ── Reads only, once per mount, like the record page's load. ──
-  const [standardOptions, setStandardOptions] = useState<StandardOption[]>([]);
+  const [allStandardOptions, setStandardOptions] = useState<StandardOption[]>([]);
+  // Phase 61A: the draft's standard categories (none = all), applied after the
+  // one load so ticking a category in the Builder takes effect at once.
+  const standardCategoriesKey = (template.standardCategories ?? []).join(',');
+  const standardOptions = useMemo(
+    () => filterStandardOptionsByCategory(allStandardOptions, standardCategoriesKey ? standardCategoriesKey.split(',') : []),
+    [allStandardOptions, standardCategoriesKey],
+  );
   const [conversionRules, setConversionRules] = useState<ConversionRule[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -191,6 +219,50 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ── Phase 67B: per-record standards (e.g. the stopwatch). Read only when the
+  // template declares any, so a Force or Displacement template makes no extra
+  // read. A pick and its constants are local state, never saved (D3).
+  const declaredStandardsKey = (template.recordStandards ?? []).map((entry) => entry.id).join(',');
+  const [recordStandardEquipment, setRecordStandardEquipment] = useState<EquipmentRecord[]>([]);
+  const [recordStandardEquipmentError, setRecordStandardEquipmentError] = useState<string | null>(null);
+  const [recordStandardIds, setRecordStandardIds] = useState<Record<string, string>>({});
+  const [recordStandardConstants, setRecordStandardConstants] = useState<
+    Record<string, { equipmentId: string; constants: EquipmentConstantValues }>
+  >({});
+  const hasRecordStandards = declaredStandardsKey !== '';
+  useEffect(() => {
+    if (!hasRecordStandards) return;
+    let cancelled = false;
+    equipmentControlService
+      .getAllEquipment()
+      .then((all) => {
+        if (!cancelled) setRecordStandardEquipment([...all].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+      })
+      .catch((error) => {
+        if (!cancelled) setRecordStandardEquipmentError(error instanceof Error ? error.message : 'Failed to load the equipment list.');
+      });
+    return () => { cancelled = true; };
+  }, [hasRecordStandards]);
+  const handleRecordStandardChange = (standardId: string, equipmentId: string) => {
+    setRecordStandardIds((current) => ({ ...current, [standardId]: equipmentId }));
+    if (!equipmentId) return;
+    // A failed read gives {} (never throws): a missing constant then shows red, never 0.
+    void loadEquipmentConstants(equipmentId).then((constants) => {
+      setRecordStandardConstants((current) => ({ ...current, [standardId]: { equipmentId, constants } }));
+    });
+  };
+  // A pick counts once its constants are loaded (awaiting-input until then), as on the record page.
+  const recordStandardsKey = useMemo(() => {
+    const declared = declaredRecordStandards(template);
+    if (!declared) return '';
+    const picks: NonNullable<RecordStandardEnv['picks']> = {};
+    for (const { id } of declared) {
+      const loaded = recordStandardConstants[id];
+      if (recordStandardIds[id] && loaded?.equipmentId === recordStandardIds[id]) picks[id] = loaded;
+    }
+    return recordStandardEnvKey({ declared, picks });
+  }, [template, recordStandardIds, recordStandardConstants]);
 
   const standardsById = useMemo(() => optionsToStandardsById(standardOptions), [standardOptions]);
   const standardIdentityById = useMemo(() => {
@@ -222,6 +294,8 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
   );
   const directionIdsKey = directionIds(template).join(',');
   const selectableUnitColumns = useMemo(() => findSelectableUnitColumns(template), [template]);
+  // Phase 63A: the Reporting unit box only for a template that reads it.
+  const usesReportUnit = useMemo(() => templateUsesReportUnit(template), [template]);
 
   // The single grid's recalculation (unused, with no grid, for a template with directions — as on the record page).
   const liveRecalc = useLiveRecalculation(
@@ -235,12 +309,16 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
     uucResolution,
     uucUnit,
     tickedRecordInputs,
+    '',
+    undefined,
+    '',
+    recordStandardsKey,
   );
   // The record page's "re-run when an input changes" effects, in one.
   useEffect(() => {
     liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportUnit, uucResolution, uucUnit, tickedRecordInputs]);
+  }, [reportUnit, uucResolution, uucUnit, tickedRecordInputs, recordStandardsKey]);
 
   const columnUnitMismatches = useMemo(
     () => findColumnUnitReportUnitMismatches(template, reportUnit, columnUnits),
@@ -325,6 +403,8 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
           reportUnit,
           { uucResolution, uucUnit },
           { checkboxIds: recordCheckboxIdList, values: recordInputs },
+          undefined,
+          recordStandardEnvFromKey(recordStandardsKey),
         ),
         standardsById,
         standardIdentityById,
@@ -387,6 +467,7 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
                 ? { inputs: { ids: declaredInputs.map((input) => input.id), values: data.inputs } }
                 : {}),
             },
+            recordStandardEnvFromKey(recordStandardsKey),
           );
           const result = evaluateMockup(template, data.rows, env, standardsById, {}, {
             DIR_NAME: direction.label,
@@ -403,6 +484,8 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
         reportUnit,
         { uucResolution, uucUnit },
         { checkboxIds: recordCheckboxIdList, values: recordInputs },
+        undefined,
+        recordStandardEnvFromKey(recordStandardsKey),
       );
       const result = evaluateMockup(template, liveRecalc.getLatestRows(), env, standardsById, {}, {
         DIR_UNIT: reportUnit ?? null,
@@ -500,6 +583,59 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
         showVariableNames
       />
 
+      {/* Phase 67B: the per-record standards, as on the record page — nothing saved. */}
+      {(template.recordStandards ?? []).map((entry) => {
+        const selectId = `test-record-standard-select-${entry.id}`;
+        const pickedId = recordStandardIds[entry.id] ?? '';
+        const allowed = new Set(entry.categories);
+        const choices = recordStandardEquipment.filter((eq) => allowed.has(eq.category));
+        const loaded = recordStandardConstants[entry.id];
+        const loadedConstants = pickedId && loaded?.equipmentId === pickedId ? loaded.constants : null;
+        const missing = loadedConstants
+          ? findMissingRecordStandardConstants(template, entry.id, pickedId, loadedConstants)
+          : null;
+        const deviceNumbers = Object.keys(loadedConstants ?? {})
+          .map((key) => /^k([1-9][0-9]*)$/.exec(key)?.[1])
+          .filter((n): n is string => n !== undefined)
+          .map(Number)
+          .sort((a, b) => a - b);
+        const names =
+          deviceNumbers.length > 0
+            ? `RSTD_${entry.id}_K${deviceNumbers.join(', K')}`
+            : `RSTD_${entry.id}_K1, K2 …`;
+        return (
+          <div key={entry.id} className="flex items-start gap-4" data-testid={`test-record-standard-${entry.id}`}>
+            <label htmlFor={selectId} className="flex-shrink-0 min-w-[150px] pt-1 text-sm font-bold text-gray-900">
+              {entry.label}
+            </label>
+            <div className="space-y-1.5">
+              <span className="flex flex-col">
+                <select
+                  id={selectId}
+                  value={pickedId}
+                  onChange={(e) => handleRecordStandardChange(entry.id, e.target.value)}
+                  className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                >
+                  <option value="">— select —</option>
+                  {choices.map((eq) => (
+                    <option key={eq.id} value={eq.id}>{`${eq.id} — ${eq.name}`}</option>
+                  ))}
+                </select>
+                <span className="font-mono text-[10px] text-gray-400" data-testid={`test-record-standard-names-${entry.id}`}>
+                  {names}
+                </span>
+              </span>
+              {recordStandardEquipmentError && <p className="text-xs text-red-600">{recordStandardEquipmentError}</p>}
+              {missing && (
+                <p className="text-xs text-red-600" data-testid={`test-record-standard-missing-constants-${entry.id}`}>
+                  {missing}
+                </p>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
       {/* 3. Temperature rounds — the record page's own block, remounted when the needed rounds change. */}
       <EnvironmentBlock
         key={`env-${requiredRoundsKey}`}
@@ -550,6 +686,7 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
                 conversionRules={conversionRules}
                 resetKey={0}
                 onPatch={(id, patch) => handleDirectionPatch(id, patch)}
+                recordStandardsKey={recordStandardsKey}
               />
             </div>
           ))}
@@ -560,7 +697,7 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
 
       {/* Page-level controls, as on the record page: reporting unit (no directions) and selectable column units. */}
       <div className="border-t border-gray-200 pt-4 space-y-3">
-        {!hasDirections && (
+        {!hasDirections && usesReportUnit && (
           <div className="flex items-center gap-2 text-sm">
             <label className="font-medium text-gray-700" htmlFor="test-data-report-unit">Reporting unit</label>
             <select

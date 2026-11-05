@@ -299,6 +299,15 @@ export const SettingsPage: React.FC = () => {
               onClick={() => setShowUnitConversionRules(true)}
             />
             <SettingsCard
+              icon={<FilterIcon className="w-5 h-5" />}
+              iconBg="bg-sky-50"
+              iconColor="text-sky-600"
+              accentHover="hover:border-sky-300"
+              title="Pop-up Lists"
+              description="Lists of values offered as pop-ups in forms — pick which values from the Register go in."
+              onClick={() => setShowMasterLists(true)}
+            />
+            <SettingsCard
               icon={<TrashIcon className="w-5 h-5" />}
               iconBg="bg-rose-50"
               iconColor="text-rose-600"

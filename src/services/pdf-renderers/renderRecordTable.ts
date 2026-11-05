@@ -10,8 +10,10 @@ import type { CalibrationRecord, ConversionCellSnapshot, ConversionRule, Recorde
 import { computeSafeLineHeight } from '../pdfTextLayoutService';
 import { joinLabelAndUnit, resolveColumnUnitMap, formatColumnValueForDisplay } from '../recordingGridDocument';
 import { convertColumnDisplayValue } from '../columnConversion';
-import { excelFixedText, excelScientificText } from './excelNumberText';
+import { excelFixedText, excelScientificText, excelSignificantText } from './excelNumberText';
 import { recordStandardLabels } from './recordStandardLabel';
+import { effectiveDirectionUuc, parseUucResolution } from '../recordEnvironment';
+import { callTextFunction } from '../../modules/recorder/formula/textFunctions';
 import type { RendererHelpers } from './rendererHelpers';
 
 /** One column resolved for rendering: its key, label, section, and the RecordColumn it came from. */
@@ -77,10 +79,50 @@ function recordTableColumnNumberFormatEntry(element: RecordTableElement, key: st
   return map && Object.hasOwn(map, key) ? map[key] : undefined;
 }
 
-/** Phase 54C1: an entry the renderer uses — an object whose `decimals` is an integer 0–10. */
+/** Phase 64B: the entry's `mode` when it is one the renderer knows; any other value counts as none. */
+function columnNumberFormatMode(entry: RecordTableColumnNumberFormat | undefined): RecordTableColumnNumberFormat['mode'] {
+  if (typeof entry !== 'object' || entry === null) return undefined;
+  return entry.mode === 'uucResolution' || entry.mode === 'significant2' ? entry.mode : undefined;
+}
+
+/**
+ * Phase 54C1: an entry the renderer uses — an object whose `decimals` is an
+ * integer 0–10. Phase 64B: or one with a known `mode`, whatever its `decimals`.
+ */
 function isUsableColumnNumberFormat(entry: RecordTableColumnNumberFormat | undefined): entry is RecordTableColumnNumberFormat {
   return typeof entry === 'object' && entry !== null
-    && Number.isInteger(entry.decimals) && entry.decimals >= 0 && entry.decimals <= 10;
+    && (columnNumberFormatMode(entry) !== undefined
+      || (Number.isInteger(entry.decimals) && entry.decimals >= 0 && entry.decimals <= 10));
+}
+
+/**
+ * Phase 64B: the decimals a 'uucResolution' column prints for this element —
+ * DECIMALS(r), the rule the certificate's LL and RES sentences use for r.
+ * r is the direction's own `uucResolution` when non-blank, else the Job
+ * item's (`effectiveDirectionUuc`, the one place that rule lives); a template
+ * without directions uses the Job item's. On a committed record and a draft
+ * preview (calibrationRecordService.buildDraftPreview) the direction already
+ * holds the effective r, frozen. `undefined` when there is no usable r
+ * (`parseUucResolution`) or it has more than 10 decimals — the column then
+ * prints as one without an entry. `renderRecordTable` (draw) and
+ * `measureRecordTableHeights` (pdfTemplateRenderer.ts) both call this, so a
+ * row is measured from the text it is drawn with.
+ */
+export function recordTableResolutionDecimals(
+  element: RecordTableElement,
+  record: CalibrationRecord,
+  template: RecorderTemplate,
+): number | undefined {
+  const id = element.directionId;
+  const direction = (template.directions ?? []).length > 0
+    && id !== undefined && record.directions && Object.hasOwn(record.directions, id)
+    ? record.directions[id]
+    : undefined;
+  const { uucResolution } = effectiveDirectionUuc({ uucResolution: record.contextSnapshot?.item?.resolution }, direction);
+  const r = parseUucResolution(uucResolution);
+  if (r === null) return undefined;
+  const decimals = callTextFunction('DECIMALS', [r]);
+  return typeof decimals === 'number' && decimals <= 10 ? decimals : undefined;
 }
 
 /**
@@ -236,6 +278,13 @@ export function computeSectionSpans(columns: RecordTableColumnPlan[]): RecordTab
  * no snapshot still prints the key, as the grid does. Its own parameter, not
  * part of `conversion`: a label is not a unit conversion, and the call sites
  * that pass no conversion must still be able to pass it.
+ *
+ * Phase 64B: an entry with a known `mode` ignores its `decimals`.
+ * 'significant2' writes a finite number to 2 significant figures
+ * (`excelSignificantText`). 'uucResolution' writes it with
+ * `resolutionDecimals` places — `recordTableResolutionDecimals` of the
+ * element and record — and, when that is absent, takes exactly the path a
+ * column without an entry takes. Any " [!]" marker follows either.
  */
 export function formatRecordValueForPdf(
   value: string | number | null | undefined,
@@ -243,6 +292,7 @@ export function formatRecordValueForPdf(
   conversion?: RecordTableConversionContext,
   numberFormat?: RecordTableColumnNumberFormat,
   standardLabels?: Record<string, string>,
+  resolutionDecimals?: number,
 ): string {
   if (value === null || value === undefined) return '';
   if (column.type === 'standard' && typeof value === 'string' && standardLabels && Object.hasOwn(standardLabels, value)) {
@@ -283,10 +333,20 @@ export function formatRecordValueForPdf(
   // never the raw one — rounding first would compound two roundings into the
   // printed figure.
   if (typeof display === 'number' && Number.isFinite(display) && isUsableColumnNumberFormat(numberFormat)) {
-    const text = numberFormat.scientific
-      ? excelScientificText(display, numberFormat.decimals)
-      : excelFixedText(display, numberFormat.decimals);
-    return text + marker;
+    const mode = columnNumberFormatMode(numberFormat);
+    if (mode === 'significant2') return excelSignificantText(display) + marker;
+    if (mode === 'uucResolution') {
+      if (resolutionDecimals !== undefined && Number.isInteger(resolutionDecimals)
+        && resolutionDecimals >= 0 && resolutionDecimals <= 10) {
+        return excelFixedText(display, resolutionDecimals) + marker;
+      }
+      // No usable r: falls through, as a column without an entry.
+    } else {
+      const text = numberFormat.scientific
+        ? excelScientificText(display, numberFormat.decimals)
+        : excelFixedText(display, numberFormat.decimals);
+      return text + marker;
+    }
   }
   if (typeof display === 'number') {
     return formatColumnValueForDisplay(display, column) + marker;
@@ -905,6 +965,8 @@ export function computeRecordTableLayout(params: {
   conversionSnapshotFor: (rowIndex: number, columnKey: string) => ConversionCellSnapshot | undefined;
   /** Phase 54C3A: `recordStandardLabels(record)`, passed by BOTH callers, so a standard cell measures as it draws. */
   standardLabels?: Record<string, string>;
+  /** Phase 64B: `recordTableResolutionDecimals(element, record, template)`, passed by BOTH callers. */
+  resolutionDecimals?: number;
   totalWidth: number;
   fontSize: number;
   headerFontSize: number;
@@ -956,7 +1018,7 @@ export function computeRecordTableLayout(params: {
         targetUnit: col.unit,
         rules: conversionRules,
         snapshot: conversionSnapshotFor(ri, col.key),
-      }, col.numberFormat, params.standardLabels),
+      }, col.numberFormat, params.standardLabels, params.resolutionDecimals),
     );
 
   // Phase 50B: the font is chosen from the real text, right before that text
@@ -1081,6 +1143,8 @@ export function renderRecordTable(
 
   // Phase 54C3A: the frozen standards' names; `measureRecordTableHeights` builds the same.
   const standardLabels = recordStandardLabels(record);
+  // Phase 64B: r's decimals for 'uucResolution' columns; `measureRecordTableHeights` reads the same.
+  const resolutionDecimals = recordTableResolutionDecimals(element, record, template);
 
   // `conversionSnapshots` is keyed by `${rowIndex}:${columnKey}` against the
   // source's FULL, unsliced row array (see calibrationRecordService's
@@ -1130,7 +1194,7 @@ export function renderRecordTable(
   const layout = computeRecordTableLayout({
     pdf, columns, rows: source.rows, conversionRules, conversionSnapshotFor: (ri, key) =>
       source.conversionSnapshots?.[`${ri}:${key}`],
-    standardLabels,
+    standardLabels, resolutionDecimals,
     totalWidth, fontSize, headerFontSize, sectionHeaderFontSize,
     showSectionHeaders, spans, cellPadding, cellBold, headerBold, sectionHeaderBold, helpers,
     cellFont, headerFont, sectionHeaderFont, headerGrid,
@@ -1203,7 +1267,7 @@ export function renderRecordTable(
           targetUnit: col.unit,
           rules: conversionRules,
           snapshot: conversionSnapshotFor(ri, col.key),
-        }, col.numberFormat, standardLabels),
+        }, col.numberFormat, standardLabels, resolutionDecimals),
       );
       applyRecordTableFont(pdf, helpers, raw, cellBold, layout.cellFontSize, cellFont);
       const lines = resolveRecordTableCellLines(pdf, raw, width, layout.cellFontSize, overflowMode, maxWrapLines, helpers.wrapTextForCell);
@@ -1334,7 +1398,7 @@ export function renderRecordTable(
           targetUnit: col.unit,
           rules: conversionRules,
           snapshot: conversionSnapshotFor(ri, col.key),
-        }, col.numberFormat, standardLabels),
+        }, col.numberFormat, standardLabels, resolutionDecimals),
       );
       const align = col.align;
       const textX = align === 'right'

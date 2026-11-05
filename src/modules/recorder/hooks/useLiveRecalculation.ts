@@ -71,7 +71,11 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { recalculateRecord } from '../../../services/recordRecalculation';
-import { directionInputsFromKey, valuesFromTickedKey } from '../../../services/recordEnvironment';
+import {
+  directionInputsFromKey,
+  recordStandardEnvFromKey,
+  valuesFromTickedKey,
+} from '../../../services/recordEnvironment';
 import { recordCheckboxIds } from '../../../services/recorderTemplateValidation';
 import type { StandardsById } from '../../../services/recorderTemplateMockup';
 import type { MockupCellResult } from '../../../services/recorderTemplateMockup';
@@ -97,6 +101,12 @@ export interface UseLiveRecalculationResult {
    * error; most rows are unselected for most of a recording session.
    */
   standardWarnings: StandardWarning[][];
+  /**
+   * Phase 62: the filled text of each summary-field warning that is showing
+   * (its field's value is exactly 1), in template summary-field order.
+   * Advisory only — never blocks commit or approval, never printed.
+   */
+  summaryWarnings: string[];
   /** Wire directly to RecordingGrid's onRowsChange prop. */
   handleRowsChange: (rows: RecordRow[]) => void;
   /**
@@ -214,10 +224,18 @@ export function useLiveRecalculation(
    * (or `''`), there is no DIR_IN_* and the hook behaves exactly as before.
    */
   directionInputsKey: string = '',
+  /**
+   * Phase 67B: the per-record standards' picks and constants (RSTD_<ID>_K<n>),
+   * as the stable string `recordStandardEnvKey` builds. A string for the same
+   * reason as the parameters above. Unset (or `''`), there is no RSTD_* and the
+   * hook behaves exactly as before.
+   */
+  recordStandardsKey: string = '',
 ): UseLiveRecalculationResult {
   const [rowResults, setRowResults] = useState<Array<Record<string, MockupCellResult>>>([]);
   const [summary, setSummary] = useState<Record<string, MockupCellResult>>({});
   const [standardWarnings, setStandardWarnings] = useState<StandardWarning[][]>([]);
+  const [summaryWarnings, setSummaryWarnings] = useState<string[]>([]);
   const rowsRef = useRef<RecordRow[]>(rows);
   // Keep the ref caught up with the freshly-passed `rows` on EVERY render —
   // see this file's header comment for why this specific line is what
@@ -247,6 +265,7 @@ export function useLiveRecalculation(
               ...(directionInputsKey ? { inputs: directionInputsFromKey(directionInputsKey) } : {}),
             }
           : undefined,
+        recordStandardEnvFromKey(recordStandardsKey),
       );
       gridRef.current?.updateComputedValues(result.rowResults, rows);
       // Phase 21 Task 4a: push freshly-computed summary values into the
@@ -254,9 +273,14 @@ export function useLiveRecalculation(
       gridRef.current?.updateSummaryValues(result.summary);
       setRowResults(result.rowResults);
       setSummary(result.summary);
+      setSummaryWarnings(
+        template.summaryFields
+          .map((field) => result.warnings?.[field.id]?.text)
+          .filter((text): text is string => text !== undefined),
+      );
       setStandardWarnings(computeStandardWarnings(template, rows, result.rowResults, options, reportUnit));
     },
-    [template, gridRef, standards, reportUnit, options, uucResolution, uucUnit, tickedRecordInputs, directionIdsKey, currentDirection, directionInputsKey],
+    [template, gridRef, standards, reportUnit, options, uucResolution, uucUnit, tickedRecordInputs, directionIdsKey, currentDirection, directionInputsKey, recordStandardsKey],
   );
 
   const handleRowsChange = useCallback(
@@ -280,6 +304,7 @@ export function useLiveRecalculation(
     rowResults,
     summary,
     standardWarnings,
+    summaryWarnings,
     handleRowsChange,
     handleEnvironmentChange,
     getLatestRows,

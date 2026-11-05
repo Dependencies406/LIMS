@@ -532,14 +532,15 @@ function resolveSelectedTraceableCell(
  * Promise.resolve() deferrals (grid_events, then the embed's own events), so
  * it runs AFTER TREB has already focused the editor for that tap. A browser
  * that reads inputMode only at focus time may therefore show the keyboard
- * chosen for the PREVIOUS selection — the mount-time 'decimal' covers the
+ * chosen for the PREVIOUS selection — the mount-time 'text' covers the
  * first tap. Only a device test shows this.
  *
- * Keyboard per cell (owner rulings 2026-10-22): a `number` input column gets
- * 'decimal' (readings, may be negative); a `text`/`selection` input column
- * gets 'text' (columnRoleFor calls these 'input' too); formula, standard,
- * header rows, the Summary tab, a multi-cell range and no selection get
- * 'none' so the keyboard does not cover the screen there.
+ * Keyboard per cell (owner rulings 2026-10-22): every input column
+ * (`number`, `text`, `selection` — columnRoleFor calls all of them 'input')
+ * gets 'text'; formula, standard, header rows, the Summary tab, a multi-cell
+ * range and no selection get 'none' so the keyboard does not cover the
+ * screen there.
+ * Phase 69 R1: number cells use 'text' — the 'decimal' pad has no minus key on iPhone / some Android keyboards.
  */
 type EditorInputMode = 'decimal' | 'text' | 'none';
 
@@ -568,7 +569,7 @@ function editorInputModeForSelection(
   const columnIndex = getColumnIndex(match[1]);
   const column = layout.columns.find((c) => c.gridColumnIndex === columnIndex);
   if (!column || columnRoleFor(column.column) !== 'input') return 'none';
-  return column.column.type === 'number' ? 'decimal' : 'text';
+  return 'text';
 }
 
 function applyLayout(
@@ -877,7 +878,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
 
       // Phase 58A: let the tablet keyboard appear (see setEditorInputMode's
       // comment). A read-only grid keeps TREB's 'none'.
-      if (!isReadOnly) setEditorInputMode(container, 'decimal');
+      if (!isReadOnly) setEditorInputMode(container, 'text');
 
       // Phase 20 Task 4: TREB's own doc says Resize() "should be called
       // automatically by a resize observer set in the containing tag class"

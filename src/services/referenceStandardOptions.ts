@@ -38,6 +38,9 @@ import {
 // the commit path so the picker and a committed snapshot can never disagree
 // about what an equipment's constants are.
 import { loadEquipmentConstants } from './standardResolutionService';
+import { tokenize } from '../modules/recorder/formula';
+import { isRecordStandardName, parseRecordStandardName } from '../modules/recorder/formula/evaluator';
+import { extractPlaceholders } from './reportBlockText';
 
 export interface StandardOption {
   /** The composite value stored in the cell — `equipmentId::equationId`. */
@@ -134,6 +137,21 @@ export async function loadStandardOptions(): Promise<StandardOption[]> {
     }
   }
   return disambiguateLabels(options);
+}
+
+/**
+ * Phase 61A: the options a template's standard picker offers. `categories`
+ * absent or empty → every option, unchanged and in the same order (exactly as
+ * before 61A); otherwise only options whose equipment's Equipment Control
+ * category is listed, in the same order.
+ */
+export function filterStandardOptionsByCategory(
+  options: StandardOption[],
+  categories: readonly string[] | undefined,
+): StandardOption[] {
+  if (!categories || categories.length === 0) return options;
+  const allowed = new Set(categories);
+  return options.filter((option) => allowed.has(option.equipment.category));
 }
 
 /**
@@ -330,4 +348,82 @@ export function findMissingConstantErrors(
   });
 
   return errors;
+}
+
+// ── Phase 67B: per-record standards (RSTD_<ID>_K<n>) ─────────────────────────
+
+/**
+ * Every formula text of the template that can read `RSTD_`: section formula
+ * columns, summary fields and their warning placeholders, report-block
+ * formula columns and text-block placeholders. Custom function bodies are
+ * left out: they see only their own parameters.
+ */
+function recordStandardExpressions(template: RecorderTemplate): string[] {
+  const sources: string[] = [];
+  for (const section of template.sections) {
+    for (const column of section.columns) {
+      if (column.type === 'formula' && column.expression) sources.push(column.expression);
+    }
+  }
+  for (const field of template.summaryFields) {
+    if (field.expression) sources.push(field.expression);
+    if (field.warning) sources.push(...extractPlaceholders(field.warning).map((p) => p.expression));
+  }
+  for (const block of template.reportBlocks ?? []) {
+    for (const column of block.columns ?? []) {
+      if (column.type === 'formula' && column.expression) sources.push(column.expression);
+    }
+    if (block.kind === 'text' && block.text) sources.push(...extractPlaceholders(block.text).map((p) => p.expression));
+  }
+  return sources;
+}
+
+/**
+ * Phase 67B: the constant numbers the template's formulas read from
+ * per-record standard `standardId` (`RSTD_<ID>_K<n>` → n), ascending. Read
+ * from the tokens, so a name inside a string is not counted.
+ */
+export function collectRecordStandardConstantIndices(template: RecorderTemplate, standardId: string): number[] {
+  const found = new Set<number>();
+  for (const source of recordStandardExpressions(template)) {
+    let tokens;
+    try {
+      tokens = tokenize(source);
+    } catch {
+      continue;
+    }
+    for (const token of tokens) {
+      if (token.type !== 'identifier' || !isRecordStandardName(token.value)) continue;
+      const { id, constant } = parseRecordStandardName(token.value);
+      if (id === standardId && constant !== null) found.add(constant);
+    }
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * Phase 67B: the red line under a per-record standard's picker when the
+ * template's formulas read a constant the picked device lacks — null when
+ * none is missing. Unlike `checkRequiredConstants`, a device with NO
+ * constants at all is reported too: a failed constants read also gives `{}`,
+ * and the stopwatch's K's are what its formulas exist to read.
+ */
+export function findMissingRecordStandardConstants(
+  template: RecorderTemplate,
+  standardId: string,
+  equipmentId: string,
+  constants: EquipmentConstantValues,
+): string | null {
+  const consumed = collectRecordStandardConstantIndices(template, standardId);
+  const available = new Set<number>();
+  for (const [key, value] of Object.entries(constants)) {
+    const match = /^k([1-9]\d*)$/.exec(key);
+    if (match && typeof value === 'number' && Number.isFinite(value)) available.add(Number(match[1]));
+  }
+  const missing = consumed.filter((index) => !available.has(index));
+  if (missing.length === 0) return null;
+  const names = missing.map((index) => `K${index}`).join(', ');
+  return missing.length > 1
+    ? `${equipmentId} has no constants ${names}. Add them on the equipment's Constants tab.`
+    : `${equipmentId} has no constant ${names}. Add it on the equipment's Constants tab.`;
 }

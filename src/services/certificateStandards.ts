@@ -14,6 +14,7 @@ import type {
   CalibrationRecord,
   EnvironmentInstrumentSnapshot,
   EquipmentRecord,
+  RecordStandardSnapshot,
   ReferenceStandardSnapshot,
 } from '../types';
 
@@ -24,6 +25,8 @@ export interface CertificateStandardLine {
   serialNumber: string;
   dueDate?: Date;
   traceability: string;
+  /** Phase 61B (ASTM E2309 15.1.5): the frozen manufacturer. Absent when nothing was frozen. */
+  manufacturer?: string;
 }
 
 const MISSING = '-';
@@ -50,6 +53,8 @@ export function toEnvironmentInstrumentSnapshot(equipment: EquipmentRecord): Env
   const capacity = equipment.capacity?.trim();
   const serialNumber = equipment.serialNumber?.trim();
   const traceability = equipment.traceability?.trim();
+  // Phase 61A (ASTM E2309 15.1.5): written only when typed, like traceability.
+  const manufacturer = equipment.manufacturer?.trim();
   const calibrationDate = toDateOrUndefined(equipment.lastCalibrationDate);
   const dueDate = toDateOrUndefined(equipment.nextCalibrationDate);
   return {
@@ -60,8 +65,23 @@ export function toEnvironmentInstrumentSnapshot(equipment: EquipmentRecord): Env
     ...(calibrationDate ? { calibrationDate } : {}),
     ...(dueDate ? { dueDate } : {}),
     ...(traceability ? { traceability } : {}),
+    ...(manufacturer ? { manufacturer } : {}),
     capturedAt: new Date(),
   };
+}
+
+/**
+ * Phase 67A: freezes a per-record standard (e.g. the stopwatch) for a
+ * committed record — exactly what the temperature instrument's snapshot
+ * holds, plus the equipment's constants as `loadEquipmentConstants` read them
+ * (`{ k1: n, … }`, the map `STD_K*` uses). `constants` is always written, `{}`
+ * when there are none (owner ruling R2); a missing constant never blocks.
+ */
+export function toRecordStandardSnapshot(
+  equipment: EquipmentRecord,
+  constants: Record<string, number>,
+): RecordStandardSnapshot {
+  return { ...toEnvironmentInstrumentSnapshot(equipment), constants: { ...constants } };
 }
 
 /** "2–20 kN" (en dash, numbers as String(n)), or null when either end is unknown. */
@@ -106,6 +126,7 @@ function calibratedRange(snapshots: ReferenceStandardSnapshot[]): string {
 }
 
 function instrumentLine(instrument: EnvironmentInstrumentSnapshot): CertificateStandardLine {
+  const manufacturer = instrument.manufacturer?.trim();
   return {
     equipmentId: instrument.equipmentId,
     name: textOrMissing(instrument.name),
@@ -114,6 +135,7 @@ function instrumentLine(instrument: EnvironmentInstrumentSnapshot): CertificateS
     serialNumber: textOrMissing(instrument.serialNumber),
     ...(instrument.dueDate ? { dueDate: instrument.dueDate } : {}),
     traceability: textOrMissing(instrument.traceability),
+    ...(manufacturer ? { manufacturer } : {}),
   };
 }
 
@@ -122,6 +144,7 @@ function deviceLine(equipmentId: string, snapshots: ReferenceStandardSnapshot[])
   // document at the same commit, so the device fields agree; take the first
   // in equation-id order so the choice is stable.
   const first = snapshots.slice().sort((a, b) => compareText(a.equationId, b.equationId))[0];
+  const manufacturer = first.manufacturer?.trim();
   return {
     equipmentId,
     // A snapshot written before 49H has no equipmentName: fall back to its displayName.
@@ -130,18 +153,46 @@ function deviceLine(equipmentId: string, snapshots: ReferenceStandardSnapshot[])
     serialNumber: textOrMissing(first.serialNumber),
     ...(first.dueDate ? { dueDate: first.dueDate } : {}),
     traceability: textOrMissing(first.traceability),
+    ...(manufacturer ? { manufacturer } : {}),
   };
 }
 
 /**
- * The lines Stage 3 prints: the temperature instrument first (when the record
- * has one), then one line per force device, by equipment id ascending.
+ * Phase 67C: what a printed line is — the temperature instrument, a
+ * per-record standard (e.g. the stopwatch), or a row-standard device.
  */
-export function certificateStandardsList(
-  record: Pick<CalibrationRecord, 'environmentInstrument' | 'standardSnapshots'>,
-): CertificateStandardLine[] {
-  const lines: CertificateStandardLine[] = [];
-  if (record.environmentInstrument) lines.push(instrumentLine(record.environmentInstrument));
+export type CertificateStandardKind = 'environment' | 'recordStandard' | 'device';
+
+/**
+ * A line with its kind, carried BESIDE the line (owner ruling 2026-10-30,
+ * Option A) so every CertificateStandardLine stays exactly what it was.
+ */
+export interface CertificateStandardEntry {
+  kind: CertificateStandardKind;
+  line: CertificateStandardLine;
+}
+
+type CertificateStandardsRecord = Pick<
+  CalibrationRecord,
+  'environmentInstrument' | 'standardSnapshots' | 'recordStandardSnapshots'
+>;
+
+/**
+ * The lines Stage 3 prints, each with its kind: the temperature instrument
+ * first (when the record has one), then each per-record standard by its
+ * record-standard id ascending (printed as the thermometer is, Capacity as its
+ * range), then one line per force device, by equipment id ascending.
+ */
+export function certificateStandardsEntries(record: CertificateStandardsRecord): CertificateStandardEntry[] {
+  const entries: CertificateStandardEntry[] = [];
+  if (record.environmentInstrument) {
+    entries.push({ kind: 'environment', line: instrumentLine(record.environmentInstrument) });
+  }
+
+  const recordStandards = record.recordStandardSnapshots ?? {};
+  for (const id of Object.keys(recordStandards).sort(compareText)) {
+    entries.push({ kind: 'recordStandard', line: instrumentLine(recordStandards[id]) });
+  }
 
   const byDevice = new Map<string, ReferenceStandardSnapshot[]>();
   for (const snapshot of Object.values(record.standardSnapshots ?? {})) {
@@ -150,7 +201,12 @@ export function certificateStandardsList(
     byDevice.set(snapshot.equipmentId, list);
   }
   for (const equipmentId of [...byDevice.keys()].sort(compareText)) {
-    lines.push(deviceLine(equipmentId, byDevice.get(equipmentId)!));
+    entries.push({ kind: 'device', line: deviceLine(equipmentId, byDevice.get(equipmentId)!) });
   }
-  return lines;
+  return entries;
+}
+
+/** The lines alone, in `certificateStandardsEntries` order. */
+export function certificateStandardsList(record: CertificateStandardsRecord): CertificateStandardLine[] {
+  return certificateStandardsEntries(record).map((entry) => entry.line);
 }

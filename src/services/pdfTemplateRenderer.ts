@@ -31,7 +31,8 @@ import { renderEquipmentTable, computeEquipmentTableLayout, measureEquipmentTabl
 import { renderDocumentsTable, computeDocumentsTableLayout, measureDocumentsTableRows } from './pdf-renderers/renderDocumentsTable';
 import { renderTrainingTable, computeTrainingTableLayout, measureTrainingTableRows } from './pdf-renderers/renderTrainingTable';
 import { renderStandardsTable } from './pdf-renderers/renderStandardsTable';
-import { renderRecordTable, getRecordTableColumns, computeSectionSpans, formatRecordValueForPdf, computeRecordTableLayout, resolveRecordTableCellLines, clampRecordTableMaxWrapLines, recordTableSource, applyRecordTableFont, recordTableFonts, hasRecordTableHeaderRows, placeRecordTableHeaderGrid, layoutRecordTableHeader } from './pdf-renderers/renderRecordTable';
+import { renderRecordChart } from './pdf-renderers/renderRecordChart';
+import { renderRecordTable, getRecordTableColumns, computeSectionSpans, formatRecordValueForPdf, computeRecordTableLayout, resolveRecordTableCellLines, clampRecordTableMaxWrapLines, recordTableSource, recordTableResolutionDecimals, applyRecordTableFont, recordTableFonts, hasRecordTableHeaderRows, placeRecordTableHeaderGrid, layoutRecordTableHeader } from './pdf-renderers/renderRecordTable';
 import type { RendererHelpers } from './pdf-renderers/rendererHelpers';
 import { documentIndexService } from './documentIndexService';
 import { pdfDataResolver, isRecordSignatureKey, isRecordDirectionRemarkKey, type MissingDataReport } from './pdfDataResolver';
@@ -684,7 +685,7 @@ export class PdfTemplateRenderer {
         this.renderCheckboxElement(pdf, element as CheckboxElement, jobData);
         break;
       case 'chart':
-        this.renderChartElement(pdf, element as ChartElement);
+        this.renderChartElement(pdf, element as ChartElement, jobData);
         break;
       case 'equipment-table':
         this.renderEquipmentTableElement(pdf, element as EquipmentTableElement, jobData);
@@ -1245,8 +1246,14 @@ export class PdfTemplateRenderer {
   /**
    * Render chart element. Placeholder: draws a bordered box and title.
    * Full data-driven chart (from dataSource) can be added later via Chart.js or similar.
+   * Phase 66A: a chart with `series` (even []) is a Record Chart, drawn by
+   * pdf-renderers/renderRecordChart.ts; without it, the placeholder below, unchanged.
    */
-  private renderChartElement(pdf: jsPDF, element: ChartElement): void {
+  private renderChartElement(pdf: jsPDF, element: ChartElement, jobData?: any): void {
+    if (Array.isArray(element.series)) {
+      renderRecordChart(pdf, element, jobData, this.getRendererHelpers());
+      return;
+    }
     const w = element.width ?? 300;
     const h = element.height ?? 200;
     pdf.setDrawColor('#cccccc');
@@ -1359,6 +1366,8 @@ export class PdfTemplateRenderer {
     const source = recordTableSource(element, record, template);
     // Phase 54C3A: the same standards' names renderRecordTable prints.
     const standardLabels = recordStandardLabels(record);
+    // Phase 64B: the same r decimals renderRecordTable prints 'uucResolution' columns with.
+    const resolutionDecimals = recordTableResolutionDecimals(element, record, template);
 
     // Task 2 (Phase 27): same width/font-degradation computation
     // `renderRecordTable` uses for drawing, run here against the FULL
@@ -1368,7 +1377,7 @@ export class PdfTemplateRenderer {
     const layout = computeRecordTableLayout({
       pdf, columns, rows: source.rows, conversionRules,
       conversionSnapshotFor: (ri, key) => source.conversionSnapshots?.[`${ri}:${key}`],
-      standardLabels,
+      standardLabels, resolutionDecimals,
       totalWidth, fontSize, headerFontSize, sectionHeaderFontSize,
       showSectionHeaders, spans, cellPadding, cellBold, headerBold, sectionHeaderBold,
       helpers, cellFont, headerFont, sectionHeaderFont, headerGrid,
@@ -1427,7 +1436,7 @@ export class PdfTemplateRenderer {
             targetUnit: col.unit,
             rules: conversionRules,
             snapshot: source.conversionSnapshots?.[`${ri}:${col.key}`],
-          }, col.numberFormat, standardLabels),
+          }, col.numberFormat, standardLabels, resolutionDecimals),
         );
         applyRecordTableFont(pdf, helpers, raw, cellBold, layout.cellFontSize, cellFont);
         const lines = resolveRecordTableCellLines(pdf, raw, width, layout.cellFontSize, overflowMode, maxWrapLines, wrapTextForCell);

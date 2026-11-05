@@ -132,6 +132,11 @@ const documentToTemplate = (docData: any, docId: string): RecorderTemplate => {
     directions: docData.directions || [],
     // Phase 49G2: normalised to [] on read, the same as directions.
     directionInputs: docData.directionInputs || [],
+    // Phase 61A: normalised to [] on read, the same as directionInputs.
+    standardCategories: docData.standardCategories || [],
+    // Phase 67A: NOT normalised — absent stays absent, so a template without
+    // it reads, saves and publishes exactly as before.
+    ...(docData.recordStandards ? { recordStandards: docData.recordStandards } : {}),
     status: docData.status || 'draft',
     version: docData.version ?? 0,
     createdAt: docData.createdAt?.toDate() || new Date(),
@@ -210,6 +215,13 @@ const templateToDocument = (
     // Phase 49G2: frozen into the published snapshot too, so which values a
     // direction asks for is decided by its pinned version (ADR-005).
     directionInputs: template.directionInputs ?? [],
+    // Phase 61A: frozen into the published snapshot too, so which standards a
+    // record's rows may pick is decided by its pinned version (ADR-005).
+    standardCategories: template.standardCategories ?? [],
+    // Phase 67A: frozen into the published snapshot too, so which per-record
+    // standards a record needs is decided by its pinned version (ADR-005).
+    // Written only when present, so other templates' documents are unchanged.
+    ...(template.recordStandards !== undefined ? { recordStandards: template.recordStandards } : {}),
     status: template.status,
     version: template.version,
     createdBy: template.createdBy,
@@ -433,6 +445,9 @@ export const recorderTemplateService = {
       if (updates.environmentRounds !== undefined) updateData.environmentRounds = updates.environmentRounds;
       if (updates.directions !== undefined) updateData.directions = updates.directions;
       if (updates.directionInputs !== undefined) updateData.directionInputs = updates.directionInputs;
+      if (updates.standardCategories !== undefined) updateData.standardCategories = updates.standardCategories;
+      // Phase 67A: the Builder never sends it, so a Builder save keeps the stored value.
+      if (updates.recordStandards !== undefined) updateData.recordStandards = updates.recordStandards;
       if (updates.updatedBy !== undefined) updateData.updatedBy = updates.updatedBy;
 
       updateData.updatedAt = serverTimestamp();

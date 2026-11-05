@@ -60,6 +60,24 @@ export function isRecordDirectionRemarkKey(key: string | undefined | null): bool
   return /^record\.directions\.[^.]+\.remark$/.test(key);
 }
 
+/**
+ * Phase 65A2 (owner 2026-10-26): the record's date keys a Recorder PDF prints.
+ * They are not in the data-source catalogue, so the builder asks this list
+ * whether to offer its Date Format box on a text element. Exact keys only.
+ */
+export const RECORD_DATE_KEYS = [
+  'record.contextSnapshot.job.receivedDate',
+  'record.contextSnapshot.item.calibrationDate',
+  'record.approvedAt',
+  'record.reviewerSignature.signedDate',
+  'record.approverSignature.signedDate',
+] as const;
+
+export function isRecordDateKey(key: string | undefined | null): boolean {
+  if (!key) return false;
+  return (RECORD_DATE_KEYS as readonly string[]).includes(key);
+}
+
 export class PdfDataResolver {
   /**
    * Resolve a data source path to actual value

@@ -140,6 +140,8 @@ function templateInput(withDirections: boolean) {
           ...(withDirections
             ? [{ id: 'K', label: 'Code', order: 2, type: 'formula', expression: '1 if DIR_IS_T == 1 else 2' }]
             : [{ id: 'E', label: 'Error', order: 2, type: 'formula', expression: 'M_R - M_NOM' }]),
+          // Phase 63A (owner ruling A): the template reads the reporting unit, so the box is shown.
+          { id: 'F', label: 'Reading in N', order: 3, type: 'formula', expression: 'M_R * REPORT_TO_N' },
         ],
       },
     ],

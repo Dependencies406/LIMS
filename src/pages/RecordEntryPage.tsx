@@ -51,14 +51,19 @@ import { VoidRecordModal } from '../modules/recorder/components/VoidRecordModal'
 import { TemplateBasedRecordPdfGenerator } from '../components/TemplateBasedRecordPdfGenerator';
 import {
   checkEquipmentWarnings,
+  filterStandardOptionsByCategory,
   findMissingConstantErrors,
+  findMissingRecordStandardConstants,
   loadStandardOptions,
   optionsToStandardsById,
   type StandardOption,
 } from '../services/referenceStandardOptions';
+import { loadEquipmentConstants } from '../services/standardResolutionService';
+import type { EquipmentConstantValues } from '../services/referenceStandardVariables';
 import { equipmentControlService } from '../services/equipmentControlService';
 import {
   templateReferencesReportUnit,
+  templateUsesReportUnit,
   findColumnUnitReportUnitMismatches,
   findConversionFailures,
   findSelectableUnitColumns,
@@ -68,7 +73,16 @@ import {
 import { FORCE_UNITS } from '../services/forceUnits';
 import { unitConversionRuleService } from '../services/unitConversionRuleService';
 import { formatColumnValueForDisplay } from '../services/recordingGridDocument';
-import { environmentToEnvMap, tickedCheckboxKey, enabledDirections } from '../services/recordEnvironment';
+import {
+  declaredRecordStandards,
+  environmentToEnvMap,
+  recordStandardEnvFromKey,
+  recordStandardEnvFromSnapshots,
+  recordStandardEnvKey,
+  tickedCheckboxKey,
+  enabledDirections,
+  type RecordStandardEnv,
+} from '../services/recordEnvironment';
 import { recordCheckboxIds, directionIds } from '../services/recorderTemplateValidation';
 import {
   DirectionPanel,
@@ -247,6 +261,16 @@ export default function RecordEntryPage() {
   // instrument (category TMP only), loaded once per record session.
   const [temperatureInstruments, setTemperatureInstruments] = useState<EquipmentRecord[]>([]);
   const [temperatureInstrumentsError, setTemperatureInstrumentsError] = useState<string | null>(null);
+  // Phase 67A: every Equipment Control item, for the template's per-record
+  // standard pickers (each filters by its own categories). Draft only.
+  const [recordStandardEquipment, setRecordStandardEquipment] = useState<EquipmentRecord[]>([]);
+  const [recordStandardEquipmentError, setRecordStandardEquipmentError] = useState<string | null>(null);
+  // Phase 67B: the picked devices' live constants, per declared id, read with
+  // loadEquipmentConstants when the record opens and on each pick change.
+  // Draft only — a committed record reads its frozen snapshots instead.
+  const [recordStandardConstants, setRecordStandardConstants] = useState<
+    Record<string, { equipmentId: string; constants: EquipmentConstantValues }>
+  >({});
 
   const loadRecord = useCallback(async () => {
     if (!jobId || !itemId || !currentUser) return;
@@ -324,7 +348,8 @@ export default function RecordEntryPage() {
       // snapshot labels instead (never re-fetched), and only when the
       // template actually has a `standard` column (most don't).
       if (record.status === 'draft' && templateUsesStandards(version.snapshot)) {
-        setStandardOptions(await loadStandardOptions());
+        // Phase 61A: only the pinned version's standard categories (none = all).
+        setStandardOptions(filterStandardOptionsByCategory(await loadStandardOptions(), version.snapshot.standardCategories));
       } else {
         setStandardOptions([]);
       }
@@ -347,6 +372,23 @@ export default function RecordEntryPage() {
         }
       } else {
         setTemperatureInstruments([]);
+      }
+
+      // Phase 67A: the per-record standards' devices, read once for all of
+      // them — only when the pinned version declares any, so a Force or
+      // Displacement record makes no extra read. A failed read leaves the
+      // lists empty and says so; commit still refuses a missing pick.
+      setRecordStandardEquipmentError(null);
+      if (record.status === 'draft' && (version.snapshot.recordStandards ?? []).length > 0) {
+        try {
+          const all = await equipmentControlService.getAllEquipment();
+          setRecordStandardEquipment([...all].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+        } catch (error) {
+          setRecordStandardEquipment([]);
+          setRecordStandardEquipmentError(error instanceof Error ? error.message : 'Failed to load the equipment list.');
+        }
+      } else {
+        setRecordStandardEquipment([]);
       }
 
       setConversionRules(await unitConversionRuleService.getAll());
@@ -377,6 +419,12 @@ export default function RecordEntryPage() {
   // Phase 15 Task 1 (superseded): which columns need a unit picker at all.
   const selectableUnitColumns = React.useMemo(
     () => (state ? findSelectableUnitColumns(state.template) : []),
+    [state?.template],
+  );
+
+  // Phase 63A: the Reporting unit box only for a template that reads it.
+  const usesReportUnit = React.useMemo(
+    () => (state ? templateUsesReportUnit(state.template) : false),
     [state?.template],
   );
 
@@ -418,6 +466,53 @@ export default function RecordEntryPage() {
   const hasDirections = (state?.template.directions ?? []).length > 0;
   const directionIdsKey = state ? directionIds(state.template).join(',') : '';
 
+  // Phase 67B: which device each declared per-record standard has picked, as
+  // one string ('SW=CAL-ELC-001'), '' when the template declares none.
+  const recordStandardPickKey = state
+    ? (state.template.recordStandards ?? [])
+        .map((entry) => `${entry.id}=${state.record.recordStandardIds?.[entry.id] ?? ''}`)
+        .join(',')
+    : '';
+  const recordIsDraft = state?.record.status === 'draft';
+  useEffect(() => {
+    if (!recordIsDraft || !recordStandardPickKey) {
+      setRecordStandardConstants((current) => (Object.keys(current).length === 0 ? current : {}));
+      return;
+    }
+    let cancelled = false;
+    const picks = recordStandardPickKey
+      .split(',')
+      .map((pair) => pair.split('='))
+      .filter(([, equipmentId]) => !!equipmentId);
+    // A failed read gives {} (never throws), so a missing constant shows red, never 0.
+    void Promise.all(
+      picks.map(async ([id, equipmentId]) => [id, { equipmentId, constants: await loadEquipmentConstants(equipmentId) }] as const),
+    ).then((loaded) => {
+      if (!cancelled) setRecordStandardConstants(Object.fromEntries(loaded));
+    });
+    return () => { cancelled = true; };
+  }, [recordIsDraft, recordStandardPickKey]);
+
+  // Phase 67B: RSTD_<ID>_K<n> for the grid, the panels and View calculation —
+  // the frozen snapshots once committed, the live constants while drafting.
+  // A pick is passed only once its constants are loaded (awaiting-input until
+  // then). '' for a template declaring none, so its map is exactly as before.
+  const recordStandardsKey = React.useMemo(() => {
+    if (!state) return '';
+    if (state.record.status !== 'draft') {
+      return recordStandardEnvKey(recordStandardEnvFromSnapshots(state.template, state.record.recordStandardSnapshots));
+    }
+    const declared = declaredRecordStandards(state.template);
+    if (!declared) return '';
+    const picks: NonNullable<RecordStandardEnv['picks']> = {};
+    for (const { id } of declared) {
+      const pickedId = state.record.recordStandardIds?.[id];
+      const loaded = recordStandardConstants[id];
+      if (pickedId && loaded?.equipmentId === pickedId) picks[id] = loaded;
+    }
+    return recordStandardEnvKey({ declared, picks });
+  }, [state, recordStandardConstants]);
+
   const liveRecalc = useLiveRecalculation(
     state?.template ?? ({} as RecorderTemplate),
     rows,
@@ -429,6 +524,10 @@ export default function RecordEntryPage() {
     uucResolution,
     uucUnit,
     tickedRecordInputs,
+    '',
+    undefined,
+    '',
+    recordStandardsKey,
   );
 
   // ADR-015 D6: cells where conversion was needed but could not be applied,
@@ -529,6 +628,8 @@ export default function RecordEntryPage() {
           state.record.reportUnit,
           { uucResolution, uucUnit },
           { checkboxIds: recordCheckboxIdList, values: state.record.recordInputs },
+          undefined,
+          recordStandardEnvFromKey(recordStandardsKey),
         ),
         standardsById,
         standardIdentityById,
@@ -618,6 +719,13 @@ export default function RecordEntryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tickedRecordInputs]);
 
+  // Phase 67B: same again for RSTD_* — a pick or its constants arriving.
+  useEffect(() => {
+    if (!state) return;
+    liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordStandardsKey]);
+
   /**
    * Phase 23 Task 4: an explicit Save Draft the technician can click —
    * autosave already exists (`useDraftAutosave`), but there was previously
@@ -641,6 +749,7 @@ export default function RecordEntryPage() {
         ...(state.record.environmentInstrumentId !== undefined
           ? { environmentInstrumentId: state.record.environmentInstrumentId }
           : {}),
+        ...(state.record.recordStandardIds !== undefined ? { recordStandardIds: state.record.recordStandardIds } : {}),
       });
       setManualSave({ saving: false, savedAt: new Date(), error: null });
     } catch (error) {
@@ -778,6 +887,22 @@ export default function RecordEntryPage() {
       await calibrationRecordService.updateDraftRecord(state.record.id, { environmentInstrumentId: raw });
     } catch (error) {
       setActionError([error instanceof Error ? error.message : 'Failed to save the temperature instrument.']);
+    }
+  };
+
+  /**
+   * Phase 67A: one per-record standard's pick (e.g. the stopwatch), saved at
+   * once like the temperature instrument. The whole map is sent; the empty
+   * option clears this one pick ("").
+   */
+  const handleRecordStandardChange = async (standardId: string, raw: string) => {
+    if (!state || state.record.status !== 'draft') return;
+    const recordStandardIds = { ...(state.record.recordStandardIds ?? {}), [standardId]: raw };
+    setState({ ...state, record: { ...state.record, recordStandardIds } });
+    try {
+      await calibrationRecordService.updateDraftRecord(state.record.id, { recordStandardIds });
+    } catch (error) {
+      setActionError([error instanceof Error ? error.message : 'Failed to save the standard.']);
     }
   };
 
@@ -956,6 +1081,7 @@ export default function RecordEntryPage() {
     recordInputs: record.recordInputs ?? {},
     ...(hasDirections ? { directions: latestDirections() } : {}),
     ...(record.environmentInstrumentId !== undefined ? { environmentInstrumentId: record.environmentInstrumentId } : {}),
+    ...(record.recordStandardIds !== undefined ? { recordStandardIds: record.recordStandardIds } : {}),
   });
 
   const handleCommit = async () => {
@@ -1210,6 +1336,87 @@ export default function RecordEntryPage() {
         </div>
       )}
 
+      {/*
+        Phase 67A: the template's per-record standards (e.g. the stopwatch),
+        beside the temperature instrument. Shown whenever declared — not tied
+        to roundCount. Lists only the entry's Equipment Control categories;
+        overdue devices stay listed and only warn (owner ruling 3). Commit
+        refuses a record with no pick (owner ruling 2).
+      */}
+      {(template.recordStandards ?? []).map((entry) => {
+        const selectId = `record-standard-select-${entry.id}`;
+        const pickedId = record.recordStandardIds?.[entry.id] ?? '';
+        const allowed = new Set(entry.categories);
+        const choices = recordStandardEquipment.filter((eq) => allowed.has(eq.category));
+        const frozen = record.recordStandardSnapshots?.[entry.id];
+        return (
+          <div key={entry.id} className="flex items-start gap-4" data-testid={`record-standard-${entry.id}`}>
+            <div className="flex-shrink-0 min-w-[150px] pt-1">
+              {isReadOnly ? (
+                <p className="text-sm font-bold text-gray-900">{entry.label}</p>
+              ) : (
+                <label htmlFor={selectId} className="text-sm font-bold text-gray-900">
+                  {entry.label}
+                </label>
+              )}
+            </div>
+            {isReadOnly ? (
+              <p className="text-sm text-gray-800 pt-1" data-testid={`record-standard-frozen-${entry.id}`}>
+                {frozen ? `${frozen.equipmentId} — ${frozen.name}` : '—'}
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <select
+                  id={selectId}
+                  value={pickedId}
+                  onChange={(e) => void handleRecordStandardChange(entry.id, e.target.value)}
+                  className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                >
+                  <option value="">— select —</option>
+                  {choices.map((eq) => (
+                    <option key={eq.id} value={eq.id}>{`${eq.id} — ${eq.name}`}</option>
+                  ))}
+                  {/* A saved pick that is no longer in these categories still shows, so the screen never claims "none". */}
+                  {pickedId && !choices.some((eq) => eq.id === pickedId) && (
+                    <option value={pickedId}>{`${pickedId} — not in the ${entry.label} list`}</option>
+                  )}
+                </select>
+                {recordStandardEquipmentError && (
+                  <p className="text-xs text-red-600">{recordStandardEquipmentError}</p>
+                )}
+                {(() => {
+                  // Phase 67B: a constant the formulas read that the device lacks — also when it has none.
+                  const loaded = recordStandardConstants[entry.id];
+                  const missing =
+                    pickedId && loaded?.equipmentId === pickedId
+                      ? findMissingRecordStandardConstants(template, entry.id, pickedId, loaded.constants)
+                      : null;
+                  return missing ? (
+                    <p className="text-xs text-red-600" data-testid={`record-standard-missing-constants-${entry.id}`}>
+                      {missing}
+                    </p>
+                  ) : null;
+                })()}
+                {(() => {
+                  const chosen = choices.find((eq) => eq.id === pickedId);
+                  const warnings = chosen ? checkEquipmentWarnings(chosen, `${chosen.id} — ${chosen.name}`) : [];
+                  return warnings.length > 0 ? (
+                    <div
+                      className="p-2 bg-amber-50 border border-amber-200 rounded-lg space-y-1"
+                      data-testid={`record-standard-warnings-${entry.id}`}
+                    >
+                      {warnings.map((warning, i) => (
+                        <p key={i} className="text-xs text-amber-800">{warning.message}</p>
+                      ))}
+                    </div>
+                  ) : null;
+                })()}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
       <EnvironmentBlock
         key={`env-${requiredRoundsKey}`}
         roundCount={template.roundCount}
@@ -1234,7 +1441,7 @@ export default function RecordEntryPage() {
           computed force retroactively.
         */}
         {/* Phase 49F2: with directions, each DirectionPanel has its own. */}
-        {!hasDirections && (
+        {!hasDirections && usesReportUnit && (
           <div className="flex items-center gap-2 text-sm">
             <label className="font-medium text-gray-700">Reporting unit</label>
             {isReadOnly ? (
@@ -1346,6 +1553,8 @@ export default function RecordEntryPage() {
               conversionRules={conversionRules}
               resetKey={directionsResetKey}
               onPatch={(id, patch, persist) => void handleDirectionPatch(id, patch, persist)}
+              showSummaryWarnings
+              recordStandardsKey={recordStandardsKey}
             />
           ))}
         </div>
@@ -1466,6 +1675,15 @@ export default function RecordEntryPage() {
                 </p>
               )),
             )}
+          </div>
+        )}
+
+        {/* Phase 62: the template's summary-field warnings — draft and committed alike; never block. */}
+        {liveRecalc.summaryWarnings.length > 0 && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5" data-testid="summary-warnings">
+            {liveRecalc.summaryWarnings.map((text, index) => (
+              <p key={index} className="text-xs text-amber-800">{text}</p>
+            ))}
           </div>
         )}
 

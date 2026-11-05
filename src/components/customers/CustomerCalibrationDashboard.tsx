@@ -1,21 +1,24 @@
 import React, { useMemo } from 'react';
 import {
   DUE_SOON_DAYS,
-  summarize,
   type CustomerEquipmentRow,
 } from '../../services/customerEquipmentHistory';
+import { summarizeInstruments, type CustomerInstrument } from '../../services/customerInstrumentList';
 
 interface CustomerCalibrationDashboardProps {
   rows: CustomerEquipmentRow[];
+  /** Every customer's stored instruments ([] when they could not be loaded). */
+  instruments: CustomerInstrument[];
 }
 
 /**
  * "Instruments" stat card: recalibration counts across all customers. Derived
- * live from job items — nothing is stored. Does not react to the Customers page
- * search box. (The overdue / due-soon list lives on the Follow-up page.)
+ * live from job items; Total also counts stored instruments with no calibration
+ * yet (Phase 68E). Does not react to the Customers page search box. (The
+ * overdue / due-soon list lives on the Follow-up page.)
  */
-export const CustomerCalibrationDashboard: React.FC<CustomerCalibrationDashboardProps> = ({ rows }) => {
-  const summary = useMemo(() => summarize(rows), [rows]);
+export const CustomerCalibrationDashboard: React.FC<CustomerCalibrationDashboardProps> = ({ rows, instruments }) => {
+  const summary = useMemo(() => summarizeInstruments(rows, instruments), [rows, instruments]);
 
   return (
     <div className="card p-4">

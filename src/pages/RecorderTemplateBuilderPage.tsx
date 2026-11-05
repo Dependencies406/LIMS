@@ -21,6 +21,7 @@ import { calibrationRecordService } from '../services/calibrationRecordService';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
 import { evaluateMockup, type MockupResult } from '../services/recorderTemplateMockup';
 import {
+  filterStandardOptionsByCategory,
   loadStandardOptions,
   optionsToStandardsById,
   checkOptionWarnings,
@@ -36,6 +37,7 @@ import {
   DEFAULT_FORMULA_MAX_DECIMALS,
 } from '../services/recordingGridDocument';
 import { FORCE_UNITS, forceUnitToNewtons } from '../services/forceUnits';
+import { EQUIPMENT_CATEGORIES } from '../services/equipmentControlService';
 import { parseDirectionInput, parseUucResolution } from '../services/recordEnvironment';
 import { STANDARD_VARIABLE_NAMES, type StandardWarning } from '../services/referenceStandardVariables';
 import { buildRowFormulaVariables, buildSummaryFormulaVariables } from '../services/formulaVariableList';
@@ -97,6 +99,7 @@ type EditableTemplate = Pick<
   | 'name' | 'description' | 'equipmentTypeId' | 'equipmentTypeIds' | 'roundCount' | 'defaultRowCount'
   | 'allowRowAdd' | 'recordNumberFormat' | 'sections' | 'summaryFields' | 'customFunctions'
   | 'reportBlocks' | 'recordInputs' | 'environmentRounds' | 'directions' | 'directionInputs'
+  | 'standardCategories'
 >;
 
 function moveItem<T>(list: T[], index: number, direction: -1 | 1): T[] {
@@ -650,6 +653,8 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
           directions: tpl.directions ?? [],
           // Phase 49G2: and again, for the same reason.
           directionInputs: tpl.directionInputs ?? [],
+          // Phase 61A: and again.
+          standardCategories: tpl.standardCategories ?? [],
         });
         setEquipmentTypes(types);
       } catch (e: any) {
@@ -2291,6 +2296,16 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                           </>
                         )}
                       </div>
+                      {/* Phase 62: advisory text on the record page; never printed, never blocks. */}
+                      <div>
+                        <label className="block text-[10px] font-medium text-gray-500 mb-0.5">
+                          Warning on record page (shown when this field = 1)
+                        </label>
+                        <input type="text" value={field.warning ?? ''} disabled={readOnly}
+                          placeholder="e.g. {POINTS_WHERE(M_A, M_LOW)} mm are below the Lower Limit {NUMTEXT(SUMMARY_LL)} mm"
+                          onChange={(e) => updateSummaryField(idx, { warning: e.target.value === '' ? undefined : e.target.value })}
+                          className="input font-mono text-xs w-full" />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -2378,6 +2393,41 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                 <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${draft.allowRowAdd ? 'translate-x-4' : 'translate-x-0.5'}`} />
               </button>
             </div>
+          </div>
+
+          {/*
+            ── Reference standard categories (Phase 61A) ─────────────────────
+            Limits every row's standard picker to equipment of the ticked
+            Equipment Control categories. None ticked (stored []) = every
+            reference standard, exactly as before 61A.
+          */}
+          <div className="space-y-1" data-testid="standard-categories">
+            <span className="block text-xs font-medium text-gray-600">Reference standard categories</span>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {EQUIPMENT_CATEGORIES.map(({ code, label }) => {
+                const ticked = (draft.standardCategories ?? []).includes(code);
+                return (
+                  <label key={code} className="flex items-center gap-1.5 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      // The code alone, so the name never repeats an equipment type's (e.g. "Force").
+                      aria-label={code}
+                      checked={ticked}
+                      disabled={readOnly}
+                      onChange={() => {
+                        const current = draft.standardCategories ?? [];
+                        setDraft({
+                          ...draft,
+                          standardCategories: ticked ? current.filter((c) => c !== code) : [...current, code],
+                        });
+                      }}
+                    />
+                    {code} — {label}
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-gray-400">None ticked = every reference standard can be picked.</p>
           </div>
 
           {/*
@@ -2975,7 +3025,13 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
   // Loaded once when the harness mounts for a template that actually has a
   // `standard` column — never for templates without one, so most templates
   // incur zero extra Firestore reads just for opening this panel.
-  const [standardOptions, setStandardOptions] = useState<StandardOption[]>([]);
+  const [allStandardOptions, setStandardOptions] = useState<StandardOption[]>([]);
+  // Phase 61A: the draft's standard categories (none = all), applied after the load.
+  const standardCategoriesKey = (template.standardCategories ?? []).join(',');
+  const standardOptions = useMemo(
+    () => filterStandardOptionsByCategory(allStandardOptions, standardCategoriesKey ? standardCategoriesKey.split(',') : []),
+    [allStandardOptions, standardCategoriesKey],
+  );
   const [standardOptionsLoaded, setStandardOptionsLoaded] = useState(!usesStandardColumn);
   useEffect(() => {
     if (!usesStandardColumn) { setStandardOptionsLoaded(true); return; }

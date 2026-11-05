@@ -225,7 +225,9 @@ describe('commitRecord — freezes the Job item as it is at commit (D1, D2, D4)'
     editJobItem({
       certificateNumber: 'B', calibrationDate: '2026-10-05', calibrationMethods: 'M2', resolution: '0.02', unit: 'kN',
     });
-    // A field that is NOT re-read at commit must stay as captured.
+    // Phase 69A (R7, owner ruling 2026-11-04): Serial is now re-read at commit
+    // too, so an edit reaches the record. A field still NOT re-read (name)
+    // must stay as captured.
     editJobItem({ serialNumber: 'SN-EDITED' } as ItemFields);
 
     await calibrationRecordService.commitRecord(recordId, 'tech1');
@@ -242,8 +244,10 @@ describe('commitRecord — freezes the Job item as it is at commit (D1, D2, D4)'
       certificateNumber: 'B',
       calibrationDate: '2026-10-05',
       calibrationMethods: 'M2',
+      serialNumber: 'SN-EDITED',
     });
-    expect(committed!.contextSnapshot.item.serialNumber).toBe('SN-1');
+    expect(committed!.contextSnapshot.item.serialNumber).toBe('SN-EDITED');
+    expect(committed!.contextSnapshot.item.name).toBe('Load cell');
   });
 });
 

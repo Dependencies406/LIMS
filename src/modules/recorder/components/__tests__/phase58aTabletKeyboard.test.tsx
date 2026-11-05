@@ -152,9 +152,9 @@ function select(qualified: string, plain: string) {
 }
 
 describe('Phase 58A — tablet keyboard inputMode on the in-cell editor', () => {
-  it('a. draft grid: the editor is set to decimal at mount', () => {
+  it('a. draft grid: the editor is set to text at mount', () => {
     mountGrid(false);
-    expect(editor().inputMode).toBe('decimal');
+    expect(editor().inputMode).toBe('text');
   });
 
   it('b. read-only grid: the editor keeps TREB\'s none, at mount and after a selection', () => {
@@ -164,12 +164,12 @@ describe('Phase 58A — tablet keyboard inputMode on the in-cell editor', () => 
     expect(editor().inputMode).toBe('none');
   });
 
-  it('c. number input cell -> decimal; formula -> none; header row -> none; multi-cell range -> none', () => {
+  it('c. number input cell -> text; formula -> none; header row -> none; multi-cell range -> none', () => {
     mountGrid(false);
     select("'Data Record'!B3", 'B3'); // formula
     expect(editor().inputMode).toBe('none');
     select("'Data Record'!A3", 'A3'); // number input, data row
-    expect(editor().inputMode).toBe('decimal');
+    expect(editor().inputMode).toBe('text');
     select("'Data Record'!A2", 'A2'); // column header row
     expect(editor().inputMode).toBe('none');
     select("'Data Record'!A3", 'A3');

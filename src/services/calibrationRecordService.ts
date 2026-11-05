@@ -38,6 +38,7 @@ import type {
   RecordContextSnapshot,
   RecordDirectionData,
   RecordRow,
+  RecordStandardSnapshot,
   RecorderTemplate,
   ReferenceStandardSnapshot,
   RoundEnvironment,
@@ -57,14 +58,16 @@ import {
   environmentRoundName,
   environmentToEnvMap,
   parseDirectionInput,
+  recordStandardEnvFromSnapshots,
   requiredRoundIndexes,
+  type RecordStandardEnv,
   type UucItemText,
 } from './recordEnvironment';
 import { recordCheckboxIds } from './recorderTemplateValidation';
-import { resolveStandardsByKeys } from './standardResolutionService';
-import { toStandardSnapshot } from './referenceStandardVariables';
+import { loadEquipmentConstants, resolveStandardsByKeys } from './standardResolutionService';
+import { toStandardSnapshot, type EquipmentConstantValues } from './referenceStandardVariables';
 import { equipmentControlService } from './equipmentControlService';
-import { toEnvironmentInstrumentSnapshot } from './certificateStandards';
+import { toEnvironmentInstrumentSnapshot, toRecordStandardSnapshot } from './certificateStandards';
 import { resolveColumnUnitMap } from './recordingGridDocument';
 import { convertColumnDisplayValue } from './columnConversion';
 import { unitConversionRuleService } from './unitConversionRuleService';
@@ -457,6 +460,8 @@ function evaluateDirectionsForCommit(
   jobItemUuc: UucItemText,
   standardSnapshots: Record<string, ReferenceStandardSnapshot>,
   issues: string[],
+  // Phase 67B: RSTD_<ID>_K<n> from the snapshots frozen by evaluateForCommit.
+  recordStandards?: RecordStandardEnv,
 ): Record<string, RecordDirectionData> {
   const templateDirections = snapshot.directions ?? [];
   const enabled = enabledDirections(snapshot, record.recordInputs);
@@ -506,6 +511,7 @@ function evaluateDirectionsForCommit(
         current: direction.id,
         inputs: { ids: declaredInputs.map((input) => input.id), values: data?.inputs },
       },
+      recordStandards,
     );
 
     // Phase 49G2 (owner decision G2-1): every direction input box of a ticked
@@ -614,12 +620,24 @@ function frozenDirectionInputs(
 interface CommitInputs {
   standardSnapshots: Record<string, ReferenceStandardSnapshot>;
   instrumentPreRead: { id: string | undefined; equipment: EquipmentRecord | null } | null;
+  /**
+   * Phase 67A: each per-record standard the draft names, keyed by its
+   * template id, read like the temperature instrument. A key with no pick is
+   * absent. Null when the pre-read was not a draft.
+   */
+  recordStandardPreRead: Record<
+    string,
+    { id: string; equipment: EquipmentRecord | null; constants: EquipmentConstantValues }
+  > | null;
   conversionRules: ConversionRule[];
   currentItemUuc: { uucResolution: string; uucUnit: string } | null;
   currentItemCertificate: {
     certificateNumber: string;
     calibrationDate: string;
     calibrationMethods: string;
+    serialNumber: string;
+    assetTag: string;
+    accessories: string;
   } | null;
   /** Phase 50H3: the Job's Received Date as it is now (jobReceivedDate). */
   currentJobReceivedDate: string | null;
@@ -678,6 +696,25 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
     };
   }
 
+  // Phase 67A: each picked per-record standard (e.g. the stopwatch), read
+  // here for the same reason, with its constants from the same reader STD_K*
+  // uses (owner ruling R1). Only picks are read: a record with none (every
+  // Force/Displacement record) makes no extra read. The transaction refuses
+  // if a pick changed after this point (fails closed).
+  let recordStandardPreRead: CommitInputs['recordStandardPreRead'] = null;
+  if (preRead && preRead.status === 'draft') {
+    recordStandardPreRead = {};
+    for (const [standardId, equipmentId] of Object.entries(preRead.recordStandardIds ?? {})) {
+      if (!equipmentId) continue;
+      const equipment = await equipmentControlService.getEquipmentById(equipmentId);
+      recordStandardPreRead[standardId] = {
+        id: equipmentId,
+        equipment,
+        constants: equipment ? await loadEquipmentConstants(equipmentId) : {},
+      };
+    }
+  }
+
   // ADR-015 D7: same "transactions cannot query" constraint as the
   // standard-snapshot pre-fetch above — the conversion rule library is
   // read once here, and whatever it says at THIS moment is what gets
@@ -700,6 +737,9 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
     certificateNumber: string;
     calibrationDate: string;
     calibrationMethods: string;
+    serialNumber: string;
+    assetTag: string;
+    accessories: string;
   } | null = null;
   // Phase 50H3 (owner decision 4): the Received Date, from the same Job read
   // and for the same reason — a date entered after the draft was created
@@ -722,6 +762,10 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
       certificateNumber: (item.certificateNumber || '').trim(),
       calibrationDate: (item.calibrationDate || '').trim(),
       calibrationMethods: (item.calibrationMethods || '').trim(),
+      // Phase 69A (R7): Serial / ID / Accessory as on the Job now.
+      serialNumber: item.serialNumber || '',
+      assetTag: item.assetTag || '',
+      accessories: item.accessories || '',
     };
     currentJobReceivedDate = jobReceivedDate(job).trim();
     const assignedStaff = (job.assignedStaff || '').trim();
@@ -731,6 +775,7 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
   return {
     standardSnapshots,
     instrumentPreRead,
+    recordStandardPreRead,
     conversionRules,
     currentItemUuc,
     currentItemCertificate,
@@ -757,10 +802,22 @@ interface CommitEvaluation {
   reportText: Record<string, string> | null;
   /** Null when the record names no temperature instrument, or it was not found. */
   environmentInstrument: EnvironmentInstrumentSnapshot | null;
+  /**
+   * Phase 67A: one frozen snapshot per declared per-record standard. Null when
+   * the pinned template declares none, and then nothing new is written.
+   */
+  recordStandardSnapshots: Record<string, RecordStandardSnapshot> | null;
   conversionSnapshots: Record<string, ConversionCellSnapshot>;
   /** The Job item values the record was evaluated with, frozen on contextSnapshot.item (49B, 50C). */
   itemUuc: { uucResolution: string; uucUnit: string };
-  itemCertificate: { certificateNumber: string; calibrationDate: string; calibrationMethods: string };
+  itemCertificate: {
+    certificateNumber: string;
+    calibrationDate: string;
+    calibrationMethods: string;
+    serialNumber: string;
+    assetTag: string;
+    accessories: string;
+  };
   /** Phase 50H3: the Job's Received Date, frozen on contextSnapshot.job.receivedDate. */
   jobReceivedDate: string;
   /** Phase 54A: the Job's Staff and its name, frozen on contextSnapshot.job.assignedStaff / assignedStaffName. */
@@ -793,6 +850,7 @@ function evaluateForCommit(
   const {
     standardSnapshots,
     instrumentPreRead,
+    recordStandardPreRead,
     conversionRules,
     currentItemUuc,
     currentItemCertificate,
@@ -840,6 +898,30 @@ function evaluateForCommit(
     issues.push('Environment: Temperature instrument has not been selected.');
   }
 
+  // Phase 67A: every per-record standard the pinned template declares must be
+  // picked (owner ruling 2), and is frozen with its constants. Overdue only
+  // warns on the record page; it never refuses here (owner ruling 3). A
+  // template declaring none leaves this null and writes nothing new.
+  const declaredStandards = snapshot.recordStandards ?? [];
+  let recordStandardSnapshots: Record<string, RecordStandardSnapshot> | null = null;
+  if (declaredStandards.length > 0) {
+    recordStandardSnapshots = {};
+    for (const entry of declaredStandards) {
+      // "" is a cleared pick, the same as none.
+      const pickedId = record.recordStandardIds?.[entry.id] || undefined;
+      const preReadPick = recordStandardPreRead?.[entry.id];
+      if (recordStandardPreRead && preReadPick?.id !== pickedId) {
+        issues.push(`${entry.label} changed while committing. Reopen the record and try again.`);
+      } else if (!pickedId) {
+        issues.push(`Select the ${entry.label} before committing.`);
+      } else if (preReadPick?.equipment) {
+        recordStandardSnapshots[entry.id] = toRecordStandardSnapshot(preReadPick.equipment, preReadPick.constants);
+      } else {
+        issues.push(`${entry.label} ${pickedId} was not found in Equipment Control.`);
+      }
+    }
+  }
+
   // Every standard a row names must have been captured above. If not,
   // the draft changed underneath us — refuse rather than evaluate the
   // row as "no standard selected", which would read as missing data.
@@ -875,10 +957,20 @@ function evaluateForCommit(
     issues.push('Staff is blank on the Job. Choose the Staff on the Job, save, then commit again.');
   }
 
-  const envMap = environmentToEnvMap(record.environment, record.reportUnit, currentItemUuc, {
-    checkboxIds: recordCheckboxIds(snapshot),
-    values: record.recordInputs,
-  });
+  // Phase 67B: RSTD_<ID>_K<n> read the constants just frozen above, never
+  // live data — so the draft preview and commit see the same numbers the
+  // record keeps. A pick that was refused above has no snapshot and reads
+  // awaiting-input. Undefined for a template declaring none.
+  const recordStandardEnv = recordStandardEnvFromSnapshots(snapshot, recordStandardSnapshots ?? undefined);
+
+  const envMap = environmentToEnvMap(
+    record.environment,
+    record.reportUnit,
+    currentItemUuc,
+    { checkboxIds: recordCheckboxIds(snapshot), values: record.recordInputs },
+    undefined,
+    recordStandardEnv,
+  );
 
   // Phase 49D (R3): an unticked "must be ticked" inspection check means
   // the machine's condition is Abnormal — work stops and the record must
@@ -895,7 +987,7 @@ function evaluateForCommit(
   // which leaves everything below exactly as before.
   const committedDirections =
     (snapshot.directions ?? []).length > 0
-      ? evaluateDirectionsForCommit(snapshot, record, currentItemUuc, standardSnapshots, issues)
+      ? evaluateDirectionsForCommit(snapshot, record, currentItemUuc, standardSnapshots, issues, recordStandardEnv)
       : null;
 
   // Phase 21 Task 1a: a row where every INPUT column is blank is a row
@@ -986,6 +1078,7 @@ function evaluateForCommit(
     directions: committedDirections,
     reportText,
     environmentInstrument,
+    recordStandardSnapshots,
     conversionSnapshots,
     itemUuc: currentItemUuc,
     itemCertificate: currentItemCertificate,
@@ -1063,6 +1156,23 @@ const documentToRecord = (docData: any, docId: string): CalibrationRecord => {
           capturedAt: docData.environmentInstrument.capturedAt?.toDate?.() || new Date(),
         } as EnvironmentInstrumentSnapshot)
       : undefined,
+    // Phase 67A: absent stays absent (a template without recordStandards).
+    ...(docData.recordStandardIds ? { recordStandardIds: { ...docData.recordStandardIds } as Record<string, string> } : {}),
+    ...(docData.recordStandardSnapshots
+      ? {
+          recordStandardSnapshots: Object.fromEntries(
+            Object.entries(docData.recordStandardSnapshots as Record<string, any>).map(([id, snap]) => [
+              id,
+              {
+                ...snap,
+                calibrationDate: snap.calibrationDate?.toDate?.() || undefined,
+                dueDate: snap.dueDate?.toDate?.() || undefined,
+                capturedAt: snap.capturedAt?.toDate?.() || new Date(),
+              } as RecordStandardSnapshot,
+            ]),
+          ),
+        }
+      : {}),
     conversionSnapshots: conversionSnapshotsFromDocument(docData.conversionSnapshots),
     summary: docData.summary || {},
     // Phase 50D2: absent stays absent (a template with directions, or without
@@ -1128,6 +1238,12 @@ const recordToDocument = (record: Omit<CalibrationRecord, 'id'>): any => {
   }
   if (record.environmentInstrumentId !== undefined) docData.environmentInstrumentId = record.environmentInstrumentId;
   if (record.environmentInstrument) docData.environmentInstrument = standardSnapshotToDocument(record.environmentInstrument);
+  if (record.recordStandardIds !== undefined) docData.recordStandardIds = record.recordStandardIds;
+  if (record.recordStandardSnapshots) {
+    docData.recordStandardSnapshots = Object.fromEntries(
+      Object.entries(record.recordStandardSnapshots).map(([id, snap]) => [id, standardSnapshotToDocument(snap)]),
+    );
+  }
   if (record.supersedes !== undefined) docData.supersedes = record.supersedes;
   if (record.supersededBy !== undefined) docData.supersededBy = record.supersededBy;
   if (record.revisionReason !== undefined) docData.revisionReason = record.revisionReason;
@@ -1506,7 +1622,14 @@ export const calibrationRecordService = {
     updates: Partial<
       Pick<
         CalibrationRecord,
-        'environment' | 'rows' | 'reportUnit' | 'columnUnits' | 'recordInputs' | 'directions' | 'environmentInstrumentId'
+        | 'environment'
+        | 'rows'
+        | 'reportUnit'
+        | 'columnUnits'
+        | 'recordInputs'
+        | 'directions'
+        | 'environmentInstrumentId'
+        | 'recordStandardIds'
       >
     >,
   ): Promise<void> {
@@ -1535,6 +1658,8 @@ export const calibrationRecordService = {
         if (updates.directions !== undefined) updateData.directions = directionsToDocument(updates.directions);
         // Phase 49H: "" clears the pick (read back as absent).
         if (updates.environmentInstrumentId !== undefined) updateData.environmentInstrumentId = updates.environmentInstrumentId;
+        // Phase 67A: the whole map, replacing the stored one; "" in it clears one pick.
+        if (updates.recordStandardIds !== undefined) updateData.recordStandardIds = updates.recordStandardIds;
 
         transaction.update(recordRef, updateData);
       });
@@ -1642,6 +1767,18 @@ export const calibrationRecordService = {
           ...(evaluation.environmentInstrument
             ? { environmentInstrument: standardSnapshotToDocument(evaluation.environmentInstrument) }
             : {}),
+          // Phase 67A: the per-record standards (e.g. the stopwatch) with their
+          // constants, frozen. Absent for a template that declares none.
+          ...(evaluation.recordStandardSnapshots
+            ? {
+                recordStandardSnapshots: Object.fromEntries(
+                  Object.entries(evaluation.recordStandardSnapshots).map(([id, snap]) => [
+                    id,
+                    standardSnapshotToDocument(snap),
+                  ]),
+                ),
+              }
+            : {}),
           // ADR-015 D7: frozen per-cell conversion — see buildConversionSnapshots.
           conversionSnapshots: Object.fromEntries(
             Object.entries(evaluation.conversionSnapshots).map(([key, snap]) => [key, conversionSnapshotToDocument(snap)]),
@@ -1669,6 +1806,10 @@ export const calibrationRecordService = {
               certificateNumber: evaluation.itemCertificate.certificateNumber,
               calibrationDate: evaluation.itemCertificate.calibrationDate,
               calibrationMethods: evaluation.itemCertificate.calibrationMethods,
+              // Phase 69A (R7): Serial / ID / Accessory as on the Job at commit.
+              serialNumber: evaluation.itemCertificate.serialNumber,
+              assetTag: evaluation.itemCertificate.assetTag,
+              accessories: evaluation.itemCertificate.accessories,
             },
           },
           committedAt: serverTimestamp(),
@@ -1734,6 +1875,7 @@ export const calibrationRecordService = {
           ...(evaluation.directions ? { directions: evaluation.directions } : {}),
           standardSnapshots: inputs.standardSnapshots,
           ...(evaluation.environmentInstrument ? { environmentInstrument: evaluation.environmentInstrument } : {}),
+          ...(evaluation.recordStandardSnapshots ? { recordStandardSnapshots: evaluation.recordStandardSnapshots } : {}),
           conversionSnapshots: evaluation.conversionSnapshots,
           contextSnapshot: {
             ...draft.contextSnapshot,
@@ -1750,6 +1892,9 @@ export const calibrationRecordService = {
               certificateNumber: evaluation.itemCertificate.certificateNumber,
               calibrationDate: evaluation.itemCertificate.calibrationDate,
               calibrationMethods: evaluation.itemCertificate.calibrationMethods,
+              serialNumber: evaluation.itemCertificate.serialNumber,
+              assetTag: evaluation.itemCertificate.assetTag,
+              accessories: evaluation.itemCertificate.accessories,
             },
           },
         },
@@ -2011,6 +2156,9 @@ export const calibrationRecordService = {
           // Phase 49H: the pick is copied; the frozen instrument is not — the
           // revision's own commit freezes the device as it is then.
           ...(original.environmentInstrumentId ? { environmentInstrumentId: original.environmentInstrumentId } : {}),
+          // Phase 67A (owner ruling R3): the per-record standard picks are
+          // copied the same way; their frozen snapshots are not.
+          ...(original.recordStandardIds ? { recordStandardIds: { ...original.recordStandardIds } } : {}),
           // Phase 49F: each direction's rows (deep-copied like rows), reporting
           // unit and REAL UUC overrides — see directionsForRevision. Its
           // summary and conversion snapshots are dropped, as the record's own

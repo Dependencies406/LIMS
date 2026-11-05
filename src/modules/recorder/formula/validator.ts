@@ -29,6 +29,7 @@ import {
   isColumnAggregate,
 } from './builtins';
 import { FormulaSyntaxError } from './errors';
+import { isRecordStandardName, parseRecordStandardName } from './evaluator';
 import { parseExpression, parseFunctionDefinition } from './parser';
 import {
   columnTextFunctionArity,
@@ -100,6 +101,13 @@ export interface TemplateShape {
    * Absent for every template authored before 49G2, which simply has none.
    */
   directionInputIds?: string[];
+  /**
+   * Phase 67B: the template's per-record standard ids (`recordStandards`),
+   * e.g. ['SW']. `RSTD_<ID>_K<n>` is valid only for these. Whether the device
+   * has constant k<n> is not checked here — it is picked at record entry.
+   * Absent for every template authored before 67B, which simply has none.
+   */
+  recordStandardIds?: string[];
   /**
    * Phase 49G: ids (no `SUMMARY_` prefix) of the summary fields a COLUMN
    * formula may read — those built only from typed data, as computed by
@@ -553,6 +561,31 @@ function resolveExpression(ast: ExpressionNode, options: ResolutionOptions): Val
     // Phase 49G2: and DIR_IN_<ID>, the number typed into direction input <ID>
     // for the direction being evaluated — also one value per evaluation, so
     // valid in every context too.
+    // RSTD_<ID>_K<n> (Phase 67B): constant k<n> of the device picked once per
+    // record for per-record standard <ID>. One value per record, so valid in
+    // every context. Only a name with a second underscore, as the evaluator
+    // intercepts it: a section 'RSTD' column (one underscore) is a column.
+    if (isRecordStandardName(name)) {
+      const ids = template.recordStandardIds ?? [];
+      const { id, constant } = parseRecordStandardName(name);
+      if (!ids.includes(id)) {
+        const rest = name.slice(`RSTD_${id}_`.length);
+        issues.push({
+          message: `'${name}' is not a per-record standard in this template.${suggest(
+            name,
+            ids.map((standardId) => `RSTD_${standardId}_${rest}`),
+          )}`,
+          ...position,
+        });
+      } else if (constant === null) {
+        issues.push({
+          message: `'${name}' is not a valid per-record standard value. Write RSTD_${id}_K followed by the constant's number, counting from 1.`,
+          ...position,
+        });
+      }
+      return;
+    }
+
     if (name.startsWith('DIR_IN_')) {
       const inputIds = template.directionInputIds ?? [];
       if (!inputIds.includes(name.slice('DIR_IN_'.length))) {

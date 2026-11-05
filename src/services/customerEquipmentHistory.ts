@@ -34,6 +34,9 @@ export interface CustomerEquipmentRow {
   manufacturer: string;
   model: string;
   serialNumber: string;
+  /** Asset tag and machine location typed on the job item; '' when missing. */
+  assetTag: string;
+  machineLocation: string;
   /** 'YYYY-MM-DD', or '' if the item has no valid calibration date. */
   calibrationDate: string;
   /** 'YYYY-MM-DD', or '' when there is no calibration date. */
@@ -131,6 +134,11 @@ function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** The key one instrument is known by: Serial No. trimmed and upper-cased ('' when missing). */
+export function serialKeyOf(value: unknown): string {
+  return str(value).trim().toUpperCase();
+}
+
 /**
  * One row per job item that has a valid calibration date, or that sits in a
  * Completed job (then status 'no-date'). Void, Superseded and deleted jobs are
@@ -160,7 +168,7 @@ export function buildEquipmentRows(jobs: Job[], today: Date): CustomerEquipmentR
       const dueDate = validDate ? addMonthsClamped(calibrationDate, CALIBRATION_INTERVAL_MONTHS) : '';
       const daysUntilDue = validDate ? daysBetweenLocalMidnights(today, dueDate) : null;
 
-      const serialKey = str(item.serialNumber).trim().toUpperCase();
+      const serialKey = serialKeyOf(item.serialNumber);
       // A job saved without a customer link has an empty code; key on the typed
       // customer name instead so different unlinked customers never merge.
       const ownerKey = customerCode || `NAME:${customerName.trim().toUpperCase()}`;
@@ -190,6 +198,8 @@ export function buildEquipmentRows(jobs: Job[], today: Date): CustomerEquipmentR
           manufacturer: str(item.manufacturer),
           model: str(item.model),
           serialNumber: str(item.serialNumber),
+          assetTag: str(item.assetTag),
+          machineLocation: str(item.machineLocation),
           calibrationDate,
           dueDate,
           daysUntilDue,
@@ -270,6 +280,76 @@ export function summarizeByCustomer(rows: CustomerEquipmentRow[]): CustomerEquip
     entry.total += 1;
     if (row.status === 'overdue') entry.overdue += 1;
     else if (row.status === 'due-soon') entry.dueSoon += 1;
+  }
+
+  return [...byCustomer.values()].sort(
+    (a, b) =>
+      b.overdue - a.overdue ||
+      b.dueSoon - a.dueSoon ||
+      a.customerCode.localeCompare(b.customerCode)
+  );
+}
+
+interface Machine {
+  customerCode: string;
+  customerName: string;
+  status: 'overdue' | 'due-soon' | 'not-due';
+}
+
+const MACHINE_URGENCY = ['overdue', 'due-soon', 'not-due'];
+
+/**
+ * One entry per machine (Phase 68): owner + Serial No. over the counted latest
+ * rows, so a UTM calibrated for Force and Speed is one machine. A row without a
+ * Serial No. is its own machine. Status = most urgent of the machine's rows;
+ * a machine whose rows are all 'no-date' never appears.
+ */
+function machinesOf(rows: CustomerEquipmentRow[]): Machine[] {
+  const machines = new Map<string, Machine>();
+  rows.forEach((row, index) => {
+    if (!isCounted(row)) return;
+    const status = row.status as Machine['status'];
+    const serialKey = serialKeyOf(row.serialNumber);
+    // Same owner key as buildEquipmentRows.
+    const ownerKey = row.customerCode || `NAME:${row.customerName.trim().toUpperCase()}`;
+    const key = serialKey ? `${ownerKey}\u0000${serialKey}` : `\u0001${index}`;
+    const machine = machines.get(key);
+    if (!machine) {
+      machines.set(key, { customerCode: row.customerCode, customerName: row.customerName, status });
+      return;
+    }
+    if (!machine.customerName && row.customerName) machine.customerName = row.customerName;
+    if (MACHINE_URGENCY.indexOf(status) < MACHINE_URGENCY.indexOf(machine.status)) machine.status = status;
+  });
+  return [...machines.values()];
+}
+
+/** Like summarize(), but counts machines (Serial No.) instead of calibration types. */
+export function summarizeMachines(rows: CustomerEquipmentRow[]): EquipmentSummary {
+  const summary: EquipmentSummary = { total: 0, overdue: 0, dueSoon: 0, notDue: 0 };
+  for (const machine of machinesOf(rows)) {
+    summary.total += 1;
+    if (machine.status === 'overdue') summary.overdue += 1;
+    else if (machine.status === 'due-soon') summary.dueSoon += 1;
+    else summary.notDue += 1;
+  }
+  return summary;
+}
+
+/** Like summarizeByCustomer() (same skip and sort), but counts machines. */
+export function summarizeMachinesByCustomer(rows: CustomerEquipmentRow[]): CustomerEquipmentSummary[] {
+  const byCustomer = new Map<string, CustomerEquipmentSummary>();
+  for (const machine of machinesOf(rows)) {
+    if (machine.customerCode === '') continue;
+    let entry = byCustomer.get(machine.customerCode);
+    if (!entry) {
+      entry = { customerCode: machine.customerCode, customerName: machine.customerName, total: 0, overdue: 0, dueSoon: 0 };
+      byCustomer.set(machine.customerCode, entry);
+    }
+    if (!entry.customerName && machine.customerName) entry.customerName = machine.customerName;
+    entry.total += 1;
+    if (machine.status === 'overdue') entry.overdue += 1;
+    else if (machine.status === 'due-soon') entry.dueSoon += 1;
   }
 
   return [...byCustomer.values()].sort(

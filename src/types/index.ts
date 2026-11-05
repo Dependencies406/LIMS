@@ -724,6 +724,9 @@ export interface RecordColumn {
 /** The four force units the lab works in (ADR-013 D5). Normalised through newtons. */
 export type ForceUnit = 'N' | 'kN' | 'kgF' | 'gF';
 
+/** Phase 61A: the length unit a displacement standard's equation may produce. Never converted to newtons. */
+export type LengthUnit = 'mm';
+
 /**
  * @deprecated RETIRED by ADR-014 D2. The equipment register is the reference
  * standard: one `EquipmentRecord` per device, one `ConversionEquation` per
@@ -845,6 +848,8 @@ export interface ReferenceStandardSnapshot {
   equipmentName?: string;
   /** Phase 49H: the equipment's traceability (e.g. "NIMT"). Absent when the equipment has none. */
   traceability?: string;
+  /** Phase 61A (ASTM E2309 15.1.5): the equipment's manufacturer. Absent before 61A and when the equipment has none. */
+  manufacturer?: string;
   serialNumber?: string;
   calibrationDate?: Date;
   dueDate?: Date;
@@ -864,10 +869,23 @@ export interface EnvironmentInstrumentSnapshot {
   calibrationDate?: Date;
   dueDate?: Date;
   traceability?: string;
+  /** Phase 61A (ASTM E2309 15.1.5): the equipment's manufacturer. Absent before 61A and when the equipment has none. */
+  manufacturer?: string;
   capturedAt: Date;
 }
 
-// ─── Display-time unit conversion (ADR-015) ────────────────────────────────────
+/**
+ * Phase 67A: a per-record standard the record used (e.g. the stopwatch),
+ * frozen at commit — everything the temperature instrument's snapshot holds,
+ * plus the equipment's constants as `STD_K*` reads them (`{ k1: n, … }`, from
+ * `equipmentControl/{id}/constants`). `constants` is always written, `{}` when
+ * the equipment has none (owner ruling R2, 2026-10-27).
+ */
+export interface RecordStandardSnapshot extends EnvironmentInstrumentSnapshot {
+  constants: Record<string, number>;
+}
+
+// ─── Display-time unit conversion (ADR-015)────────────────────────────────────
 
 /**
  * A shared, admin-managed conversion rule (ADR-015 D2) — reusable across
@@ -954,6 +972,14 @@ export interface SummaryField {
   /** type 'number' only (ADR-011). */
   numberFormat?: NumberFormat;
   expression: string;
+  /**
+   * Phase 62: text shown amber on the record page (draft and committed) when
+   * this field's value is exactly the number 1. `{…}` placeholders as in a
+   * report text block, except DIR_NAME, DIR_UNIT, UUC_UNIT and REMARK (in a
+   * direction the label is put in front automatically). Never printed, never
+   * blocks commit or approval. Absent or blank: no warning.
+   */
+  warning?: string;
 }
 
 /**
@@ -1107,6 +1133,20 @@ export interface DirectionInputField {
 }
 
 /**
+ * Phase 67A — one standard picked once per record, beside the temperature
+ * instrument (e.g. the stopwatch for Crosshead Speed). Commit refuses a record
+ * with no pick, and freezes the device with its constants.
+ */
+export interface RecordStandardSetting {
+  /** Same shape as section/column ids: `^[A-Z][A-Z0-9]*$`. Keys `recordStandardIds` / `recordStandardSnapshots`. */
+  id: string;
+  /** What the technician sees, e.g. "Stopwatch". Also names the pick in commit issues. */
+  label: string;
+  /** Equipment Control category codes the picker lists, e.g. ['ELC']. At least one. */
+  categories: string[];
+}
+
+/**
  * The authored definition of how one equipment type (a
  * `certificate_number_configs` document, ADR-012) is recorded. Bound 1:1 to
  * that equipment type while `status === 'active'` (ADR-003) — enforced
@@ -1177,6 +1217,20 @@ export interface RecorderTemplate {
    * mean the same thing. Needs at least one direction to be used.
    */
   directionInputs?: DirectionInputField[];
+  /**
+   * Phase 61A. Equipment Control category codes (e.g. 'DMN') the row's
+   * standard picker is limited to. Absent and `[]` mean the same thing: every
+   * reference standard can be picked, exactly as before 61A.
+   */
+  standardCategories?: string[];
+  /**
+   * Phase 67A. Standards picked once per record, beside the temperature
+   * instrument (e.g. a stopwatch from category 'ELC'). Written by the template
+   * script/fixture only; the Builder shows nothing for it. Absent means exactly
+   * the behaviour before 67A; it is never normalised to `[]`, so a template
+   * without it is stored unchanged.
+   */
+  recordStandards?: RecordStandardSetting[];
 
   status: 'draft' | 'active' | 'archived';
   /** Incremented on each publish; 0 while still an unpublished draft. */
@@ -1398,6 +1452,19 @@ export interface CalibrationRecord {
   environmentInstrumentId?: string;
   /** Phase 49H. The picked instrument, frozen at commit. Absent until committed. */
   environmentInstrument?: EnvironmentInstrumentSnapshot;
+  /**
+   * Phase 67A. The Equipment Control id picked for each of the pinned
+   * template's `recordStandards`, keyed by its id (e.g. `{ SW: 'CAL-ELC-001' }`).
+   * Written through `updateDraftRecord` while Draft; "" is a cleared pick.
+   * Absent on a record whose template declares none.
+   */
+  recordStandardIds?: Record<string, string>;
+  /**
+   * Phase 67A. Each declared per-record standard, frozen at commit, keyed like
+   * `recordStandardIds`. Absent until committed, and absent on a record whose
+   * template declares none.
+   */
+  recordStandardSnapshots?: Record<string, RecordStandardSnapshot>;
   /**
    * One entry per converted cell, frozen at commit (ADR-015 D7), keyed by
    * `${rowIndex}:${columnKey}` — e.g. `0:CAL_ERR` for row 0's CAL_ERR cell.
@@ -1685,6 +1752,8 @@ export interface ConversionEquation {
    * "kg"). New entry is constrained to a `ForceUnit` dropdown; anything stored
    * outside that set makes `forceUnitToNewtons` return null, which surfaces as
    * a warning in the equipment UI rather than a silently wrong factor.
+   * Phase 61A: the dropdown also offers the `LengthUnit` mm, for a displacement
+   * standard. It has no newton factor (`STD_TO_N` stays null) and no warning.
    */
   outputUnit: string;
   /** Polynomial degree 1–5 */

@@ -4,12 +4,13 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import type { PdfElement, TextElement, LineElement, RectangleElement, ImageElement, CheckboxElement, ChartElement, EquipmentTableElement, EquipmentTableColumnDef, DocumentsTableElement, DocumentsTableColumnDef, TrebTableElement, TrainingTableElement, TrainingTableColumnDef, RecordTableElement, RecordTableOverflowMode, RecordTableColumnWidthMode, RecordTableColumnNumberFormat, StandardsTableElement, PdfPage } from '../types';
+import type { PdfElement, TextElement, LineElement, RectangleElement, ImageElement, CheckboxElement, ChartElement, RecordChartSeries, EquipmentTableElement, EquipmentTableColumnDef, DocumentsTableElement, DocumentsTableColumnDef, TrebTableElement, TrainingTableElement, TrainingTableColumnDef, RecordTableElement, RecordTableOverflowMode, RecordTableColumnWidthMode, RecordTableColumnNumberFormat, StandardsTableElement, PdfPage } from '../types';
 import { EQUIPMENT_TABLE_DEFAULT_COLUMNS, DOCUMENTS_TABLE_DEFAULT_COLUMNS, TRAINING_TABLE_DEFAULT_COLUMNS } from '../types';
 import { DataSourceBrowser } from './DataSourceBrowser';
 import { getDataSourceDiscovery } from '../../../services/dataSourceDiscoveryService';
 import { getAvailableTemplates } from '../../../services/spreadsheetTemplateService';
 import { recorderTemplateService } from '../../../services/recorderTemplateService';
+import { isRecordDateKey } from '../../../services/pdfDataResolver';
 import type { SpreadsheetTemplate } from '../../spreadsheet-templates/types';
 import type { RecorderTemplate } from '../../../types';
 import {
@@ -37,6 +38,25 @@ function getEffectivePaginationMode(el: PdfElement): 'static' | 'dynamic' {
     ? 'dynamic'
     : 'static';
 }
+
+// Phase 65A2: the Date Format select's options, in its order — the text element's
+// Date Format box (which adds '' "Default (ISO format)" last) and the Reference
+// Standards "Due Date format" box share it.
+const DATE_FORMAT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'DD/MM/YYYY', label: 'DD/MM/YYYY (e.g., 25/12/2024)' },
+  { value: 'MM/DD/YYYY', label: 'MM/DD/YYYY (e.g., 12/25/2024)' },
+  { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD (e.g., 2024-12-25)' },
+  { value: 'DD-MM-YYYY', label: 'DD-MM-YYYY (e.g., 25-12-2024)' },
+  { value: 'MMMM D, YYYY', label: 'Long date (e.g., February 24, 2026)' },
+  { value: 'Month DD, YYYY', label: 'Month DD, YYYY (e.g., December 25, 2024)' },
+  { value: 'DD Month YYYY', label: 'DD Month YYYY (e.g., 25 December 2024)' },
+  { value: 'DD/MM/YY', label: 'DD/MM/YY (e.g., 25/12/24)' },
+  { value: 'MM/DD/YY', label: 'MM/DD/YY (e.g., 12/25/24)' },
+  { value: 'DD MMM YYYY', label: 'DD MMM YYYY (e.g., 25 Dec 2024)' },
+  { value: 'MMM DD, YYYY', label: 'MMM DD, YYYY (e.g., Dec 25, 2024)' },
+  { value: 'DD MMMM YYYY', label: 'DD MMMM YYYY (e.g., 25 December 2024)' },
+  { value: 'MMMM DD, YYYY', label: 'MMMM DD, YYYY (e.g., December 25, 2024)' },
+];
 
 // Stable wrapper to keep input focus during rapid re-renders.
 // Defining this at module scope avoids React remounting children due to changing component identity.
@@ -398,6 +418,8 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
       if (textEl.dataSource?.key) {
         const discovery = getDataSourceDiscovery();
         const ds = discovery.getDataSource(textEl.dataSource.key);
+        // Phase 65A2: record date keys are not catalogued; offer their Date Format box too.
+        if (!ds && isRecordDateKey(textEl.dataSource.key)) return 'date';
         return ds?.type || 'text';
       }
     }
@@ -869,19 +891,9 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
                         onChange={(e) => handleUpdate({ dateFormat: e.target.value })}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
                       >
-                        <option value="DD/MM/YYYY">DD/MM/YYYY (e.g., 25/12/2024)</option>
-                        <option value="MM/DD/YYYY">MM/DD/YYYY (e.g., 12/25/2024)</option>
-                        <option value="YYYY-MM-DD">YYYY-MM-DD (e.g., 2024-12-25)</option>
-                        <option value="DD-MM-YYYY">DD-MM-YYYY (e.g., 25-12-2024)</option>
-                        <option value="MMMM D, YYYY">Long date (e.g., February 24, 2026)</option>
-                        <option value="Month DD, YYYY">Month DD, YYYY (e.g., December 25, 2024)</option>
-                        <option value="DD Month YYYY">DD Month YYYY (e.g., 25 December 2024)</option>
-                        <option value="DD/MM/YY">DD/MM/YY (e.g., 25/12/24)</option>
-                        <option value="MM/DD/YY">MM/DD/YY (e.g., 12/25/24)</option>
-                        <option value="DD MMM YYYY">DD MMM YYYY (e.g., 25 Dec 2024)</option>
-                        <option value="MMM DD, YYYY">MMM DD, YYYY (e.g., Dec 25, 2024)</option>
-                        <option value="DD MMMM YYYY">DD MMMM YYYY (e.g., 25 December 2024)</option>
-                        <option value="MMMM DD, YYYY">MMMM DD, YYYY (e.g., December 25, 2024)</option>
+                        {DATE_FORMAT_OPTIONS.map(({ value, label }) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
                         <option value="">Default (ISO format)</option>
                       </select>
                     </div>
@@ -2001,32 +2013,41 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
                           <option value="right">Right</option>
                         </select>
                       </label>
-                      {/* Phase 54C1: blank = Auto (the recorder template's format). */}
-                      <label className="flex items-center gap-1 text-xs text-gray-500">
-                        Decimals
-                        <input
-                          type="number"
-                          aria-label={`Decimals ${col.label}`}
-                          min={0}
-                          max={10}
-                          step={1}
-                          placeholder="Auto"
-                          value={columnNumberFormat[col.key]?.decimals ?? ''}
-                          onChange={(e) => setColumnDecimals(col.key, e.target.value)}
-                          className="w-14 px-1 py-0.5 border border-gray-300 rounded text-xs"
-                        />
-                      </label>
-                      <label className="flex items-center gap-1 text-xs text-gray-500" title="Scientific notation, e.g. 1.16E+04">
-                        <input
-                          type="checkbox"
-                          aria-label={`Scientific ${col.label}`}
-                          checked={columnNumberFormat[col.key]?.scientific === true}
-                          disabled={columnNumberFormat[col.key] === undefined}
-                          onChange={(e) => setColumnScientific(col.key, e.target.checked)}
-                          className="w-3.5 h-3.5"
-                        />
-                        E
-                      </label>
+                      {/* Phase 64B: a display the certificate script set shows as text; nothing here edits or removes it. */}
+                      {columnNumberFormat[col.key]?.mode === 'uucResolution' || columnNumberFormat[col.key]?.mode === 'significant2' ? (
+                        <span className="text-xs text-gray-400" title="Set by the certificate script">
+                          {columnNumberFormat[col.key]?.mode === 'uucResolution' ? 'Resolution (r)' : '2 sig. fig.'}
+                        </span>
+                      ) : (
+                        <>
+                          {/* Phase 54C1: blank = Auto (the recorder template's format). */}
+                          <label className="flex items-center gap-1 text-xs text-gray-500">
+                            Decimals
+                            <input
+                              type="number"
+                              aria-label={`Decimals ${col.label}`}
+                              min={0}
+                              max={10}
+                              step={1}
+                              placeholder="Auto"
+                              value={columnNumberFormat[col.key]?.decimals ?? ''}
+                              onChange={(e) => setColumnDecimals(col.key, e.target.value)}
+                              className="w-14 px-1 py-0.5 border border-gray-300 rounded text-xs"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1 text-xs text-gray-500" title="Scientific notation, e.g. 1.16E+04">
+                            <input
+                              type="checkbox"
+                              aria-label={`Scientific ${col.label}`}
+                              checked={columnNumberFormat[col.key]?.scientific === true}
+                              disabled={columnNumberFormat[col.key] === undefined}
+                              onChange={(e) => setColumnScientific(col.key, e.target.checked)}
+                              className="w-3.5 h-3.5"
+                            />
+                            E
+                          </label>
+                        </>
+                      )}
                       {columnWidthMode === 'custom' && (
                         <label className="flex items-center gap-1 text-xs text-gray-500">
                           <input
@@ -2397,6 +2418,238 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
 
   if (element.type === 'chart') {
     const chartEl = element as ChartElement;
+    // Phase 66A: `series` present (even []) = a Record Chart; without it, the old chart panel below.
+    if (Array.isArray(chartEl.series)) {
+      const series = chartEl.series;
+      const chartTemplate = recorderTemplates.find((t) => t.id === chartEl.recorderTemplateId) ?? null;
+      const chartDirections = chartTemplate?.directions ?? [];
+      const columnOptions = (chartTemplate?.sections ?? []).flatMap((section) =>
+        section.columns.map((column) => {
+          const key = `${section.id}_${column.id}`;
+          return { key, text: `${section.label || section.id} › ${column.label} (${key})` };
+        }),
+      );
+      const chartFont = chartEl.font || 'Helvetica';
+      // A line object never holds an undefined key: a blank direction or legend is left out.
+      const lineOf = (s: { directionId?: string; xColumn: string; yColumn: string; label?: string }): RecordChartSeries => ({
+        ...(s.directionId ? { directionId: s.directionId } : {}),
+        xColumn: s.xColumn,
+        yColumn: s.yColumn,
+        ...(s.label ? { label: s.label } : {}),
+      });
+      const updateLine = (index: number, patch: { directionId?: string; xColumn?: string; yColumn?: string; label?: string }) =>
+        onUpdate({ series: series.map((s, i) => (i === index ? lineOf({ ...s, ...patch }) : s)) });
+      const addLine = () =>
+        onUpdate({ series: [...series, lineOf({ xColumn: '', yColumn: '', directionId: chartDirections[0]?.id })] });
+      const removeLine = (index: number) => onUpdate({ series: series.filter((_, i) => i !== index) });
+      const columnSelect = (index: number, axis: 'X' | 'Y', value: string) => (
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1">{axis} column</label>
+          <select
+            aria-label={`Line ${index + 1} ${axis} column`}
+            value={value}
+            onChange={(e) => updateLine(index, axis === 'X' ? { xColumn: e.target.value } : { yColumn: e.target.value })}
+            className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm"
+          >
+            <option value="">— choose a column —</option>
+            {value && !columnOptions.some((o) => o.key === value) && (
+              <option value={value}>{value} (not in this template)</option>
+            )}
+            {columnOptions.map((o) => (
+              <option key={o.key} value={o.key}>{o.text}</option>
+            ))}
+          </select>
+        </div>
+      );
+
+      return (
+        <div className="p-6 space-y-4" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="font-semibold text-sm text-gray-900">Record Chart Properties</h3>
+            {renderDeleteButton()}
+          </div>
+
+          <PropertySection title="Record Template">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Lines from</label>
+            <select
+              aria-label="Chart recorder template"
+              value={chartEl.recorderTemplateId ?? ''}
+              onChange={(e) => onUpdate({ recorderTemplateId: e.target.value || undefined })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+            >
+              <option value="">— Select a recorder template —</option>
+              {recorderTemplates.map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-500 mt-1">
+              Only used to list the directions and columns below. At print time the record's own pinned template is used.
+            </p>
+          </PropertySection>
+
+          <PropertySection title="Lines">
+            {series.length === 0 && (
+              <p className="text-xs text-gray-500">No line yet: the chart prints nothing until a line has an X and a Y column.</p>
+            )}
+            {series.map((line, index) => {
+              const directionIsListed = chartDirections.some((d) => d.id === line.directionId);
+              return (
+                <div key={index} className="border border-gray-200 rounded-md p-3 space-y-2" data-testid={`chart-line-${index}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-gray-700">Line {index + 1}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove line ${index + 1}`}
+                      onClick={() => removeLine(index)}
+                      className="text-xs text-red-600 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  {chartDirections.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Direction</label>
+                      <select
+                        aria-label={`Line ${index + 1} direction`}
+                        value={line.directionId ?? ''}
+                        onChange={(e) => updateLine(index, { directionId: e.target.value })}
+                        className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm"
+                      >
+                        <option value="">— choose a direction —</option>
+                        {line.directionId && !directionIsListed && (
+                          <option value={line.directionId}>{line.directionId} (not in this template)</option>
+                        )}
+                        {chartDirections.map((d) => (
+                          <option key={d.id} value={d.id}>{d.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {columnSelect(index, 'X', line.xColumn)}
+                  {columnSelect(index, 'Y', line.yColumn)}
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Legend text</label>
+                    <input
+                      type="text"
+                      aria-label={`Line ${index + 1} legend text`}
+                      value={line.label ?? ''}
+                      onChange={(e) => updateLine(index, { label: e.target.value })}
+                      className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm"
+                      placeholder="direction name"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={addLine}
+              className="px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50"
+            >
+              Add line
+            </button>
+            <p className="text-xs text-gray-500">
+              A direction not performed draws no line. A legend is printed when the chart has 2 or more lines.
+            </p>
+          </PropertySection>
+
+          <PropertySection title="Text">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
+              <input
+                type="text"
+                aria-label="Chart title"
+                value={chartEl.title || ''}
+                onChange={(e) => handleUpdate({ title: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                placeholder="No title"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">X axis title</label>
+              <input
+                type="text"
+                aria-label="X axis title"
+                value={chartEl.xAxisLabel || ''}
+                onChange={(e) => handleUpdate({ xAxisLabel: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Y axis title</label>
+              <input
+                type="text"
+                aria-label="Y axis title"
+                value={chartEl.yAxisLabel || ''}
+                onChange={(e) => handleUpdate({ yAxisLabel: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Font</label>
+              <select
+                aria-label="Chart font"
+                value={chartFont}
+                onChange={(e) => handleUpdate({ font: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              >
+                <option value="Helvetica">Helvetica</option>
+                <option value="Times">Times</option>
+                <option value="Courier">Courier</option>
+                {!['Helvetica', 'Times', 'Courier'].includes(chartFont) && (
+                  <option value={chartFont}>{chartFont}</option>
+                )}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Font Size</label>
+              <input
+                type="number"
+                min="6"
+                max="72"
+                aria-label="Chart font size"
+                value={chartEl.fontSize ?? 9}
+                onChange={(e) => handleUpdate({ fontSize: parseInt(e.target.value) || 9 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+          </PropertySection>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">X Position</label>
+              <input
+                type="number"
+                value={chartEl.x ?? 0}
+                onChange={(e) => handleUpdate({ x: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Y Position</label>
+              <input
+                type="number"
+                value={chartEl.y ?? 0}
+                onChange={(e) => handleUpdate({ y: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <LockedDimensions
+            width={chartEl.width ?? 400}
+            height={chartEl.height ?? 260}
+            locked={!!chartEl.lockAspectRatio}
+            onUpdate={handleUpdate}
+            widthLabel="Width"
+            heightLabel="Height"
+            minWidth={50}
+            minHeight={50}
+          />
+          {renderPaginationControls(chartEl)}
+        </div>
+      );
+    }
     return (
       <div className="p-6 space-y-4" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
         <div className="flex items-center justify-between mb-4">
@@ -2729,6 +2982,37 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
             >
               <option value="certificate">Certificate</option>
               <option value="dataRecord">Data record (RawData)</option>
+            </select>
+          </div>
+          {/* Phase 61B (ASTM E2309 15.1.5): certificate layout only; unticked writes undefined (absent = five columns). */}
+          {standardsEl.columnsLayout !== 'dataRecord' && (
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id={`standards-show-manufacturer-${standardsEl.id}`}
+                checked={standardsEl.showManufacturer === true}
+                onChange={(e) => handleUpdate({ showManufacturer: e.target.checked ? true : undefined })}
+                className="w-4 h-4"
+              />
+              <label htmlFor={`standards-show-manufacturer-${standardsEl.id}`} className="text-sm text-gray-700">
+                Manufacturer column (ASTM E2309)
+              </label>
+            </div>
+          )}
+          {/* Phase 65A2: both layouts; DD/MM/YYYY writes undefined (absent = DD/MM/YYYY, as before). */}
+          <div>
+            <label htmlFor={`standards-due-date-format-${standardsEl.id}`} className="block text-sm font-medium text-gray-700 mb-1">
+              Due Date format
+            </label>
+            <select
+              id={`standards-due-date-format-${standardsEl.id}`}
+              value={standardsEl.dueDateFormat ?? 'DD/MM/YYYY'}
+              onChange={(e) => handleUpdate({ dueDateFormat: e.target.value === 'DD/MM/YYYY' ? undefined : e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md"
+            >
+              {DATE_FORMAT_OPTIONS.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </div>
         </PropertySection>

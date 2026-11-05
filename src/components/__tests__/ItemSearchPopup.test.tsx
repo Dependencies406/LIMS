@@ -359,7 +359,7 @@ describe('JobModal — Item Search wiring (Phase 55)', () => {
     mockGetAllJobs.mockResolvedValue(OTHER_JOBS);
     renderJob(null);
     goToItems();
-    expect((screen.getByTitle(NO_CUSTOMER_TITLE) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getAllByTitle(NO_CUSTOMER_TITLE).find((b) => b.textContent !== 'Register') as HTMLButtonElement).disabled).toBe(true);
     toTable();
     expect((screen.getByText('Find') as HTMLButtonElement).disabled).toBe(true);
     expect(mockGetAllJobs).not.toHaveBeenCalled();
@@ -403,7 +403,7 @@ describe('JobModal — Item Search wiring (Phase 55)', () => {
     mockGetAllJobs.mockResolvedValue(OTHER_JOBS);
     renderJob(openJob([eq({ id: 'r1', certificateNumber: 'CAL-NEW-9' })]));
     goToItems();
-    expect((screen.getByTitle(HAS_CERT_TITLE) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getAllByTitle(HAS_CERT_TITLE).find((b) => b.textContent !== 'Register') as HTMLButtonElement).disabled).toBe(true);
     toTable();
     expect((screen.getByText('Find') as HTMLButtonElement).disabled).toBe(true);
   });

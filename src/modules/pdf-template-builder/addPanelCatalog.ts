@@ -14,6 +14,7 @@
  * - 'standardsTable' → Phase 50E: the Reference Standards table element. Its own
  *                  kind rather than a 'basic' type string so the Add panel hands
  *                  the builder a ready element with the factory's defaults.
+ * - 'recordChart' → Phase 66A: a Chart element with `series: []` (a Record Chart); lines chosen in Properties.
  *
  * The "spreadsheet" section (old TREB recorder) is not listed. The Documents Index Table is
  * appended to every section by the registry; it is listed once.
@@ -31,7 +32,8 @@ export type AddPanelItem =
   | { kind: 'pageCounter'; id: string; name: string }
   | { kind: 'certificateText'; id: 'certificateText'; name: 'Certificate Text' }
   | { kind: 'recordSignature'; id: string; name: string; element: 'image' | 'text'; dataSourceKey: string }
-  | { kind: 'standardsTable'; id: 'standardsTable'; name: 'Reference Standards' };
+  | { kind: 'standardsTable'; id: 'standardsTable'; name: 'Reference Standards' }
+  | { kind: 'recordChart'; id: 'recordChart'; name: 'Record Chart' };
 
 export interface AddPanelCategory {
   id: string;
@@ -210,6 +212,7 @@ export const ADD_PANEL_CATEGORIES: AddPanelCategory[] = [
       { kind: 'standardsTable', id: 'standardsTable', name: 'Reference Standards' },
       ...signatureBlock('Reviewer', 'record.reviewerSignature'),
       ...signatureBlock('Approver', 'record.approverSignature'),
+      { kind: 'recordChart', id: 'recordChart', name: 'Record Chart' },
     ],
   },
   {
@@ -286,5 +289,12 @@ export function buildAddPanelPayload(item: AddPanelItem): PdfElementType | PdfEl
     case 'standardsTable':
       // Phase 50E: the element's own factory defaults (500 x 112, 9 pt).
       return createPdfElement('standards-table', 100, 100);
+    case 'recordChart':
+      // Phase 66A: a Record Chart (`series` present); recorder template and lines chosen in Properties.
+      return {
+        id: `chart-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        type: 'chart', x: 100, y: 100, width: 400, height: 260,
+        series: [], font: 'Helvetica', fontSize: 9, xAxisLabel: '', yAxisLabel: '',
+      } as any;
   }
 }

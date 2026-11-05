@@ -6,7 +6,8 @@
  * "0.00E+00" (`excelScientificText`). Halves round away from zero, as Excel
  * ROUND does (owner decision: 2.675 → "2.68"), through numeric.ts, so no
  * binary drift creeps in. Never a thousands comma (owner's standing rule for
- * tables), never "-0.00".
+ * tables), never "-0.00". Phase 64B adds `excelSignificantText`, 2
+ * significant figures.
  *
  * Pure functions only. A value that is not a finite number is written with
  * String() so a bad value prints loudly rather than as a plausible digit.
@@ -67,4 +68,23 @@ export function excelScientificText(x: number, decimals: number): string {
   }
   const exponentText = `${exponent < 0 ? '-' : '+'}${String(Math.abs(exponent)).padStart(2, '0')}`;
   return `${sign}${excelFixedText(mantissa, decimals)}E${exponentText}`;
+}
+
+/** The decimal exponent of a non-zero finite number (0.04 → -2, 123 → 2). */
+function decimalExponent(x: number): number {
+  return Number(Math.abs(x).toExponential().split('e')[1]);
+}
+
+/**
+ * Phase 64B. `x` to 2 significant figures as Excel ROUND(x, 1 − exponent)
+ * gives it — half away from zero — written in plain digits with its trailing
+ * zeros kept (0.04 → "0.040", 0.008 → "0.0080", 123 → "120"). A carry moves
+ * to the next place before the digits are written (0.0995 → "0.10",
+ * 9.96 → "10", 99.5 → "100"). 0 and -0 print "0.00" (owner decision).
+ */
+export function excelSignificantText(x: number): string {
+  if (!Number.isFinite(x)) return String(x);
+  if (x === 0) return '0.00';
+  const rounded = roundHalfAwayFromZero(x, 1 - decimalExponent(x));
+  return excelFixedText(rounded, Math.max(0, 1 - decimalExponent(rounded)));
 }

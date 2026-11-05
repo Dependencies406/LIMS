@@ -28,6 +28,8 @@ import {
   type TemplateShape,
   type ValidationIssue,
 } from '../modules/recorder/formula';
+import { TEXT_PLACEHOLDER_NAMES } from '../modules/recorder/formula/textFunctions';
+import { isRecordStandardName } from '../modules/recorder/formula/evaluator';
 
 /**
  * Reserved by the formula language (ADR-009, ADR-010, ADR-013, Phase 49B,
@@ -150,7 +152,35 @@ function validateStructure(template: RecorderTemplate): ValidationIssue[] {
   issues.push(...validateEnvironmentRounds(template));
   issues.push(...validateDirections(template));
   issues.push(...validateDirectionInputs(template));
+  issues.push(...validateRecordStandards(template));
 
+  return issues;
+}
+
+/**
+ * Phase 67A — the template's per-record standards. Ids share ID_PATTERN and
+ * must be unique (each keys the record's pick and its frozen snapshot), every
+ * entry needs a label the technician can read, and at least one Equipment
+ * Control category, or its picker would list nothing.
+ */
+function validateRecordStandards(template: RecorderTemplate): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const seen = new Set<string>();
+  for (const entry of template.recordStandards ?? []) {
+    if (!ID_PATTERN.test(entry.id)) {
+      issues.push(idIssue('Record standard', entry.id));
+    }
+    if (seen.has(entry.id)) {
+      issues.push({ message: `Record standard id '${entry.id}' is used more than once.` });
+    }
+    seen.add(entry.id);
+    if (!entry.label?.trim()) {
+      issues.push({ message: `Record standard '${entry.id}' has no label.` });
+    }
+    if (!(entry.categories ?? []).some((code) => typeof code === 'string' && code.trim() !== '')) {
+      issues.push({ message: `Record standard '${entry.id}' has no Equipment Control category.` });
+    }
+  }
   return issues;
 }
 
@@ -311,6 +341,9 @@ function analyseSummaryRowVisibility(template: SummaryTemplate): SummaryRowAnaly
         return;
       }
       if (RECORD_SCOPED_PREFIXES.some((prefix) => name.startsWith(prefix))) return;
+      // Phase 67B: RSTD_<ID>_K<n> is one value per record too — the two-underscore
+      // rule, as the evaluator intercepts it, never a bare 'RSTD_' prefix.
+      if (isRecordStandardName(name)) return;
       blocker = formulaColumns.has(name)
         ? `reads formula column ${name}`
         : `reads '${name}', which is not a typed column or a record value`;
@@ -546,6 +579,10 @@ function buildTemplateShape(template: RecorderTemplate): TemplateShape {
     recordCheckboxIds: recordCheckboxIds(template),
     directionIds: directionIds(template),
     directionInputIds: directionInputIds(template),
+    // Phase 67B: a template without recordStandards gets no key, so its shape is unchanged.
+    ...((template.recordStandards ?? []).length > 0
+      ? { recordStandardIds: (template.recordStandards ?? []).map((entry) => entry.id) }
+      : {}),
     rowSummaryIds: rowVisibleSummaryIds(template),
     rowSummaryReasons: rowSummaryReasons(template),
   };
@@ -575,6 +612,7 @@ export function verifyTemplate(template: RecorderTemplate): ValidationIssue[] {
       recordCheckboxIds: shape.recordCheckboxIds,
       directionIds: shape.directionIds,
       directionInputIds: shape.directionInputIds,
+      recordStandardIds: shape.recordStandardIds,
     },
   );
   issues.push(...functionResult.issues);
@@ -597,7 +635,53 @@ export function verifyTemplate(template: RecorderTemplate): ValidationIssue[] {
     );
   }
 
+  issues.push(...verifySummaryWarnings(template, shape));
+
   issues.push(...verifyReportBlocks(template, shape));
+
+  return issues;
+}
+
+/**
+ * Phase 62 — Verify-time checking for summary-field warnings.
+ *
+ * A warning shows when its field is exactly 1, so the field must be a number.
+ * Each placeholder is checked as a text-block placeholder is (block context,
+ * marked as a text placeholder, no block columns of its own). DIR_NAME,
+ * DIR_UNIT, UUC_UNIT and REMARK are refused: the record page supplies none of
+ * them to a warning, and puts the direction label in front itself.
+ */
+function verifySummaryWarnings(template: RecorderTemplate, shape: TemplateShape): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const warningShape: TemplateShape = { ...shape, blockColumns: [] };
+
+  for (const field of template.summaryFields) {
+    if (!field.warning?.trim()) continue;
+    const label = `SUMMARY_${field.id}`;
+    if (field.type !== 'number') {
+      issues.push({ message: `${label}: a warning needs a number field (it shows when the value is 1)` });
+    }
+    for (const placeholder of extractPlaceholders(field.warning)) {
+      const prefix = `${label} warning, placeholder ${placeholder.raw}: `;
+      if (!placeholder.expression) {
+        issues.push({ message: `${prefix}an empty placeholder {} has nothing to resolve.` });
+        continue;
+      }
+      const result = validateExpression(placeholder.expression, {
+        context: 'block',
+        template: warningShape,
+        textPlaceholder: true,
+      });
+      issues.push(...result.issues.map((issue) => ({ ...issue, message: `${prefix}${issue.message}` })));
+      for (const name of TEXT_PLACEHOLDER_NAMES) {
+        if (new RegExp(`\\b${name}\\b`).test(placeholder.expression)) {
+          issues.push({
+            message: `${prefix}${name} is not available in a warning; the direction name is added in front automatically.`,
+          });
+        }
+      }
+    }
+  }
 
   return issues;
 }

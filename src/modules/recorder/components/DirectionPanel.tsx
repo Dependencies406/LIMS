@@ -35,6 +35,7 @@ import {
   effectiveDirectionUuc,
   environmentToEnvMap,
   parseDirectionInput,
+  recordStandardEnvFromKey,
 } from '../../../services/recordEnvironment';
 import { findMissingConstantErrors, type StandardOption } from '../../../services/referenceStandardOptions';
 import {
@@ -42,6 +43,7 @@ import {
   findConversionFailures,
   formatColumnValueForDisplay,
   templateReferencesReportUnit,
+  templateUsesReportUnit,
   type StandardLabelMap,
 } from '../../../services/recordingGridDocument';
 import { FORCE_UNITS } from '../../../services/forceUnits';
@@ -113,6 +115,18 @@ export interface DirectionPanelProps {
    * only (rows go through autosave; an override while it is typed).
    */
   onPatch: (directionId: string, patch: DirectionPatch, persist: boolean) => void;
+  /**
+   * Phase 62: show the template's summary-field warnings. Only the record
+   * page sets it — Test Data's panels never show them.
+   */
+  showSummaryWarnings?: boolean;
+  /**
+   * Phase 67B: the per-record standards' picks and constants for
+   * RSTD_<ID>_K<n>, as `recordStandardEnvKey` builds them — live constants
+   * while drafting, the frozen snapshots once committed. '' or unset: no
+   * RSTD_* at all, exactly as before.
+   */
+  recordStandardsKey?: string;
 }
 
 export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelProps>(function DirectionPanel(
@@ -140,6 +154,8 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
     conversionRules,
     resetKey,
     onPatch,
+    showSummaryWarnings = false,
+    recordStandardsKey = '',
   },
   ref,
 ) {
@@ -175,16 +191,18 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
     directionIdsKey,
     direction.id,
     inputsKey,
+    recordStandardsKey,
   );
 
   // The page's three "re-run when an input changes" effects, in one: a
-  // reporting unit, UUC value, tick or direction input change rebuilds
+  // reporting unit, UUC value, tick, direction input or (Phase 67B)
+  // per-record standard change rebuilds
   // `recalc` but does not re-run it. Primitive deps only, so it fires on
   // mount (first values) and on a real change — never per render.
   useEffect(() => {
     liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.reportUnit, uuc.uucResolution, uuc.uucUnit, tickedRecordInputs, inputsKey]);
+  }, [data.reportUnit, uuc.uucResolution, uuc.uucUnit, tickedRecordInputs, inputsKey, recordStandardsKey]);
 
   useImperativeHandle(ref, () => ({
     getLatestRows: liveRecalc.getLatestRows,
@@ -234,6 +252,7 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
               ? { inputs: { ids: declaredInputs.map((input) => input.id), values: data.inputs } }
               : {}),
           },
+          recordStandardEnvFromKey(recordStandardsKey),
         ),
         standardsById,
         standardIdentityById,
@@ -270,6 +289,7 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
   };
 
   const label = direction.label || direction.id;
+  const usesReportUnit = React.useMemo(() => templateUsesReportUnit(template), [template]);
   const jobValueText = (value: string | undefined) => (value && value.trim() !== '' ? value : '—');
 
   // Phase 49G2: typing is local; blur saves (as the override boxes). A blank
@@ -286,25 +306,28 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
       <h2 className="text-base font-semibold text-gray-900">{label}</h2>
 
       <div className="flex flex-wrap items-center gap-4 text-sm">
-        <div className="flex items-center gap-2">
-          <label className="font-medium text-gray-700" htmlFor={`report-unit-${direction.id}`}>Reporting unit</label>
-          {isReadOnly ? (
-            <span className="text-gray-600">{data.reportUnit ?? 'Not set'}</span>
-          ) : (
-            <select
-              id={`report-unit-${direction.id}`}
-              aria-label={`${label} reporting unit`}
-              value={data.reportUnit ?? ''}
-              onChange={(e) => onPatch(direction.id, { reportUnit: (e.target.value || undefined) as ForceUnit | undefined }, true)}
-              className="border border-gray-300 rounded-lg px-2 py-1 text-sm"
-            >
-              <option value="">— Select —</option>
-              {FORCE_UNITS.map((u) => (
-                <option key={u} value={u}>{u}</option>
-              ))}
-            </select>
-          )}
-        </div>
+        {/* Phase 63A: only for a template that reads the reporting unit (e.g. not Crosshead, mm only). */}
+        {usesReportUnit && (
+          <div className="flex items-center gap-2">
+            <label className="font-medium text-gray-700" htmlFor={`report-unit-${direction.id}`}>Reporting unit</label>
+            {isReadOnly ? (
+              <span className="text-gray-600">{data.reportUnit ?? 'Not set'}</span>
+            ) : (
+              <select
+                id={`report-unit-${direction.id}`}
+                aria-label={`${label} reporting unit`}
+                value={data.reportUnit ?? ''}
+                onChange={(e) => onPatch(direction.id, { reportUnit: (e.target.value || undefined) as ForceUnit | undefined }, true)}
+                className="border border-gray-300 rounded-lg px-2 py-1 text-sm"
+              >
+                <option value="">— Select —</option>
+                {FORCE_UNITS.map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
 
         {/* F3: blank means the Job item's value, shown as the placeholder. */}
         <div className="flex items-center gap-2">
@@ -488,6 +511,17 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
               </p>
             )),
           )}
+        </div>
+      )}
+
+      {/* Phase 62: the template's summary-field warnings — draft and committed alike; never block. */}
+      {showSummaryWarnings && liveRecalc.summaryWarnings.length > 0 && (
+        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5" data-testid="summary-warnings">
+          {liveRecalc.summaryWarnings.map((text, index) => (
+            <p key={index} className="text-xs text-amber-800">
+              <span className="font-semibold">{label}:</span> {text}
+            </p>
+          ))}
         </div>
       )}
 

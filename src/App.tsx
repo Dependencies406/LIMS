@@ -11,6 +11,8 @@ import { JobsPage } from './pages/JobsPage';
 import JobDetailPage from './pages/JobDetailPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { CustomerDetailPage } from './pages/CustomerDetailPage';
+import { CustomerInstrumentPage } from './pages/CustomerInstrumentPage';
+import { InstrumentLogEntryPage } from './pages/InstrumentLogEntryPage';
 import { CustomerFollowUpPage } from './pages/CustomerFollowUpPage';
 import { PendingJobsPage } from './pages/PendingJobsPage';
 import { StaffPage } from './pages/StaffPage';
@@ -112,6 +114,8 @@ const AppContent: React.FC = () => {
           <Route path="customers" element={<CustomersPage />} />
           <Route path="customers/follow-up" element={<CustomerFollowUpPage />} />
           <Route path="customers/:customerCode" element={<CustomerDetailPage />} />
+          <Route path="customers/:customerCode/instruments/:serialKey" element={<CustomerInstrumentPage />} />
+          <Route path="customers/:customerCode/instruments/:serialKey/logs/:logId" element={<InstrumentLogEntryPage />} />
 
 
           {/* Staff (combined Training Records + Performance) */}

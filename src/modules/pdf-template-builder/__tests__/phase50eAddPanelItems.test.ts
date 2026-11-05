@@ -41,11 +41,12 @@ describe('Phase 50E — the Calibration Record category', () => {
       'Approver Name',
       'Approver Position',
       'Approver Signed Date',
+      'Record Chart',
     ]);
   });
 
   it('every new item builds an element, each with a fresh id', () => {
-    const names = items.slice(2).map((i) => i.name);
+    const names = items.slice(2, 11).map((i) => i.name);
     expect(names).toHaveLength(9);
     for (const name of names) {
       const item = items.find((i) => i.name === name)!;

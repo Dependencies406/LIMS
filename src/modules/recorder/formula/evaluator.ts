@@ -220,6 +220,7 @@ export type ResolveSource =
   | 'uuc'
   | 'rec'
   | 'dir'
+  | 'rstd'
   | 'std'
   | 'summary'
   | 'block-column'
@@ -394,6 +395,62 @@ function evaluateNode(
   }
 }
 
+// ── Phase 67B: per-record standard constants (RSTD_<ID>_K<n>) ──────────────
+
+const RECORD_STANDARD_PREFIX = 'RSTD_';
+const RECORD_STANDARD_CONSTANT = /^K([1-9]\d*)$/;
+
+/**
+ * True for a name the evaluator reads as a per-record standard value: it
+ * starts with `RSTD_` and has a second underscore, so a section 'RSTD'
+ * column (`RSTD_X`, one underscore) is never one.
+ */
+export function isRecordStandardName(name: string): boolean {
+  return name.startsWith(RECORD_STANDARD_PREFIX) && name.indexOf('_', RECORD_STANDARD_PREFIX.length) !== -1;
+}
+
+/**
+ * Splits `RSTD_<ID>_<rest>` into its id and, when `<rest>` is `K<n>` with
+ * n ≥ 1, the constant's number (null otherwise). Only for names
+ * `isRecordStandardName` accepts.
+ */
+export function parseRecordStandardName(name: string): { id: string; constant: number | null } {
+  const split = name.indexOf('_', RECORD_STANDARD_PREFIX.length);
+  const match = RECORD_STANDARD_CONSTANT.exec(name.slice(split + 1));
+  return { id: name.slice(RECORD_STANDARD_PREFIX.length, split), constant: match ? Number(match[1]) : null };
+}
+
+/**
+ * The env-map markers for one declared per-record standard. '#' cannot occur
+ * in a formula name, so no formula can read them: `#label` holds the entry's
+ * label, `#picked` the picked Equipment Control id (null while none).
+ */
+export function recordStandardLabelKey(id: string): string {
+  return `${RECORD_STANDARD_PREFIX}${id}#label`;
+}
+export function recordStandardPickKey(id: string): string {
+  return `${RECORD_STANDARD_PREFIX}${id}#picked`;
+}
+
+/** Why `RSTD_<ID>_K<n>` has no key in the map — never a 0 in its place. */
+function recordStandardError(name: string, env: Record<string, CellValue>): FormulaEvaluationError {
+  const { id, constant } = parseRecordStandardName(name);
+  if (!Object.prototype.hasOwnProperty.call(env, recordStandardLabelKey(id))) {
+    return invalidComputation(`'${name}' is not a per-record standard in this template.`);
+  }
+  if (constant === null) {
+    return invalidComputation(
+      `'${name}' is not a valid per-record standard value. Write RSTD_${id}_K followed by the constant's number, counting from 1.`,
+    );
+  }
+  const label = String(env[recordStandardLabelKey(id)]);
+  const picked = env[recordStandardPickKey(id)];
+  if (typeof picked !== 'string' || picked === '') {
+    return awaitingInput(`No ${label} has been selected for this record yet, so ${name} has no value.`);
+  }
+  return invalidComputation(`${label} ${picked} has no constant K${constant}.`);
+}
+
 function evaluateIdentifier(
   node: IdentifierNode,
   context: EvaluationContext,
@@ -494,6 +551,19 @@ function evaluateIdentifier(
       throw invalidComputation(`'${name}' is not a direction input in this template.`);
     }
     return report(probe, name, 'dir', readCell(context.env[name], name));
+  }
+
+  // RSTD_<ID>_K<n> (Phase 67B) is constant k<n> of the device picked once per
+  // record for per-record standard <ID> (e.g. the stopwatch), from the same
+  // map in every context. Only a name with a second underscore is
+  // intercepted: a column key has one, so a section 'RSTD' keeps resolving as
+  // before (the DIR_IS_ rule). The map holds a key only for a constant that
+  // exists; why one is absent is told by the entry's markers.
+  if (isRecordStandardName(name)) {
+    if (Object.prototype.hasOwnProperty.call(context.env, name)) {
+      return report(probe, name, 'rstd', readCell(context.env[name], name));
+    }
+    throw recordStandardError(name, context.env);
   }
 
   // Mirrors the ENV_ branch above exactly, with one difference: STD_ is

@@ -21,6 +21,9 @@
  * (`texts`), through the same evaluator in block context marked as a text
  * placeholder.
  *
+ * Phase 62: a summary field's record-page `warning` is filled the same way,
+ * after the text blocks, when that field's value is exactly 1 (`warnings`).
+ *
  * This is the "template mockup / test harness" of draft requirement 3 — it
  * reuses the Phase 3 interpreter directly (parse, evaluate, topologicalSort,
  * walk) and contains no arithmetic or parsing of its own.
@@ -112,6 +115,13 @@ export interface MockupResult {
    * byte-identical guard checks this).
    */
   texts?: Record<string, InterpolationResult>;
+  /**
+   * Phase 62 — each summary field's record-page warning that is showing,
+   * filled, keyed by summary field id: an entry only where the field's value
+   * is exactly the number 1. Absent for a template with no warning, so its
+   * result is exactly what it was before 62 (the 49G guard checks this).
+   */
+  warnings?: Record<string, InterpolationResult>;
 }
 
 /** A block's typed cells, keyed by block id then `BLOCKID_COLUMNID`. */
@@ -598,10 +608,35 @@ export function evaluateMockup(
     );
   }
 
+  // ── Record-page warnings (Phase 62) ────────────────────────────────────
+  //
+  // A summary field's warning shows when the field's value is exactly the
+  // number 1. Filled like a text block, but with no caller-supplied names
+  // (`textPlaceholder: {}`), so DIR_NAME, DIR_UNIT, UUC_UNIT and REMARK
+  // become markers; the record page puts the direction label in front.
+  const warned = template.summaryFields.filter((field) => field.warning?.trim());
+  const warnings: Record<string, InterpolationResult> = {};
+  for (const field of warned) {
+    const result = summaryResults[field.id];
+    if (!result || result.error || result.value !== 1) continue;
+    warnings[field.id] = interpolateBlockText(field.warning as string, (expression) =>
+      evaluate(parseExpression(expression), {
+        kind: 'block',
+        block: {},
+        rows: filledRowData,
+        env,
+        summary: summaryValues,
+        customFunctions,
+        textPlaceholder: {},
+      }),
+    );
+  }
+
   return {
     rows: rowResults,
     summary: summaryResults,
     blocks: blockResults,
     ...(textBlocks.length > 0 ? { texts: textResults } : {}),
+    ...(warned.length > 0 ? { warnings } : {}),
   };
 }

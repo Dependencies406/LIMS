@@ -28,12 +28,20 @@ import { IconButton, PlusIcon, DuplicateIcon, ExcelIcon, CheckIcon } from './com
 import { JobAttachmentsPanel } from './JobAttachmentsPanel';
 import { JobAssignmentModal, type JobAssignmentResult } from './JobAssignmentModal';
 import { ItemSearchPopup } from './ItemSearchPopup';
+import { InstrumentPickPopup } from './InstrumentPickPopup';
+import { subscribeToCustomerInstruments } from '../services/customerInstrumentService';
+import type { CustomerInstrument } from '../services/customerInstrumentList';
+import { instrumentChoices, instrumentPickNeedsConfirm, type InstrumentFill } from '../utils/instrumentPick';
 import {
   listPreviousCertificates,
   itemHasDetails,
   fillItemFromCertificate,
   type PreviousCertificate,
 } from '../utils/previousCertificates';
+import { SuggestInput } from './customers/SuggestInput';
+import { useJobPopupNames } from '../hooks/useJobPopupNames';
+import { locationChoices } from '../utils/instrumentFieldSuggest';
+import { contactChoices, emailChoices, emailForContact } from '../utils/jobFieldSuggest';
 
 interface JobModalProps {
   job: Job | null;
@@ -222,6 +230,26 @@ export const JobModal: React.FC<JobModalProps> = ({
    * a number was issued, saving again reuses it instead of taking another.
    */
   const issuedJobNumbersRef = useRef(new Map<string, string>());
+  /**
+   * Timers that only reset this modal's own messages. They are cancelled on
+   * unmount so a "hide the message" callback never sets state after the modal
+   * is gone (in tests it fired after jsdom teardown: "window is not defined").
+   */
+  const messageTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const afterDelay = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      messageTimersRef.current.delete(id);
+      fn();
+    }, ms);
+    messageTimersRef.current.add(id);
+  }, []);
+  useEffect(() => {
+    const timers = messageTimersRef.current;
+    return () => {
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, []);
   /**
    * The job the form was last filled from: its document id, null for a new
    * job, undefined before the first fill (Phase 46D). Refreshing that same
@@ -791,7 +819,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     if (wasClean) requestFormSnapshot();
     setSuccessMessage(`Job assigned to ${assigneeName}`);
     setShowSuccess(true);
-    setTimeout(() => {
+    afterDelay(() => {
       setShowSuccess(false);
       setSuccessMessage('');
     }, 2000);
@@ -906,7 +934,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       return;
     }
     setExcelCopiedRow(equipmentIndex);
-    setTimeout(() => {
+    afterDelay(() => {
       setExcelCopiedRow((cur) => (cur === equipmentIndex ? null : cur));
     }, 1500);
   };
@@ -1380,6 +1408,134 @@ export const JobModal: React.FC<JobModalProps> = ({
     setItemSearchRow(null);
   };
 
+  // ── Pick from register (Phase 68C): fill an item from the customer's instruments ──
+  // Same blocking as Item Search. Job rows come from the jobs Item Search loads;
+  // the register is read only while the popup is open.
+  const [instrumentPickRow, setInstrumentPickRow] = useState<number | null>(null);
+  const [pickInstruments, setPickInstruments] = useState<CustomerInstrument[]>([]);
+  const [pickInstrumentsLoading, setPickInstrumentsLoading] = useState(false);
+  const [pickInstrumentsError, setPickInstrumentsError] = useState('');
+  const instrumentPickOpen = instrumentPickRow !== null;
+
+  useEffect(() => {
+    if (!instrumentPickOpen || !searchCustomerCode) return;
+    const failed = () => {
+      setPickInstrumentsLoading(false);
+      setPickInstrumentsError('Could not load the instrument register.');
+    };
+    setPickInstruments([]);
+    setPickInstrumentsLoading(true);
+    setPickInstrumentsError('');
+    let unsubscribe: () => void = () => {};
+    try {
+      unsubscribe = subscribeToCustomerInstruments(
+        searchCustomerCode,
+        (list) => {
+          setPickInstruments(list);
+          setPickInstrumentsLoading(false);
+          setPickInstrumentsError('');
+        },
+        failed
+      );
+    } catch {
+      failed();
+    }
+    return () => unsubscribe();
+  }, [instrumentPickOpen, searchCustomerCode]);
+
+  const instrumentPickItems = useMemo(
+    () => (instrumentPickOpen ? instrumentChoices(previousJobs ?? [], searchCustomerCode, pickInstruments, new Date()) : []),
+    [instrumentPickOpen, previousJobs, searchCustomerCode, pickInstruments]
+  );
+
+  const openInstrumentPick = (index: number) => {
+    if (previousJobsError && !previousJobsLoading) loadPreviousJobs();
+    setInstrumentPickRow(index);
+  };
+
+  // ── Phase 70B: pop-ups for Unit, Accessories, Location, Contact, Email, SoC, Decision rule ──
+  const jobPopupNames = useJobPopupNames();
+
+  // Location (R4): this customer's instrument Locations. The register is read
+  // by a separate subscription (the picker's above is left as it is), started
+  // the first time a Location box is focused for this customer code; it ends
+  // when the form closes or the customer code changes.
+  const [locationRegisterCode, setLocationRegisterCode] = useState('');
+  const [locationInstruments, setLocationInstruments] = useState<CustomerInstrument[]>([]);
+  const locationRegisterActive = locationRegisterCode !== '' && locationRegisterCode === searchCustomerCode;
+
+  useEffect(() => {
+    if (!locationRegisterActive) return;
+    setLocationInstruments([]);
+    let unsubscribe: () => void = () => {};
+    try {
+      unsubscribe = subscribeToCustomerInstruments(
+        locationRegisterCode,
+        (list) => setLocationInstruments(list),
+        (err) => {
+          console.error('Could not load the instrument register for Location suggestions:', err);
+          setLocationInstruments([]);
+        }
+      );
+    } catch (err) {
+      console.error('Could not load the instrument register for Location suggestions:', err);
+    }
+    return () => unsubscribe();
+  }, [locationRegisterActive, locationRegisterCode]);
+
+  const onLocationFocus = () => {
+    if (searchCustomerCode) setLocationRegisterCode(searchCustomerCode);
+  };
+
+  const locationSuggestions = useMemo(
+    () =>
+      searchCustomerCode
+        ? locationChoices(
+            instrumentChoices(
+              previousJobs ?? [],
+              searchCustomerCode,
+              locationRegisterActive ? locationInstruments : [],
+              new Date()
+            )
+          )
+        : [],
+    [previousJobs, searchCustomerCode, locationRegisterActive, locationInstruments]
+  );
+
+  // Contact Person / Email (R5): this customer's record + earlier jobs with this code only.
+  const contactSuggestions = useMemo(
+    () => contactChoices(searchCustomerCode, customers, previousJobs ?? []),
+    [searchCustomerCode, customers, previousJobs]
+  );
+  const emailSuggestions = useMemo(
+    () => emailChoices(searchCustomerCode, customers, previousJobs ?? []),
+    [searchCustomerCode, customers, previousJobs]
+  );
+
+  // R15: a picked contact fills Email from the same earlier job, only when Email is empty.
+  const onContactPicked = (picked: string) => {
+    const email = emailForContact(picked, searchCustomerCode, customers, previousJobs ?? []);
+    if (!email) return;
+    setForm((prev) => (prev.customerEmail.trim() === '' ? { ...prev, customerEmail: email } : prev));
+  };
+
+  const applyInstrumentPick = (index: number, fill: InstrumentFill, source: 'list' | 'register') => {
+    const target = equipment[index];
+    if (!target) return;
+    if (
+      source === 'list' &&
+      instrumentPickNeedsConfirm(target) &&
+      !window.confirm(
+        `Replace Manufacturer, Model, Serial No., Asset Tag and Location in Item ${index + 1} with instrument ${fill.serialNumber}?`
+      )
+    ) {
+      return;
+    }
+    // Only the five fields: name / calibration type / equipmentTypeId stay (R26).
+    setEquipment((prev) => prev.map((eq, i) => (i === index ? { ...eq, ...fill } : eq)));
+    setInstrumentPickRow(null);
+  };
+
   const toggleItemPanel = (index: number) => {
     setItemExpanded((prev) =>
       prev.map((open, i) => (i === index ? !open : open))
@@ -1663,7 +1819,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       onSuccess();
       
       // Hide success message after 2 seconds but keep modal open
-      setTimeout(() => {
+      afterDelay(() => {
         setShowSuccess(false);
         setSuccessMessage('');
       }, 2000);
@@ -1779,6 +1935,21 @@ export const JobModal: React.FC<JobModalProps> = ({
             error={previousJobsError}
             onSelect={(c) => applyPreviousCertificate(itemSearchRow, c)}
             onClose={() => setItemSearchRow(null)}
+          />
+        )}
+
+        {/* Pick from register (Phase 68C) — fill an item from the customer's instruments */}
+        {instrumentPickRow !== null && equipment[instrumentPickRow] && (
+          <InstrumentPickPopup
+            itemNumber={instrumentPickRow + 1}
+            customerCode={searchCustomerCode}
+            items={instrumentPickItems}
+            loading={previousJobsLoading || pickInstrumentsLoading}
+            error={previousJobsError ? 'Could not load the instrument list.' : pickInstrumentsError}
+            canRegister={!pickInstrumentsLoading && !pickInstrumentsError}
+            row={equipment[instrumentPickRow]}
+            onPick={(fill, source) => applyInstrumentPick(instrumentPickRow, fill, source)}
+            onClose={() => setInstrumentPickRow(null)}
           />
         )}
 
@@ -2662,13 +2833,14 @@ export const JobModal: React.FC<JobModalProps> = ({
                   <p className="text-xs text-gray-500">Name of contact person for this job</p>
                 </div>
                 <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
-                  <input
-                    type="text"
+                  <SuggestInput
                     value={form.customerContact}
-                    onChange={(e) => handleChange('customerContact', e.target.value)}
+                    onChange={(v) => handleChange('customerContact', v)}
                     className="input text-sm w-full min-w-0"
                     placeholder="Enter contact person name"
                     required
+                    suggestions={contactSuggestions}
+                    onPicked={onContactPicked}
                   />
                 </div>
               </div>
@@ -2697,12 +2869,13 @@ export const JobModal: React.FC<JobModalProps> = ({
                   <p className="text-xs text-gray-500">Auto-filled, can be edited</p>
                 </div>
                 <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
-                  <input
+                  <SuggestInput
                     type="email"
                     value={form.customerEmail}
-                    onChange={(e) => handleChange('customerEmail', e.target.value)}
+                    onChange={(v) => handleChange('customerEmail', v)}
                     className="input text-sm w-full min-w-0"
                     placeholder="Email address"
+                    suggestions={emailSuggestions}
                   />
                 </div>
               </div>
@@ -2831,22 +3004,28 @@ export const JobModal: React.FC<JobModalProps> = ({
                       <label className="text-xs text-gray-600 mb-1 block font-medium">
                         Please specify requirements/specifications:
                       </label>
-                      <textarea
+                      <SuggestInput
+                        multiline
+                        showAllWhenEmpty
                         value={form.statementOfConformityRequirements}
-                        onChange={(e) => handleChange('statementOfConformityRequirements', e.target.value)}
+                        onChange={(v) => handleChange('statementOfConformityRequirements', v)}
                         className="input text-sm w-full h-20 resize-none"
                         placeholder="Enter specific requirements or specifications for the statement of conformity"
+                        suggestions={jobPopupNames.socRequirement ?? []}
                       />
                     </div>
                     <div>
                       <label className="text-xs text-gray-600 mb-1 block font-medium">
                         Customer-specified Decision Rule (required for SoC):
                       </label>
-                      <textarea
+                      <SuggestInput
+                        multiline
+                        showAllWhenEmpty
                         value={form.decisionRule}
-                        onChange={(e) => handleChange('decisionRule', e.target.value)}
+                        onChange={(v) => handleChange('decisionRule', v)}
                         className="input text-sm w-full h-16 resize-none"
                         placeholder="Enter decision rule (acceptance criteria, guard band, confidence level, etc.)"
+                        suggestions={jobPopupNames.decisionRule ?? []}
                       />
                     </div>
                     {currentJob ? (
@@ -3000,6 +3179,15 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <circle cx="11" cy="11" r="7" />
                         <path d="M21 21l-4.35-4.35" />
                       </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openInstrumentPick(index)}
+                      disabled={formDisabled || Boolean(itemSearchBlockedReason(eq))}
+                      title={itemSearchBlockedReason(eq) || "Pick this item's instrument from the customer's register"}
+                      className="shrink-0 rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-600 hover:text-blue-600 hover:bg-blue-50 hover:border-blue-200 transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white disabled:hover:text-gray-600 disabled:hover:border-gray-200"
+                    >
+                      Register
                     </button>
                     <button
                       type="button"
@@ -3249,12 +3437,15 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <p className="text-xs text-gray-500">Included accessories or parts</p>
                       </div>
                       <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
-                        <textarea
+                        <SuggestInput
+                          multiline
+                          pickMode="appendComma"
                           value={eq.accessories}
-                          onChange={(e) => handleEquipmentChange(index, 'accessories', e.target.value)}
+                          onChange={(v) => handleEquipmentChange(index, 'accessories', v)}
                           rows={2}
                           className="input text-sm w-full min-w-0 resize-y"
                           placeholder="Accessories"
+                          suggestions={jobPopupNames.accessories ?? []}
                         />
                       </div>
                     </div>
@@ -3297,12 +3488,12 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <p className="text-xs text-gray-500">Measurement unit (e.g., V, °C, bar)</p>
                       </div>
                       <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
-                        <input
-                          type="text"
+                        <SuggestInput
                           value={eq.unit ?? ''}
-                          onChange={(e) => handleEquipmentChange(index, 'unit', e.target.value)}
+                          onChange={(v) => handleEquipmentChange(index, 'unit', v)}
                           className="input text-sm w-full min-w-0"
                           placeholder="Unit"
+                          suggestions={jobPopupNames.unit ?? []}
                         />
                       </div>
                     </div>
@@ -3361,12 +3552,13 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <p className="text-xs text-gray-500">Machine or site location</p>
                       </div>
                       <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
-                        <input
-                          type="text"
+                        <SuggestInput
                           value={eq.machineLocation}
-                          onChange={(e) => handleEquipmentChange(index, 'machineLocation', e.target.value)}
+                          onChange={(v) => handleEquipmentChange(index, 'machineLocation', v)}
                           className="input text-sm w-full min-w-0"
                           placeholder="Location"
+                          suggestions={locationSuggestions}
+                          onFocus={onLocationFocus}
                         />
                       </div>
                     </div>
@@ -3493,13 +3685,13 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <input type="text" value={(eq as any).resolution ?? ''} onChange={(e) => handleEquipmentChange(index, 'resolution' as any, e.target.value)} className={tci} placeholder="—" />
                       </td>
                       <td className="px-2 py-1.5">
-                        <input type="text" value={eq.unit ?? ''} onChange={(e) => handleEquipmentChange(index, 'unit', e.target.value)} className={tci} placeholder="—" />
+                        <SuggestInput value={eq.unit ?? ''} onChange={(v) => handleEquipmentChange(index, 'unit', v)} className={tci} placeholder="—" suggestions={jobPopupNames.unit ?? []} />
                       </td>
                       <td className="px-2 py-1.5">
                         <input type="text" value={eq.calibrationMethods} onChange={(e) => handleEquipmentChange(index, 'calibrationMethods', e.target.value)} className={tci} placeholder="Methods" />
                       </td>
                       <td className="px-2 py-1.5">
-                        <input type="text" value={eq.machineLocation} onChange={(e) => handleEquipmentChange(index, 'machineLocation', e.target.value)} className={tci} placeholder="Location" />
+                        <SuggestInput value={eq.machineLocation} onChange={(v) => handleEquipmentChange(index, 'machineLocation', v)} className={tci} placeholder="Location" suggestions={locationSuggestions} onFocus={onLocationFocus} />
                       </td>
                       <td className="px-2 py-1.5">
                         <input type="date" value={eq.calibrationDate ?? ''} onChange={(e) => handleEquipmentChange(index, 'calibrationDate', e.target.value)} className={tci} />
@@ -3529,7 +3721,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                         </div>
                       </td>
                       <td className="px-2 py-1.5">
-                        <input type="text" value={eq.accessories} onChange={(e) => handleEquipmentChange(index, 'accessories', e.target.value)} className={tci} placeholder="Accessories" />
+                        <SuggestInput value={eq.accessories} onChange={(v) => handleEquipmentChange(index, 'accessories', v)} className={tci} placeholder="Accessories" suggestions={jobPopupNames.accessories ?? []} pickMode="appendComma" />
                       </td>
                       <td className="px-2 py-1.5">
                         <input type="text" value={eq.remark} onChange={(e) => handleEquipmentChange(index, 'remark', e.target.value)} className={tci} placeholder="Remark" />
@@ -3570,6 +3762,15 @@ export const JobModal: React.FC<JobModalProps> = ({
                             title={itemSearchBlockedReason(eq) || 'Fill this item from a previous certificate'}
                           >
                             Find
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openInstrumentPick(index)}
+                            disabled={formDisabled || Boolean(itemSearchBlockedReason(eq))}
+                            className="shrink-0 rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs font-medium text-blue-600 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
+                            title={itemSearchBlockedReason(eq) || "Pick this item's instrument from the customer's register"}
+                          >
+                            Register
                           </button>
                           <button
                             type="button"

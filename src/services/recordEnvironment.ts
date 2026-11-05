@@ -16,6 +16,7 @@
 import type { EnvironmentRoundSetting, RecorderTemplate, RoundEnvironment, TemplateDirection } from '../types';
 import { forceUnitToNewtons } from './forceUnits';
 import type { CellValue } from '../modules/recorder/formula';
+import { recordStandardLabelKey, recordStandardPickKey } from '../modules/recorder/formula/evaluator';
 
 export interface EnvironmentRoundDraft {
   roundIndex: number;
@@ -142,6 +143,12 @@ export function keepRequiredRounds(environment: RoundEnvironment[], requiredRoun
  * The caller passes that direction's own `reportUnit` and effective `uuc`
  * (`effectiveDirectionUuc`) too. Without `direction` the map is exactly what
  * it was before 49F.
+ *
+ * Phase 67B: when `recordStandards` is given, each declared per-record
+ * standard adds its two markers (label, pick) and, when picked,
+ * `RSTD_<ID>_K<n>` for every constant the device has — a constant it lacks
+ * gets no key, so it is an error and never 0. Without it, or with nothing
+ * declared, the map is exactly what it was before 67B.
  */
 export function environmentToEnvMap(
   environment: RoundEnvironment[],
@@ -149,6 +156,7 @@ export function environmentToEnvMap(
   uuc?: UucItemText,
   rec?: RecordInputEnv,
   direction?: DirectionEnv,
+  recordStandards?: RecordStandardEnv,
 ): Record<string, CellValue> {
   const env: Record<string, CellValue> = {};
   for (const round of environment) {
@@ -174,7 +182,76 @@ export function environmentToEnvMap(
       }
     }
   }
+  if (recordStandards) {
+    for (const { id, label } of recordStandards.declared) {
+      const pick = recordStandards.picks?.[id];
+      env[recordStandardLabelKey(id)] = label;
+      env[recordStandardPickKey(id)] = pick?.equipmentId || null;
+      if (!pick?.equipmentId) continue;
+      for (const [key, value] of Object.entries(pick.constants)) {
+        const match = /^k([1-9]\d*)$/.exec(key);
+        if (match && typeof value === 'number' && Number.isFinite(value)) env[`RSTD_${id}_K${match[1]}`] = value;
+      }
+    }
+  }
   return env;
+}
+
+/**
+ * Phase 67B: what `environmentToEnvMap` needs for `RSTD_<ID>_K<n>` — the
+ * pinned template's `recordStandards` (`declared`, id and label) and, per id,
+ * the picked device with its constants (`{ k1: n, … }`). Live constants while
+ * drafting; the commit snapshot's at commit, in the draft preview and once
+ * committed. An id with no entry in `picks` is not picked (awaiting-input).
+ */
+export interface RecordStandardEnv {
+  declared: Array<{ id: string; label: string }>;
+  picks?: Record<string, { equipmentId: string; constants: Record<string, number> } | undefined>;
+}
+
+/**
+ * Phase 67B: `RecordStandardEnv` as one stable string for the recalculation
+ * hook (freeze class, as `directionInputsKey`); '' when nothing is declared,
+ * so a template without `recordStandards` passes exactly what it did before.
+ */
+export function recordStandardEnvKey(recordStandards: RecordStandardEnv | undefined): string {
+  if (!recordStandards || recordStandards.declared.length === 0) return '';
+  return JSON.stringify(recordStandards);
+}
+
+/** Phase 67B: the inverse of `recordStandardEnvKey`; undefined for ''. */
+export function recordStandardEnvFromKey(key: string): RecordStandardEnv | undefined {
+  return key ? (JSON.parse(key) as RecordStandardEnv) : undefined;
+}
+
+/**
+ * Phase 67B: a template's declared per-record standards (id, label), or
+ * undefined when it declares none — `RecordStandardEnv.declared`.
+ */
+export function declaredRecordStandards(
+  template: Pick<RecorderTemplate, 'recordStandards'>,
+): RecordStandardEnv['declared'] | undefined {
+  const declared = (template.recordStandards ?? []).map(({ id, label }) => ({ id, label }));
+  return declared.length > 0 ? declared : undefined;
+}
+
+/**
+ * Phase 67B: a committed record's per-record standards, from its frozen
+ * snapshots (`recordStandardSnapshots[<ID>].constants`), never live data.
+ * Undefined when the template declares none.
+ */
+export function recordStandardEnvFromSnapshots(
+  template: Pick<RecorderTemplate, 'recordStandards'>,
+  snapshots: Record<string, { equipmentId: string; constants: Record<string, number> }> | undefined,
+): RecordStandardEnv | undefined {
+  const declared = declaredRecordStandards(template);
+  if (!declared) return undefined;
+  const picks: NonNullable<RecordStandardEnv['picks']> = {};
+  for (const { id } of declared) {
+    const snapshot = snapshots?.[id];
+    if (snapshot) picks[id] = { equipmentId: snapshot.equipmentId, constants: snapshot.constants ?? {} };
+  }
+  return { declared, picks };
 }
 
 /**

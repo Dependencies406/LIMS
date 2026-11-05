@@ -13,7 +13,7 @@
  * sheet was already using.
  */
 
-import type { ForceUnit } from '../types';
+import type { ForceUnit, LengthUnit } from '../types';
 
 /** Multiplier taking one unit of the key to newtons. */
 export const FORCE_UNIT_TO_NEWTONS: Record<ForceUnit, number> = {
@@ -27,6 +27,16 @@ export const FORCE_UNITS = Object.keys(FORCE_UNIT_TO_NEWTONS) as ForceUnit[];
 
 export function isForceUnit(value: string): value is ForceUnit {
   return Object.prototype.hasOwnProperty.call(FORCE_UNIT_TO_NEWTONS, value);
+}
+
+/**
+ * Phase 61A: the length units a displacement standard's equation may produce.
+ * Deliberately NOT in the newton table, so `forceUnitToNewtons` stays null for them.
+ */
+export const LENGTH_UNITS: LengthUnit[] = ['mm'];
+
+export function isLengthUnit(value: string): value is LengthUnit {
+  return (LENGTH_UNITS as string[]).includes(value);
 }
 
 /**

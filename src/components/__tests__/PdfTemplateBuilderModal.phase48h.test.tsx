@@ -220,14 +220,18 @@ describe('Phase 48H — Layers: the top row is the element on top', () => {
 });
 
 describe('Phase 48H — Chart hidden from the Add panel only', () => {
-  it('the catalogue and the Add panel have no Chart item; searching "chart" finds nothing', () => {
+  it('no basic Chart item; the only "chart" item is Record Chart (Phase 66A); searching "chart" finds only it', () => {
     const all = ADD_PANEL_CATEGORIES.flatMap((c) => c.items);
     expect(all.some((i) => i.kind === 'basic' && i.type === 'chart')).toBe(false);
-    expect(all.some((i) => i.name.toLowerCase().includes('chart'))).toBe(false);
+    expect(all.some((i) => i.name === 'Chart')).toBe(false);
+    const chartItems = ADD_PANEL_CATEGORIES.flatMap((c) =>
+      c.items.filter((i) => i.name.toLowerCase().includes('chart')).map((i) => ({ category: c.id, kind: i.kind, name: i.name })));
+    expect(chartItems).toEqual([{ category: 'record', kind: 'recordChart', name: 'Record Chart' }]);
 
     const { container } = render(<AddElementPanel onAdd={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('Search elements'), { target: { value: 'chart' } });
-    expect(container.querySelectorAll('[data-category-id]')).toHaveLength(0);
+    expect(Array.from(container.querySelectorAll('[data-category-id]')).map((b) => b.getAttribute('data-category-id'))).toEqual(['record']);
+    expect(screen.getByTitle('Add Record Chart')).toBeTruthy();
     expect(screen.queryByTitle('Add Chart')).toBeNull();
   });
 

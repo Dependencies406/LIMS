@@ -176,6 +176,9 @@ export function buildTemplateDocument(
     environmentRounds: template.environmentRounds ?? [],
     directions: template.directions ?? [],
     directionInputs: template.directionInputs ?? [],
+    standardCategories: template.standardCategories ?? [],
+    // Phase 67A: only when the template declares it, like recorderTemplateService.
+    ...(template.recordStandards !== undefined ? { recordStandards: template.recordStandards } : {}),
     status: 'draft',
     version: 0,
     createdBy: uid,

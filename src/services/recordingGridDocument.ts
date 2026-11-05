@@ -157,6 +157,27 @@ export function templateReferencesReportUnit(template: RecorderTemplate): boolea
   return template.summaryFields.some((f) => REPORT_VARIABLE_PATTERN.test(f.expression));
 }
 
+const DIR_UNIT_PATTERN = /\bDIR_UNIT\b/;
+
+/**
+ * Phase 63A: whether this template reads the reporting unit at all, so the
+ * record page and Test Data show the Reporting unit box only when it means
+ * something. Broader than `templateReferencesReportUnit` (which drives the
+ * "no reporting unit set" hint and stays as it is): `REPORT_TO_N` anywhere the
+ * template evaluates an expression — formula columns, summary fields and their
+ * warnings, report-block formula columns and text — or `{DIR_UNIT}` in a report
+ * text block. Display only: hiding the box changes no calculation.
+ */
+export function templateUsesReportUnit(template: RecorderTemplate): boolean {
+  if (templateReferencesReportUnit(template)) return true;
+  if (template.summaryFields.some((f) => !!f.warning && REPORT_VARIABLE_PATTERN.test(f.warning))) return true;
+  return (template.reportBlocks ?? []).some((block) =>
+    block.kind === 'text'
+      ? !!block.text && (REPORT_VARIABLE_PATTERN.test(block.text) || DIR_UNIT_PATTERN.test(block.text))
+      : (block.columns ?? []).some((c) => c.type === 'formula' && !!c.expression && REPORT_VARIABLE_PATTERN.test(c.expression)),
+  );
+}
+
 /**
  * Every 'selectable' column in the template, i.e. the ones a record-level
  * unit picker needs a control for (Phase 15 Task 1 supersession).

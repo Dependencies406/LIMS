@@ -12,8 +12,15 @@
 
 import type { RecordRow, RecorderTemplate, RoundEnvironment } from '../types';
 import { evaluateMockup, type MockupCellResult, type StandardsById } from './recorderTemplateMockup';
-import { environmentToEnvMap, type DirectionEnv, type RecordInputEnv, type UucItemText } from './recordEnvironment';
+import {
+  environmentToEnvMap,
+  type DirectionEnv,
+  type RecordInputEnv,
+  type RecordStandardEnv,
+  type UucItemText,
+} from './recordEnvironment';
 import { mergeComputedIntoRow } from './recordingGridDocument';
+import type { InterpolationResult } from './reportBlockText';
 import { recordCheckboxIds } from './recorderTemplateValidation';
 import type { CellValue, FormulaValue } from '../modules/recorder/formula';
 
@@ -24,6 +31,8 @@ export interface RecordRecalculationResult {
   rowResults: Array<Record<string, MockupCellResult>>;
   /** Raw per-field summary results (value + error), keyed by summary field id. */
   summary: Record<string, MockupCellResult>;
+  /** Phase 62: the summary-field warnings showing, as `evaluateMockup` gives them; absent when the template has none. */
+  warnings?: Record<string, InterpolationResult>;
 }
 
 function toRowValue(value: FormulaValue): string | number | null {
@@ -66,6 +75,11 @@ export function recalculateRecord(
    * exactly what it was before 49F (no DIR_IS_* in the map).
    */
   direction?: DirectionEnv,
+  /**
+   * Phase 67B: the per-record standards' picks and constants, for
+   * RSTD_<ID>_K<n>. Omitted, the map is exactly what it was before 67B.
+   */
+  recordStandards?: RecordStandardEnv,
 ): RecordRecalculationResult {
   const env = environmentToEnvMap(
     environment,
@@ -73,6 +87,7 @@ export function recalculateRecord(
     uuc,
     rec ?? { checkboxIds: recordCheckboxIds(template), values: {} },
     direction,
+    recordStandards,
   );
   const result = evaluateMockup(template, rows as Array<Record<string, CellValue>>, env, standards);
 
@@ -88,5 +103,10 @@ export function recalculateRecord(
     return mergeComputedIntoRow(row, computed);
   });
 
-  return { computedRows, rowResults: result.rows, summary: result.summary };
+  return {
+    computedRows,
+    rowResults: result.rows,
+    summary: result.summary,
+    ...(result.warnings ? { warnings: result.warnings } : {}),
+  };
 }

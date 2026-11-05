@@ -106,6 +106,12 @@ import type {
   ReferenceStandardSnapshot,
 } from '../types';
 import { customFunctionToSource, preRowSummaryIds, rowVisibleSummaryIds } from './recorderTemplateValidation';
+import {
+  isRecordStandardName,
+  parseRecordStandardName,
+  recordStandardLabelKey,
+  recordStandardPickKey,
+} from '../modules/recorder/formula/evaluator';
 import { buildStandardVariables, type StandardVariableSource } from './referenceStandardVariables';
 import {
   findStandardColumnKey,
@@ -761,6 +767,8 @@ interface CauseLabels {
   directionInputs: Map<string, string>;
   recordInputs: Map<string, string>;
   directions: Map<string, string>;
+  /** Phase 67B: per-record standard id -> label, e.g. SW -> 'Stopwatch'. */
+  recordStandards: Map<string, string>;
 }
 
 function causeLabels(template: RecorderTemplate): CauseLabels {
@@ -777,11 +785,17 @@ function causeLabels(template: RecorderTemplate): CauseLabels {
     directionInputs: byId(template.directionInputs),
     recordInputs: byId(template.recordInputs),
     directions: byId(template.directions),
+    recordStandards: byId(template.recordStandards),
   };
 }
 
-/** A record-level value (ENV_/REPORT_/UUC_/REC_/DIR_), in the technician's words. */
+/** A record-level value (ENV_/REPORT_/UUC_/REC_/DIR_/RSTD_), in the technician's words. */
 function recordValueLabel(name: string, labels: CauseLabels): string {
+  if (isRecordStandardName(name)) {
+    const { id, constant } = parseRecordStandardName(name);
+    const label = labels.recordStandards.get(id);
+    return label && constant !== null ? `${label} K${constant}` : name;
+  }
   const round = /^ENV_TEMP_R(\d+)$/.exec(name);
   if (round) return labels.rounds[Number(round[1]) - 1] || `Round ${round[1]} temperature`;
   if (name === 'UUC_RES') return 'Resolution in the Job item';
@@ -793,10 +807,52 @@ function recordValueLabel(name: string, labels: CauseLabels): string {
   return name;
 }
 
+/**
+ * Phase 67B: the caller's names plus "Stopwatch K1" for every
+ * `RSTD_<ID>_K<n>` the env map holds, so View calculation names a stopwatch
+ * constant in the technician's words. The caller's names win. Without a
+ * declared per-record standard, the caller's names are returned as they are.
+ */
+function withRecordStandardNames(
+  names: Record<string, string> | undefined,
+  env: Record<string, CellValue>,
+  template: RecorderTemplate,
+): Record<string, string> | undefined {
+  if ((template.recordStandards ?? []).length === 0) return names;
+  const labels = causeLabels(template);
+  const added: Record<string, string> = {};
+  for (const key of Object.keys(env)) {
+    if (!isRecordStandardName(key)) continue;
+    const label = recordValueLabel(key, labels);
+    if (label !== key) added[key] = label;
+  }
+  return Object.keys(added).length === 0 ? names : { ...added, ...names };
+}
+
 /** An empty record-level value, as a missing input. */
 function recordValueInput(name: string, labels: CauseLabels): MissingInput {
   const text = recordValueLabel(name, labels);
   return { key: `value:${name}`, describe: () => text };
+}
+
+/**
+ * Phase 67B: a per-record standard nobody has picked yet, as one missing input
+ * named by its label ("Stopwatch") however many of its K's the formula reads.
+ * Null for a name that is not a declared, unpicked standard's — a missing
+ * constant of a picked device is an error, not a missing input.
+ */
+function recordStandardInput(
+  name: string,
+  env: Record<string, CellValue>,
+  labels: CauseLabels,
+): MissingInput | null {
+  if (!isRecordStandardName(name)) return null;
+  const { id } = parseRecordStandardName(name);
+  const label = labels.recordStandards.get(id);
+  if (!label || !Object.prototype.hasOwnProperty.call(env, recordStandardLabelKey(id))) return null;
+  const picked = env[recordStandardPickKey(id)];
+  if (typeof picked === 'string' && picked !== '') return null;
+  return { key: `rstd:${id}`, describe: () => label };
 }
 
 /** A row's reference standard, not selected or without the value a formula reads. */
@@ -829,6 +885,8 @@ const NAMED_INPUT_PATTERNS = [
   /^'([A-Z][A-Z0-9_]*)' is not a known (?:column|summary field)\.$/,
   /^([A-Z][A-Z0-9_]*) has no value yet\.$/,
   /, so (STD_[A-Z0-9_]+) has no value\.$/,
+  // Phase 67B: the evaluator's not-picked message for a per-record standard.
+  /, so (RSTD_[A-Z0-9_]+) has no value\.$/,
 ];
 
 function inputNamedBy(message: string): string | null {
@@ -971,6 +1029,11 @@ function createCauseFinder(input: CauseInput) {
           if (!Object.prototype.hasOwnProperty.call(envValues, name) || !EMPTY(envValues[name])) return false;
           causes.missing.push(recordValueInput(name, labels));
           envValues[name] = PLACEHOLDER;
+        } else if (isRecordStandardName(name)) {
+          const missing = recordStandardInput(name, envValues, labels);
+          if (!missing) return false;
+          causes.missing.push(missing);
+          envValues[name] = PLACEHOLDER;
         } else {
           return false;
         }
@@ -1019,6 +1082,11 @@ function createCauseFinder(input: CauseInput) {
       } else if (RECORD_VALUE_PATTERN.test(name)) {
         if (!Object.prototype.hasOwnProperty.call(envValues, name) || !EMPTY(envValues[name])) return false;
         causes.missing.push(recordValueInput(name, labels));
+        envValues[name] = PLACEHOLDER;
+      } else if (isRecordStandardName(name)) {
+        const missing = recordStandardInput(name, envValues, labels);
+        if (!missing) return false;
+        causes.missing.push(missing);
         envValues[name] = PLACEHOLDER;
       } else {
         return false;
@@ -1091,7 +1159,8 @@ function toRootCause(node: ComputedTraceNode, causes: Causes, cellRow: number | 
  * observation, not a second calculation engine.
  */
 export function traceRecord(input: TraceRecordInput): RecordTrace {
-  const { template, rows, env, standardsById = {}, standardIdentityById = {}, blockRows = {}, names, formatDisplay } = input;
+  const { template, rows, env, standardsById = {}, standardIdentityById = {}, blockRows = {}, formatDisplay } = input;
+  const names = withRecordStandardNames(input.names, env, template);
   const { bindings: customFunctions, sources: functionSources } = buildCustomFunctions(template);
   const baseShape = buildShape(template);
   const standardColumnKey = findStandardColumnKey(template);

@@ -1,34 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Customer } from '../types';
 import { customerService } from '../services/customerService';
 import { CustomerModal } from '../components/CustomerModal';
+import { EquipmentStatusBadge } from '../components/customers/EquipmentStatusBadge';
+import { RegisterInstrumentModal } from '../components/customers/RegisterInstrumentModal';
 import { useJobs } from '../hooks/useJobs';
 import { useToast } from '../hooks/useToast';
 import { usePermission } from '../hooks/usePermission';
-import {
-  STATUS_LABELS,
-  buildEquipmentRows,
-  formatDateDMY,
-  type EquipmentRowStatus,
-} from '../services/customerEquipmentHistory';
+import { buildEquipmentRows, formatDateDMY } from '../services/customerEquipmentHistory';
+import { buildInstrumentList, type CustomerInstrument } from '../services/customerInstrumentList';
+import { subscribeToCustomerInstruments } from '../services/customerInstrumentService';
 import { issuePortalCode, removePortalCode } from '../services/customerPortalService';
 import { formatPortalCode } from '../utils/portalCode';
-
-const STATUS_BADGE_CLASS: Record<EquipmentRowStatus, string> = {
-  overdue: 'bg-red-100 text-red-800',
-  'due-soon': 'bg-amber-100 text-amber-800',
-  'not-due': 'bg-green-100 text-green-800',
-  recalibrated: 'bg-gray-100 text-gray-700',
-  'no-date': 'bg-gray-100 text-gray-700',
-};
 
 const TH = 'px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider';
 
 export const CustomerDetailPage: React.FC = () => {
   const { customerCode = '' } = useParams<{ customerCode: string }>();
+  const navigate = useNavigate();
   const { success } = useToast();
   const { jobs, loading: jobsLoading } = useJobs();
+  const [instruments, setInstruments] = useState<CustomerInstrument[]>([]);
+  const [instrumentsLoading, setInstrumentsLoading] = useState(true);
+  // Phase 68E: why "+ Register instrument" is off ('' = on). Its Serial No.
+  // check needs the stored list, so it stays off until the list has come in.
+  const [registerBlockedReason, setRegisterBlockedReason] = useState('Instrument list is still loading');
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
 
   const { hasPermission: canEditCustomer } = usePermission('customers.edit');
 
@@ -118,7 +116,30 @@ export const CustomerDetailPage: React.FC = () => {
     [jobs, customerCode]
   );
 
-  if (customerLoading || jobsLoading) {
+  // Instrument register (Phase 68): one row per Serial No., stored data over job data.
+  useEffect(() => {
+    setInstrumentsLoading(true);
+    setRegisterBlockedReason('Instrument list is still loading');
+    return subscribeToCustomerInstruments(
+      customerCode,
+      (list) => {
+        setInstruments(list);
+        setInstrumentsLoading(false);
+        setRegisterBlockedReason('');
+      },
+      () => {
+        setInstrumentsLoading(false);
+        setRegisterBlockedReason('Instrument list could not be loaded');
+      }
+    );
+  }, [customerCode]);
+
+  const { items: instrumentItems, noSerialRows } = useMemo(
+    () => buildInstrumentList(customerCode, rows, instruments),
+    [customerCode, rows, instruments]
+  );
+
+  if (customerLoading || jobsLoading || instrumentsLoading) {
     return (
       <div className="flex-1 flex justify-center items-center h-64">
         <div className="text-gray-500">Loading customer...</div>
@@ -211,51 +232,129 @@ export const CustomerDetailPage: React.FC = () => {
           )}
         </div>
 
-        {rows.length === 0 ? (
+        <div className="flex justify-end mb-3">
+          <button
+            type="button"
+            className="btn btn-primary whitespace-nowrap"
+            disabled={registerBlockedReason !== ''}
+            title={registerBlockedReason || undefined}
+            onClick={() => setShowRegisterModal(true)}
+          >
+            + Register instrument
+          </button>
+        </div>
+
+        {instrumentItems.length === 0 && noSerialRows.length === 0 && (
           <div className="card p-12 text-center">
             <p className="text-gray-500">No calibrated equipment recorded for this customer yet.</p>
           </div>
-        ) : (
+        )}
+
+        {instrumentItems.length > 0 && (
           <div className="bg-white rounded-lg shadow overflow-x-auto">
             <table className="min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50">
                 <tr>
-                  <th className={TH}>Equipment type</th>
-                  <th className={TH}>Certificate No.</th>
-                  <th className={TH}>Manufacturer / Model</th>
+                  <th className={TH}>Machine/Equipment Name</th>
+                  <th className={TH}>Dossier No.</th>
                   <th className={TH}>Serial No.</th>
-                  <th className={TH}>Calibration date</th>
-                  <th className={TH}>Due date</th>
+                  <th className={TH}>Manufacturer / Model</th>
+                  <th className={TH}>Location</th>
+                  <th className={TH}>Calibrations</th>
+                  <th className={TH}>Next due</th>
                   <th className={TH}>Status</th>
-                  <th className={TH}>Job</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {rows.map((r) => (
-                  <tr key={`${r.jobDocId}-${r.serialNumber}-${r.equipmentName}-${r.calibrationDate}-${r.certificateNumber}`}>
-                    <td className="px-4 py-3 text-sm text-gray-900">{r.equipmentName || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-gray-900 whitespace-nowrap">{r.certificateNumber || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-gray-600">
-                      {[r.manufacturer, r.model].filter(Boolean).join(' / ') || '—'}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{r.serialNumber || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{formatDateDMY(r.calibrationDate)}</td>
-                    <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{formatDateDMY(r.dueDate)}</td>
-                    <td className="px-4 py-3 text-sm whitespace-nowrap">
-                      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_BADGE_CLASS[r.status]}`}>
-                        {STATUS_LABELS[r.status]}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm whitespace-nowrap">
-                      <Link to={`/jobs/${encodeURIComponent(r.jobDocId)}`} className="text-primary-600 hover:underline">
-                        {r.jobId}
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                {instrumentItems.map((item) => {
+                  const instrumentLink = `/customers/${encodeURIComponent(customerCode)}/instruments/${encodeURIComponent(item.serialKey)}`;
+                  return (
+                    <tr
+                      key={item.serialKey}
+                      className="cursor-pointer hover:bg-gray-50"
+                      onClick={() => navigate(instrumentLink)}
+                    >
+                      <td className="px-4 py-3 text-sm text-gray-900">
+                        {item.display.name || '—'}
+                        {item.missing.length > 0 && (
+                          <span
+                            className="ml-2 inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800"
+                            title={`Missing: ${item.missing.join(', ')}`}
+                          >
+                            Incomplete
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{item.display.dossierNo || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{item.display.serialNumber || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600">
+                        {[item.display.manufacturer, item.display.model].filter(Boolean).join(' / ') || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600">{item.display.location || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600">{item.calibrationTypes.join(', ') || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{formatDateDMY(item.nextDueDate)}</td>
+                      <td className="px-4 py-3 text-sm whitespace-nowrap">
+                        <EquipmentStatusBadge status={item.status} />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+        )}
+
+        {noSerialRows.length > 0 && (
+          <div className="mt-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-2">Equipment without Serial No.</h2>
+            <div className="bg-white rounded-lg shadow overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className={TH}>Equipment type</th>
+                    <th className={TH}>Certificate No.</th>
+                    <th className={TH}>Manufacturer / Model</th>
+                    <th className={TH}>Serial No.</th>
+                    <th className={TH}>Calibration date</th>
+                    <th className={TH}>Due date</th>
+                    <th className={TH}>Status</th>
+                    <th className={TH}>Job</th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-gray-200">
+                  {noSerialRows.map((r) => (
+                    <tr key={`${r.jobDocId}-${r.serialNumber}-${r.equipmentName}-${r.calibrationDate}-${r.certificateNumber}`}>
+                      <td className="px-4 py-3 text-sm text-gray-900">{r.equipmentName || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-900 whitespace-nowrap">{r.certificateNumber || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600">
+                        {[r.manufacturer, r.model].filter(Boolean).join(' / ') || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{r.serialNumber || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{formatDateDMY(r.calibrationDate)}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{formatDateDMY(r.dueDate)}</td>
+                      <td className="px-4 py-3 text-sm whitespace-nowrap">
+                        <EquipmentStatusBadge status={r.status} />
+                      </td>
+                      <td className="px-4 py-3 text-sm whitespace-nowrap">
+                        <Link to={`/jobs/${encodeURIComponent(r.jobDocId)}`} className="text-primary-600 hover:underline">
+                          {r.jobId}
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {showRegisterModal && (
+          <RegisterInstrumentModal
+            customerCode={customerCode}
+            customerName={customer.name}
+            items={instrumentItems}
+            onClose={() => setShowRegisterModal(false)}
+          />
         )}
 
         {showEditModal && (

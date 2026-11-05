@@ -68,6 +68,31 @@ service firebase.storage {
       allow read, write: if request.auth != null;
     }
 
+    // Customer instrument photos (Phase 68A) - added, never replaced; deleted only by an Admin
+    // (Phase 68D, R24). The role is read from Firestore (users/{uid}.role), as firestore.rules does.
+    match /customerInstruments/{instrumentId}/photos/{fileName} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null &&
+        request.resource.contentType == 'image/jpeg' &&
+        request.resource.size < 5 * 1024 * 1024;
+      allow update: if false;
+      allow delete: if request.auth != null &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Customer instrument work entry files (Phase 68B) - PDF, JPG/PNG/HEIC photo (no SVG), Word,
+    // Excel up to 20 MB; added, never replaced; deleted only by an Admin (Phase 68D, R22/R23).
+    // Matches ACCEPTED_TYPE and ATTACHMENT_MAX_BYTES in src/services/customerInstrumentLog.ts.
+    match /customerInstrumentLogs/{logId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null &&
+        request.resource.size <= 20 * 1024 * 1024 &&
+        request.resource.contentType.matches('(application/pdf|image/(jpeg|png|heic|heif)|application/msword|application/vnd[.]openxmlformats-officedocument[.](wordprocessingml|spreadsheetml)[.].*|application/vnd[.]ms-excel)');
+      allow update: if false;
+      allow delete: if request.auth != null &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
     // Default: deny everything else
     match /{allPaths=**} {
       allow read, write: if false;
