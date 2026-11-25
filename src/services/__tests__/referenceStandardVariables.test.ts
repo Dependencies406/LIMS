@@ -328,6 +328,14 @@ describe('unit normalisation through newtons (ADR-013 D5)', () => {
     expect(forceUnitToNewtons(undefined)).toBeNull();
     expect(forceUnitToNewtons('')).toBeNull();
   });
+
+  it('ignores leading/trailing spaces but still requires the exact spelling', () => {
+    expect(forceUnitToNewtons(' N')).toBe(1);
+    expect(forceUnitToNewtons('kN ')).toBe(1000);
+    expect(forceUnitToNewtons('  kgF  ')).toBe(9.80665);
+    expect(forceUnitToNewtons('   ')).toBeNull();
+    expect(forceUnitToNewtons(' kgf ')).toBeNull();
+  });
 });
 
 describe('equationToStandardSource — the live re-sourcing (ADR-014 D4)', () => {

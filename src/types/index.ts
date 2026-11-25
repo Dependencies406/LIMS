@@ -17,6 +17,7 @@ export type PermissionAction =
   | 'certificateNumbers.view' | 'certificateNumbers.edit'
   | 'equipmentTypes.view' | 'equipmentTypes.edit'
   | 'recorderTemplates.view' | 'recorderTemplates.edit' | 'recorderTemplates.publish'
+  | 'templateVerification.prepare' | 'templateVerification.approve'
   | 'records.commit' | 'records.review' | 'records.approve' | 'records.revise'
   | 'staffPerformance.view' | 'staffPerformance.viewOwn' | 'staffPerformance.exportLogs'
   | 'staffTraining.view' | 'staffTraining.manage'
@@ -141,7 +142,12 @@ export interface Customer {
   contact: string;
   address: string;
   email?: string;
+  /** The contact person's phone (shown as "Contact Phone"; the stored field name is unchanged). */
   phone?: string;
+  /** The company's office phone. Optional. */
+  officePhone?: string;
+  /** Company tax ID: exactly 13 digits when present. Optional. */
+  taxId?: string;
   isActive?: boolean;
   /** Normalised customer portal code (src/utils/portalCode.ts); absent when none is issued. */
   portalCode?: string;
@@ -717,7 +723,19 @@ export interface RecordColumn {
    * as `checkDivisorAgreement`, never a block.
    */
   conversionSourceUnit?: string;
+
+  /**
+   * Phase 80C (R59): which part of the work this column belongs to, set by the
+   * template author in the Builder. Absent means "not split into parts"
+   * (owner ruling O1): never defaulted, never written as data, and a template
+   * without it publishes exactly as before. Frozen into each published
+   * version snapshot with the rest of `sections` (ADR-005).
+   */
+  partOfWork?: ColumnPartOfWork;
 }
+
+/** Phase 80C (R59): the parts of work a column can belong to. */
+export type ColumnPartOfWork = 'calibrationResults' | 'uncertaintyBudget' | 'helperValues';
 
 // ─── Reference Standards (ADR-013) ────────────────────────────────────────────
 

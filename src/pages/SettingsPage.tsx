@@ -21,7 +21,6 @@ import {
   BuildingIcon,
   UsersIcon,
   MailIcon,
-  BarChartIcon,
   ShieldIcon,
   FileTextIcon,
   DownloadIcon,
@@ -127,6 +126,7 @@ export const SettingsPage: React.FC = () => {
   const [showMasterLists, setShowMasterLists] = useState(false);
   const [showDriveBackup, setShowDriveBackup] = useState(false);
   const [showUnitConversionRules, setShowUnitConversionRules] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
   // ── Handlers ─────────────────────────────────────────────────────────────
   const handleSaveJobIdSettings = async (newSettings: typeof jobIdSettings) => {
@@ -157,6 +157,28 @@ export const SettingsPage: React.FC = () => {
   const handleCompanyInfoSave = async (info: any) => {
     updateCompanyInfo(info);
     await refreshCompanyInfo();
+  };
+
+  // Phase 74. Dynamic import: emailService imports ./firebase, which must not
+  // load with this page (SettingsPage.phase48g.test.tsx does not mock it).
+  const handleSendTestEmail = async () => {
+    if (sendingTestEmail) return;
+    setSendingTestEmail(true);
+    try {
+      const { sendTestEmail } = await import('../services/emailService');
+      const { to } = await sendTestEmail();
+      showSuccess(`Test email sent to ${to}`);
+    } catch (err) {
+      // Show the function's own message, without the " [403]"-style HTTP status
+      // the Functions SDK appends (same as jobNumberErrorMessage). A message that
+      // is only the code (network failure: "internal [0]") gets a readable sentence.
+      const e = err as { code?: unknown; message?: unknown } | null;
+      const message = typeof e?.message === 'string' ? e.message.replace(/\s*\[\d+\]\s*$/, '').trim() : '';
+      const bareCode = typeof e?.code === 'string' ? e.code.replace(/^functions\//, '') : '';
+      showError(!message || message === bareCode ? 'Test email could not be sent. Please try again.' : message);
+    } finally {
+      setSendingTestEmail(false);
+    }
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -320,23 +342,21 @@ export const SettingsPage: React.FC = () => {
           </div>
         </section>
 
-        {/* ── Coming Soon ──────────────────────────────────────────────── */}
+        {/* ── Email ────────────────────────────────────────────────────── */}
         <section>
-          <SectionHeader title="Coming Soon" />
-          <div className="flex flex-wrap gap-2">
-            {[
-              { icon: <MailIcon className="w-3.5 h-3.5" />, label: 'Email Alerts' },
-              { icon: <span className="text-sm leading-none">🔔</span>, label: 'Notifications' },
-              { icon: <BarChartIcon className="w-3.5 h-3.5" />, label: 'Analytics & Reports' },
-            ].map(({ icon, label }) => (
-              <div
-                key={label}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-dashed border-gray-300 text-gray-400 text-xs font-medium cursor-not-allowed select-none"
-              >
-                {icon}
-                <span>{label}</span>
-              </div>
-            ))}
+          <SectionHeader title="Email" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <SettingsCard
+              icon={<MailIcon className="w-5 h-5" />}
+              iconBg="bg-blue-50"
+              iconColor="text-blue-600"
+              accentHover="hover:border-blue-300"
+              title="Send Test Email"
+              description="Sends one test email from scs.lims1@gmail.com to your own login email. Proves the email setup works."
+              badge={sendingTestEmail ? 'Sending…' : undefined}
+              badgeStyle="bg-blue-50 text-blue-700"
+              onClick={handleSendTestEmail}
+            />
           </div>
         </section>
 

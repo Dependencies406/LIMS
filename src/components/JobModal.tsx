@@ -3049,7 +3049,7 @@ export const JobModal: React.FC<JobModalProps> = ({
 
           {activeJobTab === 'items' && (
           <div className="bg-gray-50 rounded-lg p-4 sm:p-6 min-w-0">
-            <div className="flex flex-row items-start justify-between gap-3 mb-4 w-full min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-3 mb-4 w-full min-w-0">
               <h3 className="text-lg font-semibold text-gray-900 flex items-center min-w-0 pr-2">
                 <span className="w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center mr-3 shrink-0">
                   <svg className="w-4 h-4 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -3115,7 +3115,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleItemPanel(index)}
-                      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left hover:bg-gray-100/80 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1 -m-1 p-1"
+                      className="flex min-w-0 flex-1 basis-full sm:basis-0 items-center gap-2 rounded-lg text-left hover:bg-gray-100/80 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1 -m-1 p-1"
                       aria-expanded={expanded}
                     >
                       <span

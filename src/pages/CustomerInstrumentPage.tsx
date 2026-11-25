@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import type { Customer } from '../types';
 import { customerService } from '../services/customerService';
@@ -27,9 +27,9 @@ import {
   shrinkImage,
   type PhotoKind,
 } from '../services/customerInstrumentPhotos';
-import { kindLabel, mergeHistory, performerName, workStatusLabel, type LogEntry } from '../services/customerInstrumentLog';
+import { kindLabel, mergeHistory, workStatusLabel, type LogEntry } from '../services/customerInstrumentLog';
 import { subscribeToInstrumentLogs } from '../services/customerInstrumentLogService';
-import { InstrumentLogForm } from '../components/customers/InstrumentLogForm';
+import { takeFlash } from '../utils/flashMessage';
 import { EquipmentStatusBadge } from '../components/customers/EquipmentStatusBadge';
 import { SuggestInput } from '../components/customers/SuggestInput';
 import { locationChoices, suggestionsFor } from '../utils/instrumentFieldSuggest';
@@ -71,12 +71,19 @@ export const CustomerInstrumentPage: React.FC = () => {
   const [deletingKind, setDeletingKind] = useState<PhotoKind | null>(null);
   const [photoMessage, setPhotoMessage] = useState<string | null>(null);
 
-  // Work entries (Phase 68B): manual History rows with files. Adding happens here; each entry
-  // opens on its own page (Phase 68D, R21), where it is edited and, by an Admin, deleted.
-  const { currentUser, isAdmin } = useAuth();
+  // Work entries (Phase 68B): manual History rows with files. Each entry opens on its own
+  // page (Phase 68D, R21); adding and editing happen on the work note page (Phase 77).
+  const { isAdmin } = useAuth();
+  const navigate = useNavigate();
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [adding, setAdding] = useState(false);
   const [logMessage, setLogMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const instrumentPath = `/customers/${encodeURIComponent(customerCode)}/instruments/${encodeURIComponent(serialKey)}`;
+
+  // The message the work note page left after a save ("Work entry saved.").
+  useEffect(() => {
+    const flash = takeFlash(instrumentPath);
+    if (flash) setLogMessage(flash);
+  }, [instrumentPath]);
 
   useEffect(() => {
     let cancelled = false;
@@ -428,29 +435,13 @@ export const CustomerInstrumentPage: React.FC = () => {
             <button
               type="button"
               className="btn btn-secondary whitespace-nowrap"
-              disabled={!item.instrument || adding}
-              onClick={() => {
-                setLogMessage(null);
-                setAdding(true);
-              }}
+              disabled={!item.instrument}
+              onClick={() => navigate(`${instrumentPath}/logs/new`)}
             >
               Add work entry
             </button>
           </div>
         </div>
-
-        {adding && item.instrument && (
-          <InstrumentLogForm
-            entry={null}
-            instrument={{ id: item.instrument.id, customerCode: item.instrument.customerCode }}
-            performedBy={performerName(currentUser)}
-            onCancel={() => setAdding(false)}
-            onDone={({ message }) => {
-              setAdding(false);
-              setLogMessage(message);
-            }}
-          />
-        )}
 
         {logMessage && (
           <p className={`mb-2 text-sm ${logMessage.kind === 'error' ? 'text-red-600' : 'text-green-700'}`}>

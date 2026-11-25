@@ -103,6 +103,8 @@ function createFake(options: any): any {
     SetColumnWidth: (...args: unknown[]) => onActive('SetColumnWidth', ...args),
     Freeze: (...args: unknown[]) => onActive('Freeze', ...args),
     DeleteRows: (...args: unknown[]) => onActive('DeleteRows', ...args),
+    DeleteColumns: (...args: unknown[]) => onActive('DeleteColumns', ...args),
+    SerializeDocument: () => ({ sheet_data: state.sheets.map(() => ({ rows: 30, columns: 20 })) }),
     ScrollTo: (...args: unknown[]) => onActive('ScrollTo', ...args),
     GetSelection: () => '',
     Subscribe: () => 1,

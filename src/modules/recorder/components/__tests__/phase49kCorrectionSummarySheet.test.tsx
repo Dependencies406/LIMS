@@ -114,6 +114,8 @@ function createFake(options: any): any {
     SetColumnWidth: (...args: unknown[]) => onActive('SetColumnWidth', ...args),
     Freeze: (...args: unknown[]) => onActive('Freeze', ...args),
     DeleteRows: (...args: unknown[]) => onActive('DeleteRows', ...args),
+    DeleteColumns: (...args: unknown[]) => onActive('DeleteColumns', ...args),
+    SerializeDocument: () => ({ sheet_data: state.sheets.map(() => ({ rows: 30, columns: 20 })) }),
     ScrollTo: (...args: unknown[]) => onActive('ScrollTo', ...args),
     GetSelection: (qualified?: boolean) => (qualified ? state.selection.qualified : state.selection.plain),
     Subscribe: (handler: (event: { type: string }) => void) => {
@@ -235,7 +237,7 @@ describe('B. the Summary tab exists and holds the summary', () => {
     fake.active = summaryId()!;
     fake.selection = { qualified: 'Summary!A3', plain: 'A3' };
     ref.current!.deleteSelectedRow();
-    expect(fake.calls.filter((c) => c.method === 'DeleteRows')).toEqual([]);
+    expect(fake.calls.filter((c) => c.method === 'DeleteRows' && (c.address as number[])[0] < 4)).toEqual([]); // Phase 82: the mount-time trims start past each sheet's last row
     expect(window.alert).toHaveBeenCalledWith('Select a row on Sheet 1 first, then try again.');
   });
 

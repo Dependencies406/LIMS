@@ -475,7 +475,7 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
           conversionRules={conversionRules}
           conversionSnapshots={data.conversionSnapshots}
           onCellSelect={setSelectedCell}
-          className="min-h-[400px] h-[500px] w-full"
+          className="w-full"
         />
       </div>
 

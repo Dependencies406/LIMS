@@ -174,7 +174,9 @@ export const CustomerDetailPage: React.FC = () => {
             <div className="mt-2 text-sm text-gray-600 space-y-0.5">
               {customer.address && <div className="whitespace-pre-line">Address: {customer.address}</div>}
               {customer.contact && <div>Contact: {customer.contact}</div>}
-              {customer.phone && <div>Phone: {customer.phone}</div>}
+              {customer.phone && <div>Contact Phone: {customer.phone}</div>}
+              {customer.officePhone && <div>Office Phone: {customer.officePhone}</div>}
+              {customer.taxId && <div>Tax ID: {customer.taxId}</div>}
               {customer.email && <div>Email: {customer.email}</div>}
             </div>
           </div>

@@ -9,7 +9,8 @@ import {
   deleteLogAttachment,
   subscribeToInstrumentLog,
 } from '../services/customerInstrumentLogService';
-import { InstrumentLogForm, type LogFormMessage } from '../components/customers/InstrumentLogForm';
+import type { LogFormMessage } from '../components/customers/InstrumentLogForm';
+import { takeFlash } from '../utils/flashMessage';
 
 /** A time (ISO string) as DD/MM/YYYY in local time. */
 function formatUploadedAt(iso: string): string {
@@ -36,7 +37,6 @@ export const InstrumentLogEntryPage: React.FC = () => {
 
   // undefined = still loading, null = does not exist
   const [entry, setEntry] = useState<LogEntry | null | undefined>(undefined);
-  const [editing, setEditing] = useState(false);
   const [showRevisions, setShowRevisions] = useState(false);
   const [message, setMessage] = useState<LogFormMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -49,6 +49,12 @@ export const InstrumentLogEntryPage: React.FC = () => {
   }, [logId]);
 
   const instrumentLink = `/customers/${encodeURIComponent(customerCode)}/instruments/${encodeURIComponent(serialKey)}`;
+  // Phase 77: editing happens on the work note page, which comes back here with its message.
+  const detailsLink = `${instrumentLink}/logs/${encodeURIComponent(logId)}`;
+  useEffect(() => {
+    const flash = takeFlash(detailsLink);
+    if (flash) setMessage(flash);
+  }, [detailsLink]);
   const backLink = (
     <Link to={instrumentLink} className="text-sm text-primary-600 hover:underline">
       ← Back to instrument
@@ -124,20 +130,6 @@ export const InstrumentLogEntryPage: React.FC = () => {
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {backLink}
 
-        {editing ? (
-          <div className="mt-3">
-            <InstrumentLogForm
-              entry={entry}
-              instrument={null}
-              performedBy={entry.performedBy}
-              onCancel={() => setEditing(false)}
-              onDone={({ message: done }) => {
-                setEditing(false);
-                setMessage(done);
-              }}
-            />
-          </div>
-        ) : (
           <div className="card p-6 mt-3">
             <div className="flex flex-col sm:flex-row justify-between gap-4">
               <div>
@@ -152,7 +144,12 @@ export const InstrumentLogEntryPage: React.FC = () => {
                 </h1>
               </div>
               <div className="flex flex-wrap items-start gap-2">
-                <button type="button" className="btn btn-secondary" disabled={deleting} onClick={() => setEditing(true)}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={deleting}
+                  onClick={() => navigate(`${detailsLink}/edit`)}
+                >
                   Edit
                 </button>
                 {isAdmin && (
@@ -247,7 +244,6 @@ export const InstrumentLogEntryPage: React.FC = () => {
               </div>
             )}
           </div>
-        )}
 
         {message && (
           <p className={`mt-3 text-sm ${message.kind === 'error' ? 'text-red-600' : 'text-green-700'}`}>{message.text}</p>

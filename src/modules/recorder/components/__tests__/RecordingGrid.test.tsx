@@ -90,6 +90,8 @@ function createFakeSheet(): FakeSheet {
     }),
     GetSelection: vi.fn(() => selectionLabel),
     DeleteRows: vi.fn(),
+    DeleteColumns: vi.fn(),
+    SerializeDocument: vi.fn(() => ({ sheet_data: [{ rows: 30, columns: 20 }, { rows: 30, columns: 20 }] })),
     GetSheetID: vi.fn(() => nextFakeSheetId++),
     AddSheet: vi.fn(() => nextFakeSheetId++),
     ActivateSheet: vi.fn(),
@@ -468,7 +470,7 @@ describe('RecordingGrid — Phase 21 Task 3: delete the selected row', () => {
       ref.current!.deleteSelectedRow();
     });
 
-    expect(sheet.DeleteRows).not.toHaveBeenCalled();
+    expect(sheet.DeleteRows.mock.calls.filter(([start]) => start < 4)).toEqual([]); // Phase 82: the mount-time trim starts past the last row (FIRST_DATA_ROW + 2)
     expect(onRowsChange).not.toHaveBeenCalled();
 
     confirmSpy.mockRestore();
@@ -486,7 +488,7 @@ describe('RecordingGrid — Phase 21 Task 3: delete the selected row', () => {
       ref.current!.deleteSelectedRow();
     });
 
-    expect(sheet.DeleteRows).not.toHaveBeenCalled();
+    expect(sheet.DeleteRows.mock.calls.filter(([start]) => start < 4)).toEqual([]); // Phase 82: the mount-time trim starts past the last row (FIRST_DATA_ROW + 2)
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(alertSpy).toHaveBeenCalled();
 
@@ -503,7 +505,7 @@ describe('RecordingGrid — Phase 21 Task 3: delete the selected row', () => {
       ref.current!.deleteSelectedRow();
     });
 
-    expect(sheet.DeleteRows).not.toHaveBeenCalled();
+    expect(sheet.DeleteRows.mock.calls.filter(([start]) => start < 4)).toEqual([]); // Phase 82: the mount-time trim starts past the last row (FIRST_DATA_ROW + 2)
     expect(onRowsChange).not.toHaveBeenCalled();
   });
 
@@ -521,7 +523,7 @@ describe('RecordingGrid — Phase 21 Task 3: delete the selected row', () => {
       ref.current!.deleteSelectedRow();
     });
 
-    expect(sheet.DeleteRows).not.toHaveBeenCalled();
+    expect(sheet.DeleteRows.mock.calls.filter(([start]) => start < 3)).toEqual([]); // Phase 82: the mount-time trim starts past the last row (FIRST_DATA_ROW + 1)
     expect(alertSpy).toHaveBeenCalled();
 
     alertSpy.mockRestore();

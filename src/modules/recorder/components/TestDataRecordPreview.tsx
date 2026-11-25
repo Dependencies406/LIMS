@@ -784,7 +784,7 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
               columnUnits={columnUnits}
               conversionRules={conversionRules}
               onCellSelect={setSelectedCell}
-              className="min-h-[400px] h-[500px] w-full"
+              className="w-full"
             />
           </div>
 

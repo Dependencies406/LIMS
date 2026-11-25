@@ -230,15 +230,19 @@ Recorder Template Version. Carries a `source` (`hand-calculation`,
 `legacy-workbook`, `published-example`, `pt-ilc`) and its own declared numeric
 tolerance. The software equivalent of a reference standard.
 
-**Validation Dossier**
+**Template Validation Record**
 The retained evidence that one Recorder Template Version was validated: its
 reference cases, the traces produced, the comparison outcome, any deviations, and
 the signature. One per version, immutable once signed, stored at
 `recorderTemplateValidations/${templateId}_v${version}` and rendered to PDF.
-*Never edited.* A correction produces a new dossier that supersedes the old one.
+A correction of a signed validation record is a new validation record at
+`recorderTemplateValidations/${templateId}_v${version}_c${n}` (n = 2, 3, ...), and
+each validation record keeps its traces, one document per case per direction, in its `traces`
+subcollection.
+*Never edited.* A correction produces a new validation record that supersedes the old one.
 
-**Superseded Dossier**
-A dossier whose template has been republished past the version it validated. Marked
+**Superseded Template Validation Record**
+A validation record whose template has been republished past the version it validated. Marked
 automatically, displayed as a **revalidation due** badge on the template. Blocks
 nothing (ADR-018 D7/D8).
 
@@ -252,7 +256,7 @@ as documented evidence of the change.
 Tier 1 evidence: the retained result of the automated test suite for one deployed
 commit — commit SHA, date, suite counts, tool versions, hosting release. Covers the
 interpreter, formatting rules, unit conversion, PDF renderer and Firestore rules,
-so that per-template dossiers need not re-prove them.
+so that per-template validation records need not re-prove them.
 
 **Reported Value**
 Any value that appears on the generated certificate. Compared as an **exact

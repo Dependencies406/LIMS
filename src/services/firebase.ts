@@ -4,6 +4,7 @@ import {
   getAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithCustomToken,
   signOut as firebaseSignOut,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail
@@ -67,6 +68,7 @@ export const functions = getFunctions(firebaseApp, 'asia-southeast1');
 export {
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithCustomToken,
   firebaseSignOut as signOut,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,

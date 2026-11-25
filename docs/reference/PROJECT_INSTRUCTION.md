@@ -82,19 +82,41 @@ Read first:
 ## MANDATORY PRE-WORK (CLAUDE.md RULE 3/4/8)
 
     git branch
+    git rev-parse --short HEAD
     git worktree list
     git status
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
       Select-Object ProcessId, CommandLine | Format-List
 
 Report each FULL path. Confirm nothing runs from LIMS-New-Backup (nested INSIDE
-the project). Expected branch: <branch>
+the project). Expected branch: <branch> at <HEAD from the previous RESULT>
+
+## BASELINE — run only if the code changed since the previous phase
+Previous RESULT: docs/PHASE_<prev>_RESULT.md — final <files> files / <tests> tests,
+0 failed, tsc exit 0.
+
+    $since = (Get-Item docs\PHASE_<prev>_RESULT.md).LastWriteTime
+    git ls-files -m -o --exclude-standard -- . ":(exclude)docs" |
+      Where-Object { (Test-Path $_) -and ((Get-Item $_).LastWriteTime -gt $since) }
+
+If HEAD equals the expected value AND that list is empty: do NOT run the suite now.
+The baseline is the previous RESULT's final counts; say so in the RESULT and show
+the empty list. Otherwise: report the list, then run npx vitest run and
+npx tsc --noEmit once and record those counts as the baseline.
 
 ## Task 1 — <the gate, when there is one>
 ## Task 2..n — <the work>
-## Task n+1 — Report
+## Task n+1 — Final checks
+    npx vitest run      (whole suite — always)
+    npx tsc --noEmit    (always)
+    npm run build       (<required | not required> — <one-line reason>)
+Read only each run's summary: test files / tests / failed, and the exit code.
+If anything fails, list the failing files, run each alone once, and report both
+results. Do not change them.
+## Task n+2 — Report
 Write docs/PHASE_<N>_RESULT.md containing: <the exact list of what must be in it,
-including test counts before and after>
+including: pre-work output with HEAD; the baseline (run, or carried from the
+previous RESULT with the empty change list); final counts; whether build ran>
 
 ## Constraints
   - Touch ONLY the files named above. Anything else, stop and ask.
@@ -123,6 +145,31 @@ you harder, because your error becomes its instruction.
 Always keep the self-falsification clause in Constraints. Phases 31A and 32 each
 disproved something in their own prompt; assume yours is wrong somewhere too.
 
+### Checks — what runs when (owner decision, 2026-11-16)
+
+  - PRE-WORK: every phase, no exceptions. It is cheap and it guards against the
+    incidents listed in CLAUDE.md.
+  - BASELINE: conditional, as in the template. Fill <prev>, HEAD and the counts
+    from the previous RESULT by reading it, never from memory. Require the
+    baseline anyway when the previous phase did not close cleanly (no RESULT, a
+    final failure, or a correction still open).
+    Why it may be skipped: the baseline only tells whether a failure existed before
+    the phase started. The final run is the safety net, and it is never skipped.
+  - FINAL vitest + tsc: every phase that adds or changes any file outside docs/.
+  - BUILD (npm run build = vite build, package.json:7): required when the phase
+    edits an existing source file, makes existing code import a new file, changes
+    configuration (vite.config.ts, tsconfig*, package.json, tailwind/postcss), or
+    is followed by a deploy. Not required when the phase only adds new files that
+    nothing in the app imports yet, or only tests. State the decision and the reason
+    in the prompt. When unsure, require it.
+  - SUMMARY-ONLY OUTPUT: npx vitest run --reporter=dot (vitest ^3.2.4,
+    package.json:59) prints dots instead of one line per test file.
+    UNVERIFIED on the owner's PC: the first phase that uses it must confirm the
+    summary and the failing-file names are still printed, and record the working
+    form in its RESULT. Then update this line.
+  - The BASELINE change-list command is also UNVERIFIED until its first run; that
+    phase records whether it worked as written.
+
 ### Token efficiency — a hard requirement, not a preference
 
   - Name exact files, and line anchors where you have them. Never write
@@ -134,6 +181,8 @@ disproved something in their own prompt; assume yours is wrong somewhere too.
     to re-derive what this one learned.
   - Prefer one precise prompt over a broad one that will need three corrections.
   - Say what NOT to do; unstated scope is where tokens and damage both come from.
+  - Run the full suite once per phase where possible (see Checks), and read test
+    runs as summaries, not line by line.
 
 ### Model and effort
 
@@ -154,6 +203,9 @@ Check, in this order:
      If Claude Code skipped it, the phase is not verified. Say so.
   2. ACCEPTANCE — does the evidence meet the "Done when" line, exactly as written?
   3. EVIDENCE — test counts before and after, command output, file:line references.
+     A carried baseline is valid only when HEAD matched and the empty change list
+     is shown. If build did not run, check that the prompt's reason still holds
+     (no existing source file was edited).
   4. SCOPE — were any files touched that the prompt did not name?
   5. TESTS — was any existing test modified, weakened, or skipped? Was an exclusion
      widened to make a gate pass? Either is a failure regardless of green output.

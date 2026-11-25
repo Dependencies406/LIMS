@@ -63,7 +63,17 @@ export const CustomerCardView: React.FC<CustomerCardViewProps> = ({
             )}
             {customer.phone && (
               <p className="text-sm text-gray-600">
-                <span className="font-medium">Phone:</span> {customer.phone}
+                <span className="font-medium">Contact Phone:</span> {customer.phone}
+              </p>
+            )}
+            {customer.officePhone && (
+              <p className="text-sm text-gray-600">
+                <span className="font-medium">Office Phone:</span> {customer.officePhone}
+              </p>
+            )}
+            {customer.taxId && (
+              <p className="text-sm text-gray-600">
+                <span className="font-medium">Tax ID:</span> {customer.taxId}
               </p>
             )}
             {customer.address && (

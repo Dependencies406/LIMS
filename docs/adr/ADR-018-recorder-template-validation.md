@@ -54,9 +54,9 @@ suite, executed in CI and retained as a **Platform Validation Report** tied to t
 deployed commit.
 
 **Tier 2 — Template Validation.** Each published `RecorderTemplateVersion` gets its
-own **Validation Dossier**, which *relies on* Tier 1 and does not re-prove it.
+own **Template Validation Record**, which *relies on* Tier 1 and does not re-prove it.
 
-Rationale: Tier 2 evidence is only as good as Tier 1. A dossier that says "the app
+Rationale: Tier 2 evidence is only as good as Tier 1. A validation record that says "the app
 computed 200.14 N" is worthless if nobody has shown the interpreter evaluates
 arithmetic correctly. Splitting them also puts each cost where it belongs — Tier 1
 is paid once per release by a machine, Tier 2 once per template version by a person.
@@ -128,7 +128,7 @@ formatting/truncation error are different failures with different consequences, 
 under 7.8 the printed form is itself a requirement.
 
 The tolerance is declared **per reference case**, not globally, and stored in the
-dossier. A case that passes only under a loose tolerance says so in writing.
+validation record. A case that passes only under a loose tolerance says so in writing.
 
 ### D6 — Reference cases come from hand calculation and legacy workbooks
 
@@ -140,7 +140,7 @@ it came from in a `source` field (`hand-calculation` | `legacy-workbook` |
 only that the application reproduces that workbook. Decisions D1–D6 of Stage D
 deliberately replicated known workbook behaviours (force polynomial third term
 applied linearly rather than cubed; `u_res` wired to `f0` rather than the
-resolution; `u_std` combined without √3; `b` as max−min of q1..q3). A dossier built
+resolution; `u_std` combined without √3; `b` as max−min of q1..q3). A validation record built
 solely on workbook cases carries those behaviours forward as validated.
 
 Reconciling those behaviours against GUM / ISO 7500-1 is **explicitly out of scope
@@ -151,7 +151,7 @@ this analysis.
 ### D7 — Documentation only. No enforcement gate at the template tier
 
 Owner decision, 2026-08-25. A template version may be used to record real jobs
-whether or not a Validation Dossier exists. The dossier gates nothing.
+whether or not a Template Validation Record exists. The validation record gates nothing.
 
 Note the deliberate asymmetry with Tier 1, where the CI test step **does** block
 deployment (D9). Code is gated by machine; templates are gated by procedure.
@@ -162,11 +162,11 @@ notice. This is a knowingly accepted risk, not an omission.
 
 ### D8 — Staleness is detected, never blocked
 
-A dossier is pinned to `(templateId, version)`. When a template is republished past
-its validated version, the dossier is marked **Superseded** and the template shows a
+A validation record is pinned to `(templateId, version)`. When a template is republished past
+its validated version, the validation record is marked **Superseded** and the template shows a
 **revalidation due** badge. Nothing is blocked. Recording continues.
 
-Rationale: without this, a signed dossier keeps asserting "validated" while pointing
+Rationale: without this, a signed validation record keeps asserting "validated" while pointing
 at a version that no longer exists — evidence that has become false. A false record
 of validation is a worse position than a missing one. Detection is the cheapest
 control that prevents it and does not reintroduce the gate D7 rejected.
@@ -190,9 +190,9 @@ validated one and classifies the change:
 
 | Class | Examples | Consequence |
 |---|---|---|
-| **Cosmetic** | Label text, column width, decimals, section title, description | Dossier marked Superseded, badge shown, revalidation *not* recommended |
+| **Cosmetic** | Label text, column width, decimals, section title, description | Validation record marked Superseded, badge shown, revalidation *not* recommended |
 | **Structural** | Column added or removed, row count, round count, choice list changed | Revalidation recommended; existing reference cases may no longer bind |
-| **Computational** | Formula expression, custom function, summary field, unit rule, conversion binding, report block value binding | Revalidation **required**; the dossier's numeric conclusions no longer apply |
+| **Computational** | Formula expression, custom function, summary field, unit rule, conversion binding, report block value binding | Revalidation **required**; the validation record's numeric conclusions no longer apply |
 
 The classification and the diff that produced it are stored on the superseding
 version and displayed with the badge. They are themselves documented evidence of a
@@ -201,12 +201,49 @@ change, which is part of what 7.11.2 asks for.
 ### D11 — Evidence lives in Firestore and as a rendered PDF
 
 New immutable collection `recorderTemplateValidations`, document id
-`${templateId}_v${version}`, one dossier per validated version. A rendered PDF is
+`${templateId}_v${version}`, one validation record per validated version. A rendered PDF is
 produced for the auditor's file. Retention follows 8.4 alongside records.
 
 Immutability, consistent with ADR-005's treatment of committed records: a signed
-dossier is never edited. A correction produces a new dossier that supersedes it and
+validation record is never edited. A correction produces a new validation record that supersedes it and
 links back.
+
+**Amended 2026-11-11 (Phase 79A, owner rulings R11, R15, R16).** The first validation record
+of a version keeps the id `${templateId}_v${version}` (correctionNo 1). A correction
+of a signed validation record is a new validation record `${templateId}_v${version}_c${n}`, n = 2, 3, ...
+(one more than the highest correctionNo among the validation records of that version), whose
+`supersedes` names the signed validation record it corrects; the signed validation record is not
+touched. A validation record is first saved as a draft, without a signature: an admin may
+rebuild it, set its deviations, delete it or sign it. Once signed it is never
+changed or deleted. The validation record keeps a copy of the snapshot it validated
+(`snapshotJson`), because a version document is not permanent:
+`resetTemplateVersion` deletes every version of the template, and the next publish
+re-creates `_v1` from whatever the template then holds. The Calculation Trace of
+each case is stored one line per formula (D3): every row cell and summary field
+keeps its own node, and a formula inside it that reads another formula column or a
+summary field keeps that value and the name of the entry that holds its line, not a
+second copy of its working. It is stored one document per case per direction, in
+the validation record's `traces` subcollection, because the fully expanded trace of Reference
+Case no. 1 is about 9.2 MB (about 9.4 MB with the display names and values the
+record screen adds) and a Firestore document holds at most 1 MiB; cut to one line
+per formula, each of its two directions is about 0.52 MB. A write that would make
+any validation record document larger than 900,000 bytes (the UTF-8 bytes of its JSON) is
+refused and writes nothing. Implemented in `src/services/validationDossierService.ts`
+and `firestore.rules`.
+
+**Amended 2026-11-12 (owner rulings R28, R30).** The Validation Dossier is now called
+the Template Validation Record on screen and in the QMS documents. Code names, the
+Firestore collection, document ids and stored data keep the word 'dossier'.
+
+**Amended 2026-11-12 (Phase 79D, owner rulings R35-R38).** Only the newest signed
+validation record of a version is corrected, and only one correction draft of a version
+is open at a time, so the history is one line (`_v2` -> `_v2_c2` -> `_v2_c3`). A
+correction carries a written reason (`correctionReason`), which may be changed while it
+is a draft and is frozen with it when it is signed, and it starts with the corrected
+record's deviations. A template with a signed validation record is never reset
+(`resetTemplateVersion` refuses it): a change is a new published version. Implemented in
+`src/services/validationDossierService.ts` and `src/services/recorderTemplateService.ts`;
+`firestore.rules` is unchanged.
 
 ### D12 — Authorization: single admin, no separation of duties
 
@@ -225,7 +262,7 @@ Left open deliberately — see "Open questions".
 ### D13 — Existing force / ISO 7500-1 template is grandfathered
 
 Owner decision, 2026-08-25. Records already committed under the current force
-template version stand. The dossier requirement applies from the next published
+template version stand. The validation record requirement applies from the next published
 version onward.
 
 **Recorded consequence:** live records currently exist with no validation evidence
@@ -250,7 +287,7 @@ Negative and accepted:
   or it documents something the system does not do. This constrains the interpreter:
   evaluation must be instrumentable, not re-implemented for tracing. This is the
   single largest technical risk in the design.
-- Storage: dossiers embed reference cases and their expected values.
+- Storage: validation records embed reference cases and their expected values.
 - D7 and D12 together mean the software provides evidence but enforces nothing at
   the template tier. Compliance rests on procedure.
 - D13 leaves a retrospective gap that does not close by itself.
@@ -269,14 +306,14 @@ Negative and accepted:
    laboratory to ensure they meet applicable requirements. Not addressed here;
    likely a QMS document rather than software.
 5. **Trace retention on records.** D2 produces the trace on demand and for the
-   dossier. Whether a committed record should *store* its trace permanently (fuller
+   validation record. Whether a committed record should *store* its trace permanently (fuller
    7.5 traceability, significant storage growth) is deferred.
 
 ## Revisit when
 
 - A second competent person is available → reopen D12.
 - An assessment raises the absence of a gate → reopen D7.
-- Storage cost of dossiers becomes material → reconsider embedding reference cases
+- Storage cost of validation records becomes material → reconsider embedding reference cases
   versus referencing them.
 - Export/import or offline sync is implicated in a real data-integrity incident →
   reopen D4's exclusions.

@@ -5,8 +5,9 @@
  * as the recording surface for a CalibrationRecord's rows, laid out per
  * `recordingGridDocument.ts`. Built against TREB's PUBLIC API only
  * (CreateSpreadsheet/SetRange/GetRange/ApplyStyle/Subscribe/
- * SetColumnWidth/Freeze/Resize/Batch/SetValidation) — no reaching into TREB
- * internals the way `SpreadsheetGrid.tsx` does.
+ * SetColumnWidth/Freeze/Resize/Batch/SetValidation/DeleteRows/DeleteColumns/
+ * SerializeDocument, the active_sheet / scale getters) — no reaching into TREB internals the way
+ * `SpreadsheetGrid.tsx` does.
  *
  * Contract with the parent (deliberately simple — remount on identity change
  * rather than diff/patch):
@@ -78,8 +79,9 @@
  * in the cell, because that text simply fails the reverse lookup.
  */
 
-import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { TREB } from '@trebco/treb';
+import { GridKeyMonitor } from './GridKeyMonitor';
 import type { EmbeddedSpreadsheet, EmbeddedSheetEvent, CellValue, CellStyle, IArea } from '@trebco/treb';
 import {
   buildGridLayout,
@@ -310,6 +312,163 @@ const HEADER_FILL = { text: '#f3f4f6' };
  * `GetSheetID(0)` — so the name is display only.
  */
 const MAIN_SHEET_NAME = 'Data Record';
+
+/*
+ * Phase 82 (owner rulings M1-M4): the grid holds ONLY the record's rows and
+ * the template's columns, the Summary tab only one row per summary field and
+ * two columns, and the box is as tall as its rows, up to 500 px. TREB facts
+ * used (TREB 38.6.2 source in node_modules/@trebco/treb; docs/PHASE_82_RESULT.md §2b):
+ * - A new sheet is 30 x 20 (treb-data-model sheet.ts:323 `Sheet.Blank`,
+ *   treb-grid grid_base.ts:2090), and `expand` defaults to true
+ *   (treb-embed options.ts:390): a cursor moved past the edge grows the sheet
+ *   (grid.ts:6471-6475 `EnsureAddress`). With `expand: false` an arrow / Enter /
+ *   Tab move is clamped to the last row / column (grid.ts:6747-6756).
+ * - SetRange past the last row / column still grows the sheet, expand or not
+ *   (grid_base.ts:1647-1660 -> cells.ts:340-350 `EnsureCell`, row + 1), and
+ *   queues a layout update (grid.ts:8362-8364). So a record larger than 30 x 20
+ *   is still seeded whole, and addRow's first SetRange adds exactly one row.
+ * - DeleteRows / DeleteColumns name no sheet (embedded-spreadsheet.ts:3410,
+ *   :3430; grid_base.ts:461-467, :558-563) and act on the ACTIVE sheet
+ *   (grid_base.ts:2135-2139), lowering its count (cells.ts:249-258); the
+ *   layout is rebuilt only for the active sheet (grid.ts:7905-7945, :8027-8029).
+ *   So each sheet is trimmed while it is the active one.
+ * - A sheet's size: `SerializeDocument({ shrink: false }).sheet_data[i].rows / .columns`,
+ *   in sheet order (sheet.ts:2759-2762, :2843-2844; embedded-spreadsheet.ts:5382). shrink
+ *   defaults to true (embedded-spreadsheet.ts:4404-4408), which reports only the used area
+ *   padded, so the explicit false is required to get the real size. Sheet 1 is
+ *   index 0; AddSheet appends (grid_base.ts:2092-2097), so Summary is index 1.
+ * - Never 0 rows: TREB draws 100 rows for an empty sheet (base_layout.ts:2291).
+ * - Undo: snapshots are taken in microtasks (embedded-spreadsheet.ts:6415-6458),
+ *   i.e. after the whole synchronous mount, so no snapshot holds the untrimmed
+ *   grid. There is no public way to clear the undo stack (`FlushUndo` is protected).
+ * Correction 2 — the box (docs/PHASE_82_RESULT.md F2):
+ * - TREB PADS: when the `.treb-grid` node (the layout's container, grid.ts:1663-1664,
+ *   :1697) is wider / taller than the active sheet's columns / rows plus its header,
+ *   UpdateTiles adds columns / rows to fill it (base_layout.ts:2316-2334), and drawing
+ *   them creates the cells, which grows the sheet again (tile_renderer.ts:692 CellData
+ *   -> sheet.ts:1514 EnsureCell -> cells.ts:345, :350). So a trim only lasts while the
+ *   box is never larger than the sheet when TREB lays out.
+ * - When TREB lays out: DeleteRows, ActivateSheet / AddSheet / a click on a tab, and
+ *   Resize() inside the call (grid.ts:7939-7945, :2928-2945, :1462-1466); DeleteColumns
+ *   and SetRange in the next microtask (grid.ts:8027-8029, :3381-3386, :8349-8364).
+ *   Events reach Subscribe a microtask later still (treb-utils event_source.ts:93).
+ * - The sizing rule: box = chrome + header + the sheet's own row heights / column
+ *   widths, from `SerializeDocument({ shrink: false })` (default_row_height,
+ *   row_height, default_column_width, column_width: sheet.ts:2857-2861), each
+ *   rounded x `scale` as TREB does (base_layout.ts:401-407). chrome = container
+ *   size - `.treb-grid` client size (tab bar, scrollbars). header = the 1 x 1 px
+ *   TREB keeps with headers off (grid_base.ts:4355; Sheet 1) or 60 x 25 (a new
+ *   sheet's defaults, sheet.ts:56/:214; Summary), read from the grid template TREB
+ *   writes on `.treb-grid` (grid_layout.ts:150-151). Height capped at 500 px; width
+ *   capped by the parent (max-width: 100%). Then TREB's own test is re-run on the
+ *   real client size and any excess taken off.
+ * - The box is set BEFORE TREB lays out: before each mount trim, after addRow's
+ *   writes, before deleteSelectedRow's DeleteRows. A tab switch lays out before any
+ *   event arrives (it sends `selection` with reason 'sheet-change', grid.ts:7005-7009,
+ *   embedded-spreadsheet.ts:6591-6596), so then the box is fitted and the sheet
+ *   trimmed AGAIN. 'view-change' is a zoom (embedded-spreadsheet.ts:1033-1035), same.
+ */
+const GRID_MAX_HEIGHT_PX = 500;
+const SUMMARY_COLUMN_COUNT = 2;
+
+interface SheetSize { rows: number; columns: number }
+
+/** The size fields of one serialized sheet (dist/treb.d.ts SerializedSheet). */
+interface SerializedSheetSizes {
+  id?: number;
+  rows?: number;
+  columns?: number;
+  default_row_height?: number;
+  default_column_width?: number;
+  row_height?: Record<number, number>;
+  column_width?: Record<number, number>;
+}
+
+/** Phase 82: every sheet's serialized entry at its REAL size, in sheet order (see the block above). */
+function serializedSheets(sheet: EmbeddedSpreadsheet): Array<SerializedSheetSizes | undefined> {
+  const data = sheet.SerializeDocument({ shrink: false }).sheet_data;
+  const list = Array.isArray(data) ? data : data ? [data] : [];
+  return list as Array<SerializedSheetSizes | undefined>;
+}
+
+function sizeOf(s: SerializedSheetSizes | undefined): SheetSize | undefined {
+  return s && typeof s.rows === 'number' && typeof s.columns === 'number' ? { rows: s.rows, columns: s.columns } : undefined;
+}
+
+/** Phase 82 correction 2: the active sheet's id (`active_sheet` is its name, quoted when it has a space). */
+function activeSheetId(sheet: EmbeddedSpreadsheet): number | undefined {
+  const name = (sheet as { active_sheet?: unknown }).active_sheet;
+  if (typeof name !== 'string' || !name) return undefined;
+  return sheet.GetSheetID(name.replace(/^'(.*)'$/, '$1').replace(/''/g, "'"));
+}
+
+/**
+ * Phase 82 correction 2: the px TREB lays out for rows [0, rows) and columns
+ * [0, columns) of one sheet — each rounded x scale, as base_layout.ts:401-407.
+ * `skipRow`: a row about to be deleted; the rows after it move up.
+ */
+function sheetExtent(data: SerializedSheetSizes, target: SheetSize, scale: number, skipRow?: number): { width: number; height: number } {
+  const rowHeight = data.default_row_height ?? 25; // sheet.ts:125
+  const columnWidth = data.default_column_width ?? 100; // sheet.ts:122
+  let height = 0;
+  const rowCount = skipRow === undefined ? target.rows : target.rows + 1;
+  for (let row = 0; row < rowCount; row++) {
+    if (row !== skipRow) height += Math.round((data.row_height?.[row] ?? rowHeight) * scale);
+  }
+  let width = 0;
+  for (let column = 0; column < target.columns; column++) {
+    width += Math.round((data.column_width?.[column] ?? columnWidth) * scale);
+  }
+  return { width, height };
+}
+
+/** The first track of a `${n}px auto` grid template TREB writes on `.treb-grid` (grid_layout.ts:150-151). */
+function headerTrack(template: string): number {
+  const px = parseFloat(template);
+  return Number.isFinite(px) && px > 0 ? px : 0;
+}
+
+/**
+ * Phase 82 correction 2: size the box so the `.treb-grid` node is exactly as
+ * large as `extent` plus TREB's header — never larger, so TREB adds no rows or
+ * columns (see the block above). Does nothing when TREB's node is not there.
+ */
+function fitBoxToExtent(container: HTMLElement, extent: { width: number; height: number }): void {
+  const grid = container.querySelector<HTMLElement>('.treb-grid');
+  if (!grid) return;
+  const needWidth = extent.width + headerTrack(grid.style.gridTemplateColumns);
+  const needHeight = extent.height + headerTrack(grid.style.gridTemplateRows);
+  // Width first: the tab bar inside the box can change height with its width.
+  container.style.maxWidth = '100%';
+  const chromeWidth = container.offsetWidth - grid.clientWidth;
+  container.style.width = `${Math.max(0, Math.floor(chromeWidth + needWidth))}px`;
+  const chromeHeight = container.offsetHeight - grid.clientHeight;
+  container.style.height = `${Math.max(0, Math.min(GRID_MAX_HEIGHT_PX, Math.floor(chromeHeight + needHeight)))}px`;
+  // TREB's own test, on the client sizes it reads (base_layout.ts:2316, :2328): take off any excess rounding left.
+  const overWidth = grid.clientWidth - needWidth;
+  if (overWidth > 0) container.style.width = `${Math.max(0, Math.floor(parseFloat(container.style.width) - overWidth))}px`;
+  const overHeight = grid.clientHeight - needHeight;
+  if (overHeight > 0) container.style.height = `${Math.max(0, Math.floor(parseFloat(container.style.height) - overHeight))}px`;
+}
+
+/** Phase 82 correction 2: fit the box to the ACTIVE sheet's `data` cut to `target` (optionally without `skipRow`). */
+function fitBoxToSheet(container: HTMLElement, sheet: EmbeddedSpreadsheet, data: SerializedSheetSizes | undefined, target: SheetSize, skipRow?: number): void {
+  if (!data) return;
+  const scale = (sheet as { scale?: unknown }).scale;
+  fitBoxToExtent(container, sheetExtent(data, target, typeof scale === 'number' && scale > 0 ? scale : 1, skipRow));
+}
+
+/**
+ * Phase 82: cut the ACTIVE sheet down to `rows` x `columns` (never below 1 x 1).
+ * Nothing is deleted from a sheet that is already that size or smaller.
+ */
+function trimActiveSheet(sheet: EmbeddedSpreadsheet, size: SheetSize | undefined, rows: number, columns: number): void {
+  if (!size) return;
+  const targetRows = Math.max(1, rows);
+  const targetColumns = Math.max(1, columns);
+  if (size.rows > targetRows) sheet.DeleteRows(targetRows, size.rows - targetRows);
+  if (size.columns > targetColumns) sheet.DeleteColumns(targetColumns, size.columns - targetColumns);
+}
 
 function toRangeArea(area: IArea): IArea {
   return { start: { row: area.start.row, column: area.start.column }, end: { row: area.end.row, column: area.end.column } };
@@ -712,6 +871,10 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
   ({ template, rows, isReadOnly = false, onRowsChange, standardOptions = [], standardLabels, columnUnits, conversionRules, conversionSnapshots, onCellSelect, className }, ref) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const sheetRef = useRef<EmbeddedSpreadsheet | null>(null);
+    // Phase 83A (temporary, removed in 83B): key monitor only with `keylog=1` in the URL, read once at mount.
+    const [showMonitor] = useState(
+      () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('keylog') === '1',
+    );
     const layoutRef = useRef<GridLayout>(buildGridLayout(template));
     // Phase 21 Task 2: `defaultRowCount` is no longer a display-time floor —
     // it only bounds a NEW draft's starting seed (calibrationRecordService's
@@ -775,6 +938,42 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
     const isProgrammaticWriteRef = useRef(false);
     const lastEmittedRowsRef = useRef<RecordRow[] | null>(null);
 
+    /**
+     * Phase 82 correction 2: the size each sheet is cut to and its box fitted
+     * to — Summary: one row per summary field x 2 columns; Sheet 1: the header
+     * rows + the record's rows x the template's columns. Never below 1 x 1.
+     */
+    function targetSizeFor(isSummary: boolean): SheetSize {
+      return isSummary
+        ? { rows: Math.max(1, template.summaryFields.length), columns: SUMMARY_COLUMN_COUNT }
+        : { rows: Math.max(1, FIRST_DATA_ROW + rowCountRef.current), columns: Math.max(1, layoutRef.current.columns.length) };
+    }
+
+    /**
+     * Phase 82 correction 2 (M3): fit the box to the ACTIVE sheet at its target
+     * size; with `trim`, then cut that sheet back to it. `trim` is for a tab
+     * switch / zoom, where TREB has already laid the sheet out in the old box
+     * and may have created cells past its end (see the block at the top).
+     */
+    function refitActiveSheet(trim: boolean) {
+      const sheet = sheetRef.current;
+      const container = containerRef.current;
+      if (!sheet || !container) return;
+      const id = activeSheetId(sheet);
+      if (id === undefined) return;
+      const data = serializedSheets(sheet).find((s) => s?.id === id);
+      if (!data) return;
+      const target = targetSizeFor(summarySheetIdRef.current !== null && id === summarySheetIdRef.current);
+      fitBoxToSheet(container, sheet, data, target);
+      if (!trim) return;
+      isProgrammaticWriteRef.current = true;
+      try {
+        trimActiveSheet(sheet, sizeOf(data), target.rows, target.columns);
+      } finally {
+        isProgrammaticWriteRef.current = false;
+      }
+    }
+
     useEffect(() => {
       const container = containerRef.current;
       if (!container) return;
@@ -790,8 +989,14 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       // all — only turned on when there's something to show there, so a
       // template with no summary fields keeps the exact prior appearance.
       const hasSummaryFields = template.summaryFields.length > 0;
+      // Phase 82: TREB first lays out at today's full height (the new sheets
+      // are 30 rows, taller than this); the box is fitted before each trim.
+      container.style.height = `${GRID_MAX_HEIGHT_PX}px`;
       const sheet: EmbeddedSpreadsheet = TREB.CreateSpreadsheet({
         container,
+        // Phase 82 (M1/M2): the sheet never grows when the cursor moves past
+        // its last row or column — see the TREB facts block at the top.
+        expand: false,
         toolbar: false,
         formula_bar: false,
         headers: false,
@@ -870,11 +1075,30 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
             end: { row: template.summaryFields.length - 1, column: 1, sheet_id: summarySheetId },
           });
         }, true);
+      }
+
+      // Phase 82: cut each sheet to its own rows and columns, while it is the
+      // ACTIVE sheet (DeleteRows/DeleteColumns name no sheet). Before Subscribe,
+      // like every other mount-time write. Correction 2: the box is fitted to
+      // the sheet's target size BEFORE its trim — DeleteRows lays out inside the
+      // call, and a box larger than the sheet would be padded with new rows.
+      if (hasSummaryFields) {
+        // Summary is still active here (AddSheet made it so).
+        const summaryData = serializedSheets(sheet)[1];
+        const summaryTarget = targetSizeFor(true);
+        fitBoxToSheet(container, sheet, summaryData, summaryTarget);
+        trimActiveSheet(sheet, sizeOf(summaryData), summaryTarget.rows, summaryTarget.columns);
         // Phase 49K correction: AddSheet also makes the new sheet the active
         // one, so the technician would land on Summary and every write that
         // names no sheet would go there. Back to Sheet 1, which is still index 0.
+        // (The Summary-sized box is smaller than the untrimmed Sheet 1, >= 30 rows.)
         sheet.ActivateSheet(0);
       }
+      // Read after ActivateSheet(0): its layout ran in the box as it was then.
+      const mainData = serializedSheets(sheet)[0];
+      const mainTarget = targetSizeFor(false);
+      fitBoxToSheet(container, sheet, mainData, mainTarget);
+      trimActiveSheet(sheet, sizeOf(mainData), mainTarget.rows, mainTarget.columns);
 
       // Phase 58A: let the tablet keyboard appear (see setEditorInputMode's
       // comment). A read-only grid keeps TREB's 'none'.
@@ -897,7 +1121,14 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       // The document-change branch below keeps its exact prior isReadOnly
       // gate; nothing about the write-path behavior changes.
       const token: number = sheet.Subscribe((event: EmbeddedSheetEvent) => {
+        // Phase 82 correction 2: a tab switch (or a zoom) has already laid the
+        // new sheet out in the old box — fit the box to it and trim it again.
+        if (event.type === 'view-change') {
+          refitActiveSheet(true);
+          return;
+        }
         if (event.type === 'selection') {
+          if (event.reason === 'sheet-change') refitActiveSheet(true);
           onCellSelectRef.current?.(resolveSelectedTraceableCell(sheet, layoutRef.current, template, summarySheetIdRef.current));
           if (!isReadOnly) {
             setEditorInputMode(container, editorInputModeForSelection(sheet, layoutRef.current, summarySheetIdRef.current));
@@ -1169,6 +1400,9 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
           }
 
           rowCountRef.current += 1;
+          // Phase 82 correction 2: the box grows only now, after the sheet has
+          // (its layout runs a microtask later; see the block at the top).
+          refitActiveSheet(false);
         },
         deleteSelectedRow() {
           const sheet = sheetRef.current;
@@ -1236,6 +1470,15 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
           // Task 2a: the delete write goes through the SAME guard as every
           // other programmatic write — a delete that bypassed it would
           // reopen Phase 19's loop exactly as an unguarded SetRange would.
+          // Phase 82 correction 2: DeleteRows lays out inside the call, so the
+          // box shrinks FIRST, to Sheet 1 without this row (Sheet 1 is active:
+          // a Summary selection was refused above).
+          const container = containerRef.current;
+          if (container) {
+            const mainData = serializedSheets(sheet).find((s) => s?.id === mainSheetIdRef.current);
+            const target = targetSizeFor(false);
+            fitBoxToSheet(container, sheet, mainData, { rows: Math.max(1, target.rows - 1), columns: target.columns }, rowIndex);
+          }
           isProgrammaticWriteRef.current = true;
           try {
             sheet.DeleteRows(rowIndex, 1);
@@ -1243,6 +1486,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
             isProgrammaticWriteRef.current = false;
           }
           rowCountRef.current -= 1;
+          refitActiveSheet(false);
 
           // Re-emit the current rows explicitly, rather than relying solely
           // on the later async document-change (Phase 19) to eventually
@@ -1370,12 +1614,18 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       [],
     );
 
-    // Phase 20 Task 2: a definite, viewport-relative height (not h-full,
-    // which resolves to auto inside an auto-height parent and leaves TREB
-    // with no real viewport to scroll within) — this is only the fallback
-    // for a caller that doesn't pass its own className; RecordEntryPage
-    // already passes an explicit fixed height (see its own file).
-    return <div ref={containerRef} className={className || 'min-h-[400px] h-[60vh] w-full'} />;
+    // Phase 82: the height is no longer a class — the mount effect sets it
+    // inline (500 px while TREB first lays out, then fitted to the active
+    // sheet: height up to 500 px, width up to the parent's; see
+    // refitActiveSheet). The callers pass "w-full" too.
+    return (
+      <>
+        <div ref={containerRef} className={className || 'w-full'} />
+        {showMonitor && (
+          <GridKeyMonitor getContainer={() => containerRef.current} getSheet={() => sheetRef.current} />
+        )}
+      </>
+    );
   },
 );
 

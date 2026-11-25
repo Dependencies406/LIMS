@@ -16,3 +16,5 @@ export { allocateCertificateNumber } from './allocateCertificateNumber';
 export { lookupCustomerByPortalCode } from './customerPortal';
 export { allocateJobNumber } from './allocateJobNumber';
 export { listEquipmentTypeNames } from './equipmentTypes';
+export { sendTestEmail } from './sendTestEmail';
+export { requestLoginCode, verifyLoginCode } from './loginCode';

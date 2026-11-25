@@ -3,7 +3,7 @@
  *
  * Phase 49I: the inputs and expected values of the fixed Force Excel
  * (docs/reference/FORCE_RECORD_FINAL.xlsm), copied unchanged from the JSON block
- * of docs/PHASE_49I_EXCEL_VALUES.md. `null` or "-" in an `excel` object means
+ * of docs/completed/PHASE_49I_EXCEL_VALUES.md. `null` or "-" in an `excel` object means
  * Excel shows a dash or blank, so the app must give "-".
  */
 

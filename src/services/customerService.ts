@@ -22,6 +22,8 @@ export interface CustomerInput {
   address: string;
   email?: string;
   phone?: string;
+  officePhone?: string;
+  taxId?: string;
 }
 
 /**
@@ -130,6 +132,8 @@ export const customerService = {
         address: data.address,
         email: data.email || '',
         phone: data.phone || '',
+        officePhone: data.officePhone || '',
+        taxId: data.taxId || '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };

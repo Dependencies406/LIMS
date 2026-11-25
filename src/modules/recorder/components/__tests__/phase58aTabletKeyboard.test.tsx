@@ -67,6 +67,8 @@ function createFakeSheet(): FakeSheet {
     Unsubscribe: vi.fn(),
     GetSelection: vi.fn((qualified?: boolean) => (qualified ? qualifiedLabel : plainLabel)),
     DeleteRows: vi.fn(),
+    DeleteColumns: vi.fn(),
+    SerializeDocument: vi.fn(() => ({ sheet_data: [{ rows: 30, columns: 20 }, { rows: 30, columns: 20 }] })),
     GetSheetID: vi.fn(() => nextFakeSheetId++),
     AddSheet: vi.fn(() => nextFakeSheetId++),
     ActivateSheet: vi.fn(),

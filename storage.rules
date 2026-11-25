@@ -93,6 +93,63 @@ service firebase.storage {
         firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
+    // Template verification calculator photos (Phase 80H2; owner rulings V57-V60, V62; rewritten by the 80I2
+    // correction, owner ruling V75) - one photo per hand value (an entry or a correction), PNG or JPEG of 1 byte
+    // to 10 MiB, stored as given with its SHA-256 as custom metadata, at
+    // templateVerifications/{verificationId}/evidence/{entryId}/{sha256} (V62).
+    // LIMIT (Firebase docs, "Enhance with Cloud Firestore"): no more than TWO Firestore documents may be
+    // accessed in a single Storage Rules evaluation. Hence:
+    //   - create: only a holder of templateVerification.prepare (users + roles: two documents). The draft's
+    //     state is NOT checked here: firestore.rules lets an entry name a photo only on a locked, confirmed
+    //     draft, and only a photo that an entry names counts in the record and the report.
+    //   - no update: a stored photo is never overwritten, by anyone (replaces the 80H2 entry check).
+    //   - delete: anyone signed in when the record is gone (deleteDraft, V60) or, in a draft, when no stored
+    //     entry names the photo (a failed submission): record + entry, two documents. An Admin at any time
+    //     (V16), checked LAST so that the other cases never read a third document. Never the photo an entry
+    //     names in a draft (not even an Admin: that needs three documents; delete the draft instead).
+    // The role and permission are read from Firestore and fail CLOSED as firestore.rules templateVerifications
+    // does. Only the service checks that a numeric step has a photo, that the SHA-256 is of the stored bytes,
+    // and the stored size.
+    match /templateVerifications/{verificationId}/evidence/{entryId}/{sha256} {
+      function callerRole() {
+        return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role;
+      }
+      function callerHasPermission(action) {
+        let role = callerRole();
+        return firestore.exists(/databases/(default)/documents/roles/$(role)) &&
+          action in firestore.get(/databases/(default)/documents/roles/$(role)).data.permissions;
+      }
+      function canPrepare() {
+        return request.auth != null && callerHasPermission('templateVerification.prepare');
+      }
+      allow read: if request.auth != null;
+      allow create: if canPrepare() &&
+        entryId.matches('^s[1-9][0-9]*_[1-9][0-9]*$') &&
+        request.resource.size >= 1 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType in ['image/png', 'image/jpeg'] &&
+        request.resource.metadata.sha256 is string &&
+        request.resource.metadata.sha256.matches('^[0-9A-F]{64}$') &&
+        sha256.matches('^[0-9A-F]{64}$') &&
+        request.resource.metadata.sha256 == sha256;
+      allow update: if false;
+      allow delete: if request.auth != null && (
+        !firestore.exists(/databases/(default)/documents/templateVerifications/$(verificationId)) ||
+        (firestore.get(/databases/(default)/documents/templateVerifications/$(verificationId)).data.status == 'draft' &&
+          (!firestore.exists(/databases/(default)/documents/templateVerifications/$(verificationId)/entries/$(entryId)) ||
+            firestore.get(/databases/(default)/documents/templateVerifications/$(verificationId)/entries/$(entryId)).data.evidence == null ||
+            firestore.get(/databases/(default)/documents/templateVerifications/$(verificationId)/entries/$(entryId)).data.evidence.sha256 != sha256)) ||
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin');
+    }
+
+    // Phase 80I1 correction (Q42): listing the calculator-photo folder of a verification. A list request is
+    // checked against a match one level below the listed folder, so deleteDraft and deleteLeftoverEvidence
+    // (listAll of templateVerifications/{verificationId}/evidence) need this match; listing evidence/{entryId}/
+    // is allowed by the read rule above. List only: no get and no write is allowed here.
+    match /templateVerifications/{verificationId}/evidence/{entryId} {
+      allow list: if request.auth != null;
+    }
+
     // Default: deny everything else
     match /{allPaths=**} {
       allow read, write: if false;

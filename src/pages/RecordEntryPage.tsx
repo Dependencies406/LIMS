@@ -1626,7 +1626,7 @@ export default function RecordEntryPage() {
             // never changes again for this record.id).
             conversionSnapshots={record.conversionSnapshots}
             onCellSelect={setSelectedCell}
-            className="min-h-[400px] h-[500px] w-full"
+            className="w-full"
           />
         </div>
 

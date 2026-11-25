@@ -14,8 +14,10 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   recorderTemplateService,
   TemplateVersionResetBlockedError,
+  TemplateVersionResetValidatedError,
   TemplateVersionDeleteBlockedError,
 } from '../services/recorderTemplateService';
+import { validationDossierService } from '../services/validationDossierService';
 import { getTemplateEquipmentTypeIds } from '../utils/templateEquipmentTypes';
 import { calibrationRecordService } from '../services/calibrationRecordService';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
@@ -63,6 +65,7 @@ import { useAuth } from '../contexts/AuthContext';
 import type {
   CalibrationRecord,
   CertificateNumberConfig,
+  ColumnPartOfWork,
   CustomFunction,
   DirectionInputField,
   EnvironmentRoundSetting,
@@ -113,6 +116,19 @@ function moveItem<T>(list: T[], index: number, direction: -1 | 1): T[] {
 }
 
 const COLUMN_TYPES: RecordColumn['type'][] = ['text', 'number', 'selection', 'formula', 'standard'];
+
+/**
+ * Phase 80C (R59): the column's part of work. '' = not split into parts, which
+ * stores nothing (owner ruling O1). Editable like every other column property
+ * (owner ruling A, 2026-11-12): a change becomes a new version on the next
+ * Publish, and an already-published version keeps its own snapshot (ADR-005).
+ */
+export const PART_OF_WORK_OPTIONS: Array<{ value: ColumnPartOfWork | ''; label: string }> = [
+  { value: '', label: 'ยังไม่แบ่งส่วน / Not split into parts' },
+  { value: 'calibrationResults', label: 'ผลการสอบเทียบ / Calibration results' },
+  { value: 'uncertaintyBudget', label: 'Uncertainty budget' },
+  { value: 'helperValues', label: 'ค่าช่วยคำนวณ / Helper values (not printed in report)' },
+];
 
 /** ADR-017 D1: block columns match section columns MINUS 'standard'. */
 const BLOCK_COLUMN_TYPES: ReportBlockColumn['type'][] = ['text', 'number', 'selection', 'formula'];
@@ -980,7 +996,8 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
     if (
       !window.confirm(
         `Reset "${original.name}"'s version counter back to 0? The next Publish will become v1 again. ` +
-          `This is refused if any record references this template at any version — nothing is lost silently.`,
+          `This is refused if any record references this template at any version — nothing is lost silently. ` +
+          `It is also refused if this template has a signed Template Validation Record.`,
       )
     ) {
       return;
@@ -991,6 +1008,8 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
         templateId,
         currentUser?.uid || '',
         (id) => calibrationRecordService.getRecordCountByTemplateId(id),
+        // Phase 79D (R35): a template with a signed validation record is never reset.
+        (id) => validationDossierService.listDossiers(id).then((all) => all.filter((d) => d.status === 'signed').length),
       );
       success('Version reset to 0.');
       const refreshed = await recorderTemplateService.getTemplateById(templateId);
@@ -999,6 +1018,10 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
     } catch (e: any) {
       if (e instanceof TemplateVersionResetBlockedError) {
         showError(`Cannot reset — ${e.recordCount} record(s) reference this template.`);
+      } else if (e instanceof TemplateVersionResetValidatedError) {
+        showError(
+          `Cannot reset — this template has ${e.signedCount} signed Template Validation Record(s). Publish a new version instead.`,
+        );
       } else {
         showError(e.message || 'Failed to reset version');
       }
@@ -1594,6 +1617,19 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                               <button type="button" onClick={() => removeColumn(sIdx, cIdx)} className="w-5 h-5 flex items-center justify-center text-red-400 hover:text-red-600 text-xs" title="Remove this column">✕</button>
                             </div>
                           )}
+                        </div>
+
+                        <div className="w-72">
+                          <label className="block text-[10px] font-medium text-gray-500 mb-0.5">ส่วนของงาน / Part of work</label>
+                          <select
+                            aria-label="Part of work"
+                            value={column.partOfWork ?? ''}
+                            disabled={readOnly}
+                            onChange={(e) => updateColumn(sIdx, cIdx, { partOfWork: (e.target.value || undefined) as ColumnPartOfWork | undefined })}
+                            className="input text-xs w-full"
+                            title="Which part of the work this column belongs to, for the Verification Report. Not split into parts stores nothing. A change becomes a new version on the next Publish.">
+                            {PART_OF_WORK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select>
                         </div>
 
                         {/*

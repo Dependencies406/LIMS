@@ -1,9 +1,11 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, Outlet } from 'react-router-dom';
+import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { usePermissions } from '../contexts/PermissionContext';
 import { useToast } from '../hooks/useToast';
 import { NotificationBell } from './NotificationBell';
+import { LeaveGuardProvider, useGuardedAction } from './LeaveGuard';
+import type { PermissionAction } from '../types';
 
 // â”€â”€â”€ SVG Icon Components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Each icon is visually distinct so users can identify sections at a glance.
@@ -67,6 +69,15 @@ const RecycleBinIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5
   </svg>
 );
 
+const VerificationIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    {/* Clipboard with a tick (Phase 80I2B: Template Verification) */}
+    <path d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2" />
+    <rect x="8" y="2" width="8" height="4" rx="1" />
+    <polyline points="9 14 11 16 15 12" />
+  </svg>
+);
+
 const SettingsIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
     <circle cx="12" cy="12" r="3" />
@@ -121,6 +132,8 @@ interface NavItem {
   /** Tailwind bg class for the icon pill when active */
   activeBg: string;
   adminOnly?: boolean;
+  /** Phase 80I2B: shown only to a user who `can` at least one of these (an admin can every one). */
+  anyPermission?: PermissionAction[];
 }
 
 const PRIMARY_NAV: NavItem[] = [
@@ -134,6 +147,8 @@ const PRIMARY_NAV: NavItem[] = [
 const SECONDARY_NAV: NavItem[] = [
   { path: '/documents',   label: 'Documents',         Icon: DocumentsIcon, activeColor: 'text-slate-600',  activeBg: 'bg-slate-50'  },
   { path: '/recycle-bin', label: 'Recycle Bin',       Icon: RecycleBinIcon,activeColor: 'text-rose-600',   activeBg: 'bg-rose-50'   },
+  { path: '/template-verification', label: 'Template Verification', Icon: VerificationIcon, activeColor: 'text-teal-600', activeBg: 'bg-teal-50',
+    anyPermission: ['templateVerification.prepare', 'templateVerification.approve'] },
   { path: '/settings',   label: 'Settings',           Icon: SettingsIcon,  activeColor: 'text-gray-700',   activeBg: 'bg-gray-100', adminOnly: true },
 ];
 
@@ -154,11 +169,21 @@ function getCurrentSectionLabel(pathname: string): string {
 
 // â”€â”€â”€ Layout â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-export const Layout: React.FC = () => {
+// Phase 77: the provider wraps the whole layout so the menu, bottom bar and Sign out
+// can ask "Leave without saving?" while the work note page has unsaved work.
+export const Layout: React.FC = () => (
+  <LeaveGuardProvider>
+    <LayoutContent />
+  </LeaveGuardProvider>
+);
+
+const LayoutContent: React.FC = () => {
   const { currentUser, logout, isAdmin } = useAuth();
   const { can } = usePermissions();
   const { success, error: showError } = useToast();
   const location = useLocation();
+  const navigate = useNavigate();
+  const guardLeave = useGuardedAction();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -201,8 +226,9 @@ export const Layout: React.FC = () => {
   const isLimsFallback = sectionLabel === 'LIMS';
 
   // Filter secondary nav by permissions
-  const visibleSecondary = SECONDARY_NAV.filter(({ adminOnly }) =>
-    !adminOnly || isAdmin || can('settings.view')
+  const visibleSecondary = SECONDARY_NAV.filter(({ adminOnly, anyPermission }) =>
+    (!adminOnly || isAdmin || can('settings.view')) &&
+    (!anyPermission || anyPermission.some((permission) => can(permission)))
   );
 
   return (
@@ -263,6 +289,7 @@ export const Layout: React.FC = () => {
                         <Link
                           key={path}
                           to={path}
+                          onClick={(e) => guardLeave(() => navigate(path), e)}
                           role="menuitem"
                           className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors ${
                             active
@@ -293,6 +320,7 @@ export const Layout: React.FC = () => {
                         <Link
                           key={path}
                           to={path}
+                          onClick={(e) => guardLeave(() => navigate(path), e)}
                           role="menuitem"
                           className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors ${
                             active
@@ -325,7 +353,7 @@ export const Layout: React.FC = () => {
                         <div className="text-xs text-gray-500 capitalize">{currentUser?.role || 'User'}</div>
                       </div>
                       <button
-                        onClick={handleLogout}
+                        onClick={() => guardLeave(() => void handleLogout())}
                         className="flex-shrink-0 p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                         title="Sign out"
                       >
@@ -357,7 +385,7 @@ export const Layout: React.FC = () => {
               </div>
 
               <button
-                onClick={handleLogout}
+                onClick={() => guardLeave(() => void handleLogout())}
                 className="flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-gray-200 bg-white hover:bg-red-50 hover:border-red-300 transition-all focus:outline-none focus:ring-2 focus:ring-red-400"
                 title="Sign out"
               >
@@ -386,6 +414,7 @@ export const Layout: React.FC = () => {
               <Link
                 key={path}
                 to={path}
+                onClick={(e) => guardLeave(() => navigate(path), e)}
                 className={`flex flex-col items-center justify-center gap-0.5 py-1.5 transition-colors ${
                   active ? activeColor : 'text-gray-400'
                 }`}

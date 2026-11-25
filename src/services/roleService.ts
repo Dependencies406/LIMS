@@ -99,6 +99,8 @@ export const ALL_PERMISSIONS: Array<{ action: PermissionAction; category: string
   { action: 'recorderTemplates.view', category: 'Recorder Templates', description: 'View recorder templates' },
   { action: 'recorderTemplates.edit', category: 'Recorder Templates', description: 'Create and edit recorder template drafts' },
   { action: 'recorderTemplates.publish', category: 'Recorder Templates', description: 'Publish a recorder template version, making it live for its equipment type' },
+  { action: 'templateVerification.prepare', category: 'Template Verification', description: 'Prepare a template verification: lock test data, enter hand calculations, sign as preparer' },
+  { action: 'templateVerification.approve', category: 'Template Verification', description: 'Confirm formulas against the calibration procedure and approve a template verification' },
 
   // Calibration Records permissions (ADR-005 lifecycle transitions)
   { action: 'records.commit', category: 'Calibration Records', description: 'Commit a draft calibration record, allocating its record number' },
@@ -130,6 +132,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     if (action.startsWith('roles.')) return false;
     if (action.startsWith('equipmentTypes.')) return false;
     if (action.startsWith('recorderTemplates.')) return false;
+    if (action.startsWith('templateVerification.')) return false;
     // Review and approve are admin-only (ADR-005, Phase 5d) — technicians
     // record, commit, and raise revisions, but do not sign off on their own
     // (or each other's) work by default.

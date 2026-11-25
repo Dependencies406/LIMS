@@ -357,6 +357,385 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
+    // Recorder Template Validations collection (ADR-018 D11 as amended
+    // 2026-11-11, Phase 79A; owner rulings R11, R15, R16) - one Validation
+    // Dossier per validated Recorder Template version. Its id is
+    // `${templateId}_v${version}` (correctionNo 1), or
+    // `${templateId}_v${version}_c${n}` (correctionNo n >= 2) for a correction
+    // of a SIGNED dossier of the same template version, which `supersedes`
+    // names. Read: any authenticated user. Create, update, delete: admins only.
+    // A dossier is created as an unsigned draft. A draft may be changed,
+    // signed (signature.signedByUid must be the caller) or deleted. A signed
+    // dossier is never changed or deleted (R15): update and delete need the
+    // STORED status to be 'draft', so nothing turns 'signed' back. templateId,
+    // version, correctionNo, supersedes, createdAt and createdBy never change.
+    // The 900,000-byte limit (R16) is enforced in validationDossierService.ts:
+    // rules cannot measure a document's bytes. Phase 79B (owner ruling R19):
+    // the caller's uid must be createdBy and updatedBy on create, and updatedBy
+    // on every update.
+    //
+    // traces/{traceId}: one Calculation Trace per case per direction, always
+    // written in the SAME transaction as its dossier. Create and update check
+    // the dossier with getAfter(): that transaction may be creating the
+    // dossier, and get() reads the database as it was BEFORE the transaction,
+    // where a new dossier does not exist yet; getAfter() reads it as the
+    // transaction will leave it - a draft. Delete checks it with get():
+    // deleteDraft deletes the dossier in the same transaction, so getAfter()
+    // would find no dossier at all, while get() sees it as it was before - a
+    // draft. Either way no trace of a signed dossier is written or deleted,
+    // and signing cannot share a transaction with a trace write (getAfter()
+    // would see 'signed').
+    match /recorderTemplateValidations/{dossierId} {
+      // Phase 79C (R26): the role is compared case-insensitively, as the app does (AuthContext.tsx:107).
+      function isAdmin() {
+        return request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '').lower() == 'admin';
+      }
+      // `${templateId}_v${version}`: the first dossier of a version; it corrects nothing.
+      function isFirstDossier(data) {
+        return data.correctionNo == 1 &&
+          data.supersedes == null &&
+          dossierId == data.templateId + '_v' + string(data.version);
+      }
+      // `${templateId}_v${version}_c${n}`, n >= 2: corrects a signed dossier of the same template version.
+      function isCorrection(data) {
+        return data.correctionNo is int &&
+          data.correctionNo >= 2 &&
+          dossierId == data.templateId + '_v' + string(data.version) + '_c' + string(data.correctionNo) &&
+          data.supersedes is string &&
+          correctsSignedDossier(data);
+      }
+      function correctsSignedDossier(data) {
+        let corrected = get(/databases/$(database)/documents/recorderTemplateValidations/$(data.supersedes)).data;
+        return corrected.status == 'signed' &&
+          corrected.templateId == data.templateId &&
+          corrected.version == data.version;
+      }
+
+      allow read: if request.auth != null;
+      allow create: if isAdmin() &&
+        request.resource.data.status == 'draft' &&
+        request.resource.data.signature == null &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.updatedBy == request.auth.uid &&
+        (isFirstDossier(request.resource.data) || isCorrection(request.resource.data));
+      allow update: if isAdmin() &&
+        resource.data.status == 'draft' &&
+        request.resource.data.updatedBy == request.auth.uid &&
+        request.resource.data.templateId == resource.data.templateId &&
+        request.resource.data.version == resource.data.version &&
+        request.resource.data.correctionNo == resource.data.correctionNo &&
+        request.resource.data.supersedes == resource.data.supersedes &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        ((request.resource.data.status == 'draft' && request.resource.data.signature == null) ||
+         (request.resource.data.status == 'signed' &&
+          request.resource.data.signature.signedByUid == request.auth.uid));
+      allow delete: if isAdmin() && resource.data.status == 'draft';
+
+      match /traces/{traceId} {
+        allow read: if request.auth != null;
+        allow create, update: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '').lower() == 'admin' &&
+          getAfter(/databases/$(database)/documents/recorderTemplateValidations/$(dossierId)).data.status == 'draft';
+        allow delete: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '').lower() == 'admin' &&
+          get(/databases/$(database)/documents/recorderTemplateValidations/$(dossierId)).data.status == 'draft';
+      }
+    }
+
+    // Template Verifications (Phase 80H; owner rulings V43, V46-V55; ADR-018
+    // D11 storage pattern) - the verification of a published Recorder Template
+    // version by the new process. Its id is `${templateId}_v${version}`
+    // (correctionNo 1), or `${templateId}_v${version}_c${n}` (n >= 2) for a
+    // correction of an APPROVED record of the same template version, which
+    // `supersedes` names. Read: any authenticated user. Create, change and
+    // delete: templateVerification.prepare; approval and the formula
+    // confirmations: templateVerification.approve. A draft changes in two
+    // stages: until its test sets are locked, the sets and the texts; once they
+    // are locked, never the sets, the lock or the plan. A prepared record
+    // changes only to 'approved', by someone other than its preparer; an
+    // approved record never changes. The CP code (V116, V117) is changed only
+    // by a holder of approve while the record is a draft or prepared, and the
+    // approval needs it. Only a draft is deleted, in the same
+    // transaction as its entries and confirmations. What rules cannot check
+    // (the plan's steps, a hand value for every step, the inventory, that the
+    // approver confirmed every formula and entered no hand value, the
+    // conclusion, the 900,000-byte limit) templateVerificationService.ts checks
+    // before writing. FR1-FR9: docs/PHASE_80H_RESULT.md section 6.
+    //
+    // entries/{entryId} and cpConfirmations/{confirmationId} are never changed.
+    // Create checks the record with getAfter(), as the transaction will leave
+    // it, so neither is written in the transaction that signs or approves the
+    // record. Delete checks it with get(), and only together with the record
+    // (!existsAfter): deleteDraft deletes the record in the same transaction,
+    // where get() still sees the draft it was.
+    match /templateVerifications/{verificationId} {
+      function callerRole() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      }
+      // Fails CLOSED (ADR-005, Phase 5d; the customers block's helper): a
+      // missing role document grants NOTHING, for every role including admin.
+      function callerHasPermission(action) {
+        let role = callerRole();
+        return exists(/databases/$(database)/documents/roles/$(role)) &&
+          action in get(/databases/$(database)/documents/roles/$(role)).data.permissions;
+      }
+      function canPrepare() {
+        return request.auth != null && callerHasPermission('templateVerification.prepare');
+      }
+      function canApprove() {
+        return request.auth != null && callerHasPermission('templateVerification.approve');
+      }
+      // FR2: `${templateId}_v${version}`, the first verification of a version; it corrects nothing.
+      function isFirstVerification(data) {
+        return data.correctionNo == 1 &&
+          data.supersedes == null &&
+          verificationId == data.templateId + '_v' + string(data.version);
+      }
+      // FR2: `${templateId}_v${version}_c${n}`, n >= 2: corrects an approved record of the same version, with a reason.
+      function isCorrection(data) {
+        return data.correctionNo is int &&
+          data.correctionNo >= 2 &&
+          verificationId == data.templateId + '_v' + string(data.version) + '_c' + string(data.correctionNo) &&
+          data.supersedes is string &&
+          correctsApprovedRecord(data) &&
+          data.correctionReason is string &&
+          data.correctionReason.size() > 0;
+      }
+      function correctsApprovedRecord(data) {
+        let corrected = get(/databases/$(database)/documents/templateVerifications/$(data.supersedes)).data;
+        return corrected.status == 'approved' &&
+          corrected.templateId == data.templateId &&
+          corrected.version == data.version;
+      }
+      function changedKeys() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+      // FR3: never changed in a draft.
+      function keepsFrozenFields() {
+        return !changedKeys().hasAny(['templateId', 'templateName', 'version', 'correctionNo', 'supersedes',
+          'createdAt', 'createdBy', 'snapshotJson', 'rangesJson', 'seed', 'generatedReportJson',
+          'acceptanceCriterionJson', 'approvedSignature', 'conclusionJson']);
+      }
+      // FR3 until the lock: the sets and the texts; or the lock itself, its three fields together.
+      function isUnlockedDraftUpdate() {
+        return resource.data.setsLockedAt == null && (
+          changedKeys().hasOnly(['setsJson', 'setEdits', 'calculatorUsed', 'platformValidationReport',
+            'updatedAt', 'updatedBy']) ||
+          (changedKeys().hasOnly(['setsJson', 'setEdits', 'calculatorUsed', 'platformValidationReport',
+              'updatedAt', 'updatedBy', 'setsLockedAt', 'setsLockedBy', 'planJson']) &&
+            changedKeys().hasAll(['setsLockedAt', 'setsLockedBy', 'planJson']) &&
+            request.resource.data.setsLockedAt == request.time &&
+            request.resource.data.setsLockedBy == request.auth.uid &&
+            request.resource.data.planJson is string));
+      }
+      // FR3 once locked: the sets, the lock and the plan never change; the sample is confirmed once;
+      // the texts may change; the status may become 'prepared' with the caller's signature.
+      function isLockedDraftUpdate() {
+        return resource.data.setsLockedAt != null &&
+          changedKeys().hasOnly(['sampleConfirmedAt', 'sampleConfirmedBy', 'calculatorUsed',
+            'platformValidationReport', 'status', 'preparedSignature', 'updatedAt', 'updatedBy']) &&
+          confirmsSampleOnce() &&
+          (staysDraft() || becomesPrepared());
+      }
+      function confirmsSampleOnce() {
+        return !changedKeys().hasAny(['sampleConfirmedAt', 'sampleConfirmedBy']) || (
+          resource.data.sampleConfirmedAt == null &&
+          request.resource.data.sampleConfirmedAt == request.time &&
+          request.resource.data.sampleConfirmedBy == request.auth.uid);
+      }
+      function staysDraft() {
+        return request.resource.data.status == 'draft' && request.resource.data.preparedSignature == null;
+      }
+      function becomesPrepared() {
+        return request.resource.data.status == 'prepared' &&
+          request.resource.data.preparedSignature.signedByUid == request.auth.uid &&
+          request.resource.data.sampleConfirmedAt != null &&
+          request.resource.data.calculatorUsed is string &&
+          request.resource.data.calculatorUsed.size() > 0 &&
+          request.resource.data.platformValidationReport is string &&
+          request.resource.data.platformValidationReport.size() > 0;
+      }
+      // FR4: prepared -> approved, by someone other than the preparer.
+      function isApproval() {
+        return canApprove() &&
+          resource.data.status == 'prepared' &&
+          resource.data.get('cpCode', null) is string &&
+          resource.data.cpCode.size() > 0 &&
+          request.resource.data.status == 'approved' &&
+          changedKeys().hasOnly(['status', 'approvedSignature', 'conclusionJson', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.approvedSignature.signedByUid == request.auth.uid &&
+          request.auth.uid != resource.data.preparedSignature.signedByUid &&
+          request.resource.data.conclusionJson is string &&
+          request.resource.data.updatedBy == request.auth.uid &&
+          request.resource.data.updatedAt == request.time;
+      }
+      // V100 / V104: the reason of a correction draft, changed only by a holder of approve, until the preparer signs.
+      function isCorrectionReasonUpdate() {
+        return canApprove() &&
+          resource.data.status == 'draft' &&
+          resource.data.correctionNo >= 2 &&
+          changedKeys().hasOnly(['correctionReason', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.correctionReason is string &&
+          request.resource.data.correctionReason.size() > 0 &&
+          request.resource.data.updatedBy == request.auth.uid &&
+          request.resource.data.updatedAt == request.time;
+      }
+      // V116 / V117: the CP code (code and issue of the calibration procedure), saved by a holder of approve while the
+      // record is a draft or prepared; the approval does not change it (isApproval), so it is frozen from then on.
+      function isCpCodeUpdate() {
+        return canApprove() &&
+          resource.data.status in ['draft', 'prepared'] &&
+          changedKeys().hasOnly(['cpCode', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.cpCode is string &&
+          request.resource.data.cpCode.size() > 0 &&
+          request.resource.data.updatedBy == request.auth.uid &&
+          request.resource.data.updatedAt == request.time;
+      }
+
+      // FR1
+      allow read: if request.auth != null;
+      // FR2; V99: a first verification by a holder of prepare, a correction by a holder of approve.
+      allow create: if
+        request.resource.data.status == 'draft' &&
+        request.resource.data.version is int &&
+        request.resource.data.preparedSignature == null &&
+        request.resource.data.approvedSignature == null &&
+        request.resource.data.setsLockedAt == null &&
+        request.resource.data.setsLockedBy == null &&
+        request.resource.data.planJson == null &&
+        request.resource.data.sampleConfirmedAt == null &&
+        request.resource.data.sampleConfirmedBy == null &&
+        request.resource.data.conclusionJson == null &&
+        request.resource.data.cpCode == null &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.updatedBy == request.auth.uid &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        ((canPrepare() && isFirstVerification(request.resource.data)) ||
+          (canApprove() && isCorrection(request.resource.data)));
+      // FR3 (a draft), FR4 (prepared -> approved), V104 (a correction's reason), V116 (the CP code); FR5: no other update.
+      allow update: if (canPrepare() &&
+          resource.data.status == 'draft' &&
+          request.resource.data.updatedBy == request.auth.uid &&
+          request.resource.data.updatedAt == request.time &&
+          keepsFrozenFields() &&
+          (isUnlockedDraftUpdate() || isLockedDraftUpdate())) ||
+        isApproval() ||
+        isCorrectionReasonUpdate() ||
+        isCpCodeUpdate();
+      // FR6
+      allow delete: if canPrepare() && resource.data.status == 'draft';
+
+      // FR7: one hand value; never changed.
+      match /entries/{entryId} {
+        function isLockedConfirmedDraft() {
+          let record = getAfter(/databases/$(database)/documents/templateVerifications/$(verificationId)).data;
+          return record.status == 'draft' && record.setsLockedAt != null && record.sampleConfirmedAt != null;
+        }
+        // Phase 80H2 (V57-V59): the calculator photo the entry names. `evidence` must be present (checked
+        // with `in`; reading a missing field would also be an error, which denies). It is null (no photo:
+        // the service refuses that for a numeric step, which these rules cannot tell), or a map of exactly
+        // the five keys naming templateVerifications/{verificationId}/evidence/{entryId}/{sha256} in Storage (V62).
+        function hasEvidenceField(data) {
+          return 'evidence' in data && (data.evidence == null ||
+            (data.evidence is map &&
+             data.evidence.keys().hasOnly(['path', 'fileName', 'contentType', 'bytes', 'sha256']) &&
+             data.evidence.keys().hasAll(['path', 'fileName', 'contentType', 'bytes', 'sha256']) &&
+             data.evidence.path == 'templateVerifications/' + verificationId + '/evidence/' + entryId + '/' + data.evidence.sha256 &&
+             data.evidence.contentType in ['image/png', 'image/jpeg'] &&
+             ((data.evidence.contentType == 'image/png' && data.evidence.fileName == entryId + '.png') ||
+              (data.evidence.contentType == 'image/jpeg' && data.evidence.fileName == entryId + '.jpg')) &&
+             data.evidence.bytes is int &&
+             data.evidence.bytes >= 1 &&
+             data.evidence.bytes <= 10485760 &&
+             data.evidence.sha256 is string &&
+             data.evidence.sha256.matches('^[0-9A-F]{64}$')));
+        }
+        allow read: if request.auth != null;
+        allow create: if canPrepare() &&
+          isLockedConfirmedDraft() &&
+          hasEvidenceField(request.resource.data) &&
+          request.resource.data.enteredBy == request.auth.uid &&
+          request.resource.data.enteredAt == request.time &&
+          request.resource.data.stepNo is int &&
+          request.resource.data.stepNo >= 1 &&
+          request.resource.data.n is int &&
+          entryId == 's' + string(request.resource.data.stepNo) + '_' + string(request.resource.data.n) &&
+          request.resource.data.valueText is string &&
+          request.resource.data.valueText.size() >= 1 &&
+          request.resource.data.valueText.size() <= 64 &&
+          ((request.resource.data.kind == 'entry' &&
+            request.resource.data.n == 1 &&
+            request.resource.data.correctsEntryId == null &&
+            request.resource.data.reason == null &&
+            (request.resource.data.stepNo == 1 ||
+             exists(/databases/$(database)/documents/templateVerifications/$(verificationId)/entries/$('s' + string(request.resource.data.stepNo - 1) + '_1')))) ||
+           (request.resource.data.kind == 'correction' &&
+            request.resource.data.n >= 2 &&
+            request.resource.data.reason is string &&
+            request.resource.data.reason.size() > 0 &&
+            request.resource.data.correctsEntryId == 's' + string(request.resource.data.stepNo) + '_' + string(request.resource.data.n - 1) &&
+            exists(/databases/$(database)/documents/templateVerifications/$(verificationId)/entries/$(request.resource.data.correctsEntryId))));
+        allow update: if false;
+        allow delete: if canPrepare() &&
+          !existsAfter(/databases/$(database)/documents/templateVerifications/$(verificationId)) &&
+          get(/databases/$(database)/documents/templateVerifications/$(verificationId)).data.status == 'draft';
+      }
+
+      // FR8: one confirmation of a formula against the calibration procedure; never changed.
+      match /cpConfirmations/{confirmationId} {
+        allow read: if request.auth != null;
+        allow create: if canApprove() &&
+          getAfter(/databases/$(database)/documents/templateVerifications/$(verificationId)).data.status in ['draft', 'prepared'] &&
+          request.resource.data.confirmedBy == request.auth.uid &&
+          request.resource.data.confirmedAt == request.time &&
+          request.resource.data.itemKey is string &&
+          request.resource.data.n is int &&
+          confirmationId == request.resource.data.itemKey + '_' + string(request.resource.data.n) &&
+          request.resource.data.conforms is bool &&
+          request.resource.data.cpClause is string &&
+          request.resource.data.cpClause.size() > 0 &&
+          ((request.resource.data.n == 1 && request.resource.data.reason == null) ||
+           (request.resource.data.n >= 2 &&
+            request.resource.data.reason is string &&
+            request.resource.data.reason.size() > 0 &&
+            exists(/databases/$(database)/documents/templateVerifications/$(verificationId)/cpConfirmations/$(request.resource.data.itemKey + '_' + string(request.resource.data.n - 1)))));
+        allow update: if false;
+        allow delete: if canPrepare() &&
+          !existsAfter(/databases/$(database)/documents/templateVerifications/$(verificationId)) &&
+          get(/databases/$(database)/documents/templateVerifications/$(verificationId)).data.status == 'draft';
+      }
+    }
+
+    // Template Verification Ranges (Phase 80H) - the ranges a new verification
+    // of a template is generated from: one document per template (id =
+    // templateId), the TemplateRanges as JSON text. Read: any authenticated
+    // user. Create and update: recorderTemplates.edit (the ranges belong to the
+    // template's set-up). Never deleted: a verification keeps its own copy of
+    // the ranges it used (V50), and nothing removes them.
+    match /templateVerificationRanges/{templateId} {
+      function callerRole() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      }
+      // Fails CLOSED (ADR-005, Phase 5d; the customers block's helper).
+      function callerHasPermission(action) {
+        let role = callerRole();
+        return exists(/databases/$(database)/documents/roles/$(role)) &&
+          action in get(/databases/$(database)/documents/roles/$(role)).data.permissions;
+      }
+      // FR9
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null &&
+        callerHasPermission('recorderTemplates.edit') &&
+        request.resource.data.templateId == templateId &&
+        request.resource.data.rangesJson is string &&
+        request.resource.data.updatedBy == request.auth.uid &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
     // Calibration Records collection (ADR-002, ADR-005, Phase 5c permission
     // hardening) — the transactional aggregate. Never inline on the job
     // document; its own lifecycle.

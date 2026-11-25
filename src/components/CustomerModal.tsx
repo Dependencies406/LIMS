@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import type { Customer } from '../types';
-import { db, doc, setDoc, updateDoc, serverTimestamp, deleteDoc, getDoc } from '../services/firebase';
+import { db, doc, updateDoc, serverTimestamp, deleteDoc } from '../services/firebase';
+import { customerService } from '../services/customerService';
+import { getNextCustomerId, incrementCustomerIdSequence } from '../services/customerIdService';
 import { usePermission } from '../hooks/usePermission';
 
 /**
@@ -36,7 +38,9 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
     contact: '',
     address: '',
     email: '',
-    phone: ''
+    phone: '',
+    officePhone: '',
+    taxId: ''
   });
 
   useEffect(() => {
@@ -47,37 +51,20 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
         contact: customer.contact,
         address: customer.address,
         email: customer.email || '',
-        phone: customer.phone || ''
+        phone: customer.phone || '',
+        officePhone: customer.officePhone || '',
+        taxId: customer.taxId || ''
       });
     } else {
-      // Generate Customer Code with CM-YYXXX format
+      // Offer the next number from the Settings counter (system/customerIdSettings),
+      // the same one the Job form uses.
       generateCustomerCode();
     }
   }, [customer]);
 
   const generateCustomerCode = async () => {
-    try {
-      // Get current year (last 2 digits)
-      const currentYear = new Date().getFullYear().toString().slice(-2);
-      
-      // Get the customer counter from settings
-      const settingsDoc = await getDoc(doc(db, 'settings', 'customerCounter'));
-      let counter = 1;
-      
-      if (settingsDoc.exists()) {
-        counter = (settingsDoc.data().counter || 0) + 1;
-      }
-      
-      // Format: CM-YYXXX (e.g., CM-25008)
-      const customerCode = `CM-${currentYear}${counter.toString().padStart(3, '0')}`;
-      setForm(prev => ({ ...prev, customerCode }));
-    } catch (err) {
-      console.error('Error generating customer code:', err);
-      // Fallback to random code
-      const randomStr = Math.random().toString(36).substring(2, 5).toUpperCase();
-      const currentYear = new Date().getFullYear().toString().slice(-2);
-      setForm(prev => ({ ...prev, customerCode: `CM-${currentYear}${randomStr}` }));
-    }
+    const customerCode = await getNextCustomerId();
+    setForm(prev => ({ ...prev, customerCode }));
   };
 
   const handleChange = (field: string, value: string) => {
@@ -94,6 +81,14 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
       return;
     }
 
+    // Tax ID is optional, but when given it must be exactly 13 digits.
+    // Spaces and dashes are allowed while typing and are not saved.
+    const cleanedTaxId = form.taxId.replace(/[\s-]/g, '');
+    if (cleanedTaxId !== '' && !/^\d{13}$/.test(cleanedTaxId)) {
+      setError('Tax ID must be 13 digits');
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -103,6 +98,8 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
         address: form.address,
         email: form.email,
         phone: form.phone,
+        officePhone: form.officePhone,
+        taxId: cleanedTaxId,
         updatedAt: serverTimestamp(),
         ...(customer ? {} : { createdAt: serverTimestamp() })
       };
@@ -111,21 +108,21 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
         // Update existing customer (use customer code as document ID)
         await updateDoc(doc(db, 'customers', customer.customerCode), customerData);
       } else {
-        // Create new customer (use customer code as document ID)
-        await setDoc(doc(db, 'customers', form.customerCode), customerData);
-        
-        // Update the counter
-        const currentYear = new Date().getFullYear().toString().slice(-2);
-        const counterPart = form.customerCode.slice(-3);
-        const counter = parseInt(counterPart);
-        
-        if (!isNaN(counter)) {
-          await setDoc(doc(db, 'settings', 'customerCounter'), {
-            counter,
-            year: currentYear,
-            updatedAt: serverTimestamp()
-          }, { merge: true });
-        }
+        // Create new customer. createCustomer refuses a code that already exists
+        // (it throws instead of overwriting), so a taken number stops here.
+        await customerService.createCustomer({
+          customerCode: form.customerCode,
+          name: form.name,
+          contact: form.contact,
+          address: form.address,
+          email: form.email,
+          phone: form.phone,
+          officePhone: form.officePhone,
+          taxId: cleanedTaxId
+        });
+
+        // Move the Settings counter only after the customer was saved.
+        await incrementCustomerIdSequence();
       }
 
       // Show success message
@@ -138,7 +135,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
       }, 1000);
     } catch (err) {
       console.error('Error saving customer:', err);
-      setError('Failed to save customer. Please try again.');
+      setError((err as { message?: string } | null)?.message || 'Failed to save customer. Please try again.');
       setLoading(false);
     }
   };
@@ -270,22 +267,22 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
             />
           </div>
 
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Email
+            </label>
+            <input
+              type="email"
+              value={form.email}
+              onChange={(e) => handleChange('email', e.target.value)}
+              className="input"
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Email
-              </label>
-              <input
-                type="email"
-                value={form.email}
-                onChange={(e) => handleChange('email', e.target.value)}
-                className="input"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Phone
+                Contact Phone
               </label>
               <input
                 type="tel"
@@ -294,6 +291,31 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
                 className="input"
               />
             </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Office Phone
+              </label>
+              <input
+                type="tel"
+                value={form.officePhone}
+                onChange={(e) => handleChange('officePhone', e.target.value)}
+                className="input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Tax ID
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={form.taxId}
+              onChange={(e) => handleChange('taxId', e.target.value)}
+              className="input"
+            />
           </div>
 
           {/* Actions */}

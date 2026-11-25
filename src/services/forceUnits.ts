@@ -45,8 +45,13 @@ export function isLengthUnit(value: string): value is LengthUnit {
  * Returns null rather than defaulting to 1: silently treating an unknown unit
  * as newtons is exactly the class of quiet wrong answer this module exists to
  * prevent. Callers surface it as an error.
+ *
+ * Leading/trailing spaces are ignored (" N" reads as "N"), the same way the
+ * resolution text is trimmed. Spelling and case still count: "kgf" is unknown.
  */
 export function forceUnitToNewtons(unit: string | undefined | null): number | null {
-  if (!unit || !isForceUnit(unit)) return null;
-  return FORCE_UNIT_TO_NEWTONS[unit];
+  if (typeof unit !== 'string') return null;
+  const trimmed = unit.trim();
+  if (!trimmed || !isForceUnit(trimmed)) return null;
+  return FORCE_UNIT_TO_NEWTONS[trimmed];
 }
