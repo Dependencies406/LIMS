@@ -295,7 +295,7 @@ export const BUILTIN_DOCS: Record<string, BuiltinDoc> = {
 
 /**
  * The bare-column-argument / summary-only restriction (FORMULA_GRAMMAR §3)
- * applies identically to all six aggregates, so it is written once and
+ * applies identically to every aggregate, so it is written once and
  * attached to each — never omitted just because a reader started on a
  * different function than col_mean.
  */
@@ -403,5 +403,25 @@ export const AGGREGATE_DOCS: Record<string, BuiltinDoc> = {
       },
     ],
     warning: aggregateWarning('col_stdev'),
+  },
+
+  // Phase 88B.
+  col_maxgap: {
+    summary: {
+      en: 'The largest gap between neighbouring values of one column, after sorting them from smallest to largest. Meant for the largest spacing between neighbouring points. Summary fields only; needs at least 2 rows.',
+      th: 'ช่วงห่างที่มากที่สุดระหว่างค่าที่อยู่ติดกันของคอลัมน์หนึ่ง หลังจากเรียงค่าจากน้อยไปมาก ใช้หาระยะห่างที่มากที่สุดระหว่างจุดที่อยู่ติดกัน ใช้ได้เฉพาะในช่องสรุปผลเท่านั้น และต้องมีอย่างน้อย 2 แถว',
+    },
+    signature: 'col_maxgap(COLUMN)',
+    examples: [
+      {
+        formula: 'col_maxgap(M_NOM)',
+        result: 'the largest step between neighbouring M_NOM values once sorted: 50, 100, 200, 400 gives 200',
+        note: {
+          en: 'Row order does not matter, and two equal values have a gap of 0.',
+          th: 'ลำดับของแถวไม่มีผล และค่าที่เท่ากันสองค่ามีช่วงห่างเป็น 0',
+        },
+      },
+    ],
+    warning: aggregateWarning('col_maxgap'),
   },
 };

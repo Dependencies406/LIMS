@@ -17,7 +17,6 @@ import {
   TemplateVersionResetValidatedError,
   TemplateVersionDeleteBlockedError,
 } from '../services/recorderTemplateService';
-import { validationDossierService } from '../services/validationDossierService';
 import { getTemplateEquipmentTypeIds } from '../utils/templateEquipmentTypes';
 import { calibrationRecordService } from '../services/calibrationRecordService';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
@@ -40,7 +39,7 @@ import {
 } from '../services/recordingGridDocument';
 import { FORCE_UNITS, forceUnitToNewtons } from '../services/forceUnits';
 import { EQUIPMENT_CATEGORIES } from '../services/equipmentControlService';
-import { parseDirectionInput, parseUucResolution } from '../services/recordEnvironment';
+import { parseDirectionInput, parseRecordNumberInput, parseUucResolution } from '../services/recordEnvironment';
 import { STANDARD_VARIABLE_NAMES, type StandardWarning } from '../services/referenceStandardVariables';
 import { buildRowFormulaVariables, buildSummaryFormulaVariables } from '../services/formulaVariableList';
 import { TestDataRecordPreview } from '../modules/recorder/components/TestDataRecordPreview';
@@ -65,7 +64,6 @@ import { useAuth } from '../contexts/AuthContext';
 import type {
   CalibrationRecord,
   CertificateNumberConfig,
-  ColumnPartOfWork,
   CustomFunction,
   DirectionInputField,
   EnvironmentRoundSetting,
@@ -116,19 +114,6 @@ function moveItem<T>(list: T[], index: number, direction: -1 | 1): T[] {
 }
 
 const COLUMN_TYPES: RecordColumn['type'][] = ['text', 'number', 'selection', 'formula', 'standard'];
-
-/**
- * Phase 80C (R59): the column's part of work. '' = not split into parts, which
- * stores nothing (owner ruling O1). Editable like every other column property
- * (owner ruling A, 2026-11-12): a change becomes a new version on the next
- * Publish, and an already-published version keeps its own snapshot (ADR-005).
- */
-export const PART_OF_WORK_OPTIONS: Array<{ value: ColumnPartOfWork | ''; label: string }> = [
-  { value: '', label: 'ยังไม่แบ่งส่วน / Not split into parts' },
-  { value: 'calibrationResults', label: 'ผลการสอบเทียบ / Calibration results' },
-  { value: 'uncertaintyBudget', label: 'Uncertainty budget' },
-  { value: 'helperValues', label: 'ค่าช่วยคำนวณ / Helper values (not printed in report)' },
-];
 
 /** ADR-017 D1: block columns match section columns MINUS 'standard'. */
 const BLOCK_COLUMN_TYPES: ReportBlockColumn['type'][] = ['text', 'number', 'selection', 'formula'];
@@ -997,7 +982,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
       !window.confirm(
         `Reset "${original.name}"'s version counter back to 0? The next Publish will become v1 again. ` +
           `This is refused if any record references this template at any version — nothing is lost silently. ` +
-          `It is also refused if this template has a signed Template Validation Record.`,
+          `It is also refused if this template has an approved Template Verification.`,
       )
     ) {
       return;
@@ -1008,8 +993,11 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
         templateId,
         currentUser?.uid || '',
         (id) => calibrationRecordService.getRecordCountByTemplateId(id),
-        // Phase 79D (R35): a template with a signed validation record is never reset.
-        (id) => validationDossierService.listDossiers(id).then((all) => all.filter((d) => d.status === 'signed').length),
+        // Phase 80K1 (V129): a template with an APPROVED Template Verification is never reset.
+        (id) =>
+          import('../services/templateVerificationService').then(({ templateVerificationService }) =>
+            templateVerificationService.listForTemplate(id).then((all) => all.filter((r) => r.status === 'approved').length),
+          ),
       );
       success('Version reset to 0.');
       const refreshed = await recorderTemplateService.getTemplateById(templateId);
@@ -1020,7 +1008,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
         showError(`Cannot reset — ${e.recordCount} record(s) reference this template.`);
       } else if (e instanceof TemplateVersionResetValidatedError) {
         showError(
-          `Cannot reset — this template has ${e.signedCount} signed Template Validation Record(s). Publish a new version instead.`,
+          `Cannot reset — this template has ${e.signedCount} approved Template Verification(s). Publish a new version instead.`,
         );
       } else {
         showError(e.message || 'Failed to reset version');
@@ -1617,19 +1605,6 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                               <button type="button" onClick={() => removeColumn(sIdx, cIdx)} className="w-5 h-5 flex items-center justify-center text-red-400 hover:text-red-600 text-xs" title="Remove this column">✕</button>
                             </div>
                           )}
-                        </div>
-
-                        <div className="w-72">
-                          <label className="block text-[10px] font-medium text-gray-500 mb-0.5">ส่วนของงาน / Part of work</label>
-                          <select
-                            aria-label="Part of work"
-                            value={column.partOfWork ?? ''}
-                            disabled={readOnly}
-                            onChange={(e) => updateColumn(sIdx, cIdx, { partOfWork: (e.target.value || undefined) as ColumnPartOfWork | undefined })}
-                            className="input text-xs w-full"
-                            title="Which part of the work this column belongs to, for the Verification Report. Not split into parts stores nothing. A change becomes a new version on the next Publish.">
-                            {PART_OF_WORK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                          </select>
                         </div>
 
                         {/*
@@ -2561,13 +2536,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
             Filled in once per record by the technician (inspection checks,
             "customer requested 3′", a note). A checkbox is the formula
             value REC_<ID> (1 ticked, 0 not); "must be ticked to commit"
-            makes an unticked box block commit as Abnormal.
+            makes an unticked box block commit as Abnormal. Phase 88A: a
+            number is REC_<ID> too — the number typed, awaiting-input while
+            blank — and commit refuses it blank.
           */}
           <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-gray-800">Record inputs</p>
-                <p className="text-[10px] text-gray-400">Checkboxes are available to formulas as REC_&lt;ID&gt; (1 ticked, 0 not). Text fields are not formula values.</p>
+                <p className="text-[10px] text-gray-400">Checkboxes are available to formulas as REC_&lt;ID&gt; (1 ticked, 0 not). Numbers are REC_&lt;ID&gt; too (the number typed once per record). Text fields are not formula values.</p>
               </div>
               {!readOnly && (
                 <button type="button"
@@ -2604,6 +2581,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                         className="input text-sm w-28">
                         <option value="checkbox">Checkbox</option>
                         <option value="text">Text</option>
+                        <option value="number">Number</option>
                       </select>
                       {field.type === 'checkbox' && (
                         <label className="flex items-center gap-1 text-xs text-gray-700">
@@ -2612,7 +2590,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                           Must be ticked to commit
                         </label>
                       )}
-                      {field.type === 'checkbox' && field.id && (
+                      {(field.type === 'checkbox' || field.type === 'number') && field.id && (
                         <span className="font-mono text-[10px] text-gray-400">REC_{field.id}</span>
                       )}
                       {!readOnly && (
@@ -3043,6 +3021,10 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
   // Phase 49D: stand-ins for the record's checkbox inputs — unticked by default.
   const recCheckboxes = (template.recordInputs ?? []).filter((field) => field.type === 'checkbox');
   const [recTicked, setRecTicked] = useState<Record<string, boolean>>({});
+  // Phase 88A: stand-ins for the record's number inputs — blank by default,
+  // which reads awaiting-input, never 0.
+  const recNumbers = (template.recordInputs ?? []).filter((field) => field.type === 'number' && field.id);
+  const [recNumberTexts, setRecNumberTexts] = useState<Record<string, string>>({});
   // Phase 49F2: which direction's grid to preview, feeding DIR_IS_*. Falls
   // back to the first direction while the chosen one is not (or no longer)
   // a direction of the template, so a preview always has exactly one at 1.
@@ -3113,6 +3095,11 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
     // REC_<ID> (Phase 49D): 1 ticked, 0 not, as environmentToEnvMap does.
     for (const field of recCheckboxes) {
       env[`REC_${field.id}`] = recTicked[field.id] === true ? 1 : 0;
+    }
+    // REC_<ID> of a number input (Phase 88A): parsed as environmentToEnvMap
+    // parses it, so blank or unparsable is null here too.
+    for (const field of recNumbers) {
+      env[`REC_${field.id}`] = parseRecordNumberInput(recNumberTexts[field.id]);
     }
     // DIR_IS_<ID> (Phase 49F2): 1 for the previewed direction, 0 for the
     // rest, as environmentToEnvMap does for one direction's grid.
@@ -3214,6 +3201,15 @@ export const MockupHarness: React.FC<{ template: RecorderTemplate }> = ({ templa
               onChange={(e) => setRecTicked({ ...recTicked, [field.id]: e.target.checked })} />
             <span className="font-mono text-[10px] text-gray-400">REC_{field.id}</span>
           </label>
+        ))}
+        {/* Phase 88A: one box per template number input, feeding REC_<ID>. */}
+        {recNumbers.map((field) => (
+          <div key={field.id} className="flex items-center gap-1">
+            <label className="font-mono text-[10px] text-gray-400">REC_{field.id}</label>
+            <input type="text" inputMode="decimal" aria-label={`REC_${field.id}`} value={recNumberTexts[field.id] ?? ''}
+              onChange={(e) => setRecNumberTexts({ ...recNumberTexts, [field.id]: e.target.value })}
+              className="input text-xs w-20" />
+          </div>
         ))}
 
         {/* Phase 49F2: one direction at a time, as one direction's grid on a record. */}

@@ -210,6 +210,7 @@ function draftRecord(over: Partial<TemplateVerification> = {}): TemplateVerifica
     sampleConfirmedBy: null,
     calculatorUsed: null,
     platformValidationReport: null,
+    cpCode: null,
     preparedSignature: null,
     approvedSignature: null,
     conclusionJson: null,
@@ -489,11 +490,6 @@ describe('80I3B 3d - why Approve is disabled', () => {
       () => REVIEW_TEXT.enteredByApprover([plan.steps[4].stepNo]),
     ],
     ['one formula unconfirmed', () => (store.confirmations = allConfirmed().slice(1)), () => REVIEW_TEXT.unconfirmed(1)],
-    [
-      "one latest confirmation by 'other'",
-      () => (store.confirmations = [...allConfirmed(), storedConfirmation(inventory.items[2].key, 2, { confirmedBy: 'other' })]),
-      () => REVIEW_TEXT.notYours(1),
-    ],
     ['a blank Position', () => (AUTH.currentUser.position = '  '), () => REVIEW_TEXT.positionBlank],
     [
       'getConfirmations rejects',
@@ -509,6 +505,14 @@ describe('80I3B 3d - why Approve is disabled', () => {
     await within(await screen.findByRole('region', { name: REVIEW })).findAllByTestId('review-step');
     await waitFor(() => expect(blockers()).toEqual([reason()]));
     expect(approveButton().disabled).toBe(true);
+  });
+
+  it("every formula confirmed by the preparer ('prep1'): Approve enabled (2026-11-27)", async () => {
+    store.confirmations = allConfirmed().map((c) => ({ ...c, confirmedBy: 'prep1' }));
+    await renderPage();
+    await within(await screen.findByRole('region', { name: REVIEW })).findAllByTestId('review-step');
+    await waitFor(() => expect(approveButton().disabled).toBe(false));
+    expect(blockers()).toEqual([]);
   });
 
   it('without the approve permission: only the permission sentence, no Approve button', async () => {

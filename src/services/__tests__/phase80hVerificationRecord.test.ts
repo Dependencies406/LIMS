@@ -23,7 +23,7 @@ import {
   type TemplateVerification,
 } from '../../types/templateVerification';
 import type { FormulaValue } from '../../modules/recorder/formula';
-import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../validationDossierBuild';
+import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../templateVerification/documentSize';
 import { ALL_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS } from '../roleService';
 import { DEFAULT_TEMPLATE_RANGES } from '../templateVerification/defaultRanges';
 import { buildCalculationInventory, type CalculationInventory } from '../templateVerification/calculationInventory';

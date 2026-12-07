@@ -173,7 +173,8 @@ export interface CustomFunctionOrigin {
 }
 
 /**
- * `col_mean` / `col_max` / `col_min` / `col_sum` / `col_count` / `col_stdev`.
+ * `col_mean` / `col_max` / `col_min` / `col_sum` / `col_count` / `col_stdev` /
+ * `col_maxgap`.
  *
  * ADR-018's whole point is defeated by an aggregate whose inputs are invisible,
  * so the node's `inputs` are the individual row values it consumed, in row

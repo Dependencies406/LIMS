@@ -179,6 +179,9 @@ export function buildTemplateDocument(
     standardCategories: template.standardCategories ?? [],
     // Phase 67A: only when the template declares it, like recorderTemplateService.
     ...(template.recordStandards !== undefined ? { recordStandards: template.recordStandards } : {}),
+    // Phase 88C2: the record-page layout fields, the same rule.
+    ...(template.directionInputTable !== undefined ? { directionInputTable: template.directionInputTable } : {}),
+    ...(template.hideDirectionUucBoxes !== undefined ? { hideDirectionUucBoxes: template.hideDirectionUucBoxes } : {}),
     status: 'draft',
     version: 0,
     createdBy: uid,

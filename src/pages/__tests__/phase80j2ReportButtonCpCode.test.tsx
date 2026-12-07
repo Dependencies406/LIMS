@@ -221,6 +221,7 @@ function draftRecord(over: Partial<TemplateVerification> = {}): TemplateVerifica
     sampleConfirmedBy: null,
     calculatorUsed: null,
     platformValidationReport: null,
+    cpCode: null,
     preparedSignature: null,
     approvedSignature: null,
     conclusionJson: null,

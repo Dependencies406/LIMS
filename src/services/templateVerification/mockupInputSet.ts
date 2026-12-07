@@ -11,7 +11,7 @@
  * direction-input checks, the rows that hold data, and the text names
  * DIR_NAME / DIR_UNIT / UUC_UNIT / REMARK. Commit's function is not exported,
  * so the sequence is written out here: if Commit's sequence changes, this file
- * does not follow by itself (the same known limit as referenceCaseComparison.ts).
+ * does not follow by itself.
  *
  * Where Commit records an issue and goes on, this THROWS once, listing every
  * issue, and returns nothing: a mock-up set Commit would refuse is a generator
@@ -34,9 +34,10 @@ import {
   enabledDirections,
   environmentToEnvMap,
   parseDirectionInput,
+  withRecordNumberInputs,
   type RecordStandardEnv,
 } from '../recordEnvironment';
-import { recordCheckboxIds } from '../recorderTemplateValidation';
+import { recordCheckboxIds, recordNumberInputIds } from '../recorderTemplateValidation';
 
 export interface MockDirectionInput {
   /** Every row holds data. */
@@ -129,7 +130,9 @@ export function evaluationArgs(template: RecorderTemplate, set: MockInputSet): D
       set.environment,
       data?.reportUnit,
       uuc,
-      { checkboxIds: recordCheckboxIds(template), values: set.recordInputs },
+      // Phase 88A: as Commit. A set holds checkbox values only, so a number
+      // input reads awaiting-input here — never a value the generator made up.
+      withRecordNumberInputs({ checkboxIds: recordCheckboxIds(template), values: set.recordInputs }, recordNumberInputIds(template)),
       {
         directionIds: allDirectionIds,
         current: direction.id,

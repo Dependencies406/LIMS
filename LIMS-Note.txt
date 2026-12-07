@@ -1,0 +1,12 @@
+LIMS-Note
+
+$env:GOOGLE_APPLICATION_CREDENTIALS="D:\key\scs-lims-firebase-adminsdk-fbsvc-9b6e71e247.json"
+
+Path
+cd C:\Users\seela\Desktop\LIMS-New
+
+
+scs.lims1@gmail.com
+2ZiX3H6sEkcY7OKd
+
+oatppaxfxrzetqwx

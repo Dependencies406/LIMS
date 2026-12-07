@@ -73,8 +73,10 @@ import { useCallback, useRef, useState } from 'react';
 import { recalculateRecord } from '../../../services/recordRecalculation';
 import {
   directionInputsFromKey,
+  recordNumberInputsFromKey,
   recordStandardEnvFromKey,
   valuesFromTickedKey,
+  type RecordInputEnv,
 } from '../../../services/recordEnvironment';
 import { recordCheckboxIds } from '../../../services/recorderTemplateValidation';
 import type { StandardsById } from '../../../services/recorderTemplateMockup';
@@ -172,6 +174,17 @@ function computeStandardWarnings(
   });
 }
 
+/**
+ * Phase 88A: the REC_* input from the hook's two primitive keys. With no
+ * number inputs (`numberKey` ''), exactly the object built before 88A.
+ */
+function recordInputEnvFromKeys(checkboxIds: string[], tickedKey: string, numberKey: string): RecordInputEnv {
+  const ticked = valuesFromTickedKey(tickedKey);
+  const numbers = recordNumberInputsFromKey(numberKey);
+  if (!numbers) return { checkboxIds, values: ticked };
+  return { checkboxIds, values: { ...ticked, ...numbers.values }, numberIds: numbers.ids };
+}
+
 export function useLiveRecalculation(
   template: RecorderTemplate,
   rows: RecordRow[],
@@ -231,6 +244,14 @@ export function useLiveRecalculation(
    * hook behaves exactly as before.
    */
   recordStandardsKey: string = '',
+  /**
+   * Phase 88A: what is in each number record input (REC_<id>), as the stable
+   * string `recordNumberInputsKey` builds. A string for the same reason as the
+   * parameters above; `RecordInputEnv.numberIds` and their values are built
+   * inside `recalc`. Unset (or `''`), there is no number REC_* and the hook
+   * behaves exactly as before.
+   */
+  recordNumberInputsKey: string = '',
 ): UseLiveRecalculationResult {
   const [rowResults, setRowResults] = useState<Array<Record<string, MockupCellResult>>>([]);
   const [summary, setSummary] = useState<Record<string, MockupCellResult>>({});
@@ -257,7 +278,7 @@ export function useLiveRecalculation(
         standards,
         reportUnit,
         { uucResolution, uucUnit },
-        { checkboxIds: recordCheckboxIds(template), values: valuesFromTickedKey(tickedRecordInputs) },
+        recordInputEnvFromKeys(recordCheckboxIds(template), tickedRecordInputs, recordNumberInputsKey),
         currentDirection
           ? {
               directionIds: directionIdsKey ? directionIdsKey.split(',') : [],
@@ -280,7 +301,7 @@ export function useLiveRecalculation(
       );
       setStandardWarnings(computeStandardWarnings(template, rows, result.rowResults, options, reportUnit));
     },
-    [template, gridRef, standards, reportUnit, options, uucResolution, uucUnit, tickedRecordInputs, directionIdsKey, currentDirection, directionInputsKey, recordStandardsKey],
+    [template, gridRef, standards, reportUnit, options, uucResolution, uucUnit, tickedRecordInputs, directionIdsKey, currentDirection, directionInputsKey, recordStandardsKey, recordNumberInputsKey],
   );
 
   const handleRowsChange = useCallback(

@@ -7,8 +7,7 @@
  *   - `preparedSignatureRoom`: the largest signatureData (characters of a data
  *     URL) the record can take, measured exactly as signPrepared measures it
  *     (templateVerificationService.ts, refuseOverSize of { ...record, status
- *     'prepared', preparedSignature, updatedAt, updatedBy }); the reasoning of
- *     signatureDataRoom (validationDossierBuild.ts).
+ *     'prepared', preparedSignature, updatedAt, updatedBy }).
  *   - `signBlockers`: why Sign as preparer is disabled, one sentence per
  *     reason, mirroring signPrepared's checks so that an empty list means they
  *     pass.
@@ -19,7 +18,7 @@
  * Pure: no Firebase, no React, no clock, no Math.random.
  */
 
-import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../validationDossierBuild';
+import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from './documentSize';
 import { isNumericStep } from './verificationEvidence';
 import { latestEntries } from './verificationRecord';
 import type { SamplePlan } from './samplePlan';
@@ -40,11 +39,11 @@ export const PREPARER_TEXT = {
   notSignedIn: 'You are not signed in.',
   noPermission: `You do not hold the permission '${PREPARE_PERMISSION}'.`,
   notSignable: 'Only a draft whose sample is confirmed can be signed by the preparer.',
-  /** TemplateValidationPage.tsx:86 POSITION_BLANK (V81), the same words. */
+  /** The same words as the old validation page's POSITION_BLANK (V81). */
   positionBlank: 'Your Position is blank in User Management. Ask an admin to fill it in, then sign.',
   entriesNotLoaded: 'The hand values are not loaded yet.',
   calculatorNotFilled: 'The calculator used is not filled in. Fill it in and save it, then sign.',
-  /** TemplateValidationPage.tsx:89 PLATFORM_REPORT_NOT_FILLED, the same words. */
+  /** The same words as the old validation page's PLATFORM_REPORT_NOT_FILLED. */
   platformReportNotFilled: 'The Platform Validation Report is not filled in. Fill it in and save it, then sign.',
   correctionWithoutReason: 'This is a correction without a reason.',
   tooLarge: 'This verification record is too large to hold any signature.',

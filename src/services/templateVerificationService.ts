@@ -93,7 +93,7 @@ import type {
   VerificationSignature,
 } from '../types/templateVerification';
 import { recorderTemplateService } from './recorderTemplateService';
-import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from './validationDossierBuild';
+import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from './templateVerification/documentSize';
 import { buildCalculationInventory, type CalculationInventory } from './templateVerification/calculationInventory';
 import type { CoverageReport } from './templateVerification/mockupGenerator';
 import type { MockInputSet } from './templateVerification/mockupInputSet';
@@ -1326,7 +1326,7 @@ async function signPrepared(id: string, signature: VerificationSignature, uid: s
 
 /**
  * The approver signs (V43, V49, V54): not the preparer, entered no hand value,
- * and holds the latest confirmation of every formula. Writes the conclusion
+ * and every formula has a confirmation against the CP (by any holder of approve; 2026-11-27). Writes the conclusion
  * from the latest hand values and confirmations, read by id in the transaction.
  * V117 (80J2): the record needs a saved CP code (checked last); the stored cpCode is left as it is.
  */
@@ -1358,17 +1358,8 @@ async function approve(id: string, signature: VerificationSignature, uid: string
     if (unconfirmed.length > 0) {
       throw refusal(recordName(id), action, `these formulas have no confirmation against the CP: ${unconfirmed.join(', ')}`);
     }
-    const byOthers = confirmationChains
-      .map((chain) => chain[chain.length - 1])
-      .filter((latest) => latest.confirmedBy !== uid)
-      .map((latest) => latest.id);
-    if (byOthers.length > 0) {
-      throw refusal(
-        recordName(id),
-        action,
-        `the latest confirmation of these formulas is not the approver's: ${quoted(byOthers)}; the approver confirms every formula (V43)`,
-      );
-    }
+    // 2026-11-27 (owner): any holder of approve may confirm a formula, the preparer included; the approver
+    // no longer has to hold the latest confirmation of every formula. Every formula still needs one (above).
     let conclusion: VerificationConclusion;
     try {
       conclusion = conclusionOf(plan, entries, confirmationChains.flat(), inventory);

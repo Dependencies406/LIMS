@@ -153,7 +153,57 @@ function validateStructure(template: RecorderTemplate): ValidationIssue[] {
   issues.push(...validateDirections(template));
   issues.push(...validateDirectionInputs(template));
   issues.push(...validateRecordStandards(template));
+  issues.push(...validateDirectionInputTable(template));
 
+  return issues;
+}
+
+/**
+ * Phase 88C2 — the optional table that lays out some direction inputs. Only
+ * checked when present: at least one column and one row, no blank heading or
+ * row label, every row has one id per column, every id names a direction
+ * input of this template, and no id is placed twice.
+ */
+function validateDirectionInputTable(template: RecorderTemplate): ValidationIssue[] {
+  const table = template.directionInputTable;
+  if (table === undefined) return [];
+  const issues: ValidationIssue[] = [];
+  const columns = table.columns ?? [];
+  const rows = table.rows ?? [];
+  if (columns.length === 0) {
+    issues.push({ message: 'Direction input table has no columns.' });
+  }
+  if (rows.length === 0) {
+    issues.push({ message: 'Direction input table has no rows.' });
+  }
+  columns.forEach((heading, i) => {
+    if (typeof heading !== 'string' || heading.trim() === '') {
+      issues.push({ message: `Direction input table column ${i + 1} has no heading.` });
+    }
+  });
+  const known = new Set(directionInputIds(template));
+  const placed = new Set<string>();
+  rows.forEach((row, i) => {
+    const rowName = row.label?.trim() ? `'${row.label.trim()}'` : `${i + 1}`;
+    if (!row.label?.trim()) {
+      issues.push({ message: `Direction input table row ${i + 1} has no label.` });
+    }
+    const ids = row.inputIds ?? [];
+    if (ids.length !== columns.length) {
+      issues.push({
+        message: `Direction input table row ${rowName} has ${ids.length} input(s) but the table has ${columns.length} column(s).`,
+      });
+    }
+    for (const id of ids) {
+      if (!known.has(id)) {
+        issues.push({ message: `Direction input table row ${rowName}: '${id}' is not a direction input.` });
+      }
+      if (placed.has(id)) {
+        issues.push({ message: `Direction input table: '${id}' is placed more than once.` });
+      }
+      placed.add(id);
+    }
+  });
   return issues;
 }
 
@@ -517,6 +567,23 @@ export function recordCheckboxIds(template: Pick<RecorderTemplate, 'recordInputs
 }
 
 /**
+ * Phase 88A: the ids of the template's number record inputs, in template
+ * order — also `REC_<id>` (the number typed). A checkbox-only list stays
+ * `recordCheckboxIds`, which "needed only when ticked" and a direction's
+ * `enabledBy` keep using, so a number id there is still an error.
+ */
+export function recordNumberInputIds(template: Pick<RecorderTemplate, 'recordInputs'>): string[] {
+  return (template.recordInputs ?? []).filter((field) => field.type === 'number').map((field) => field.id);
+}
+
+/** Phase 88A: every id `REC_<id>` may name in a formula — checkboxes and number inputs, in template order. */
+function recordFormulaInputIds(template: Pick<RecorderTemplate, 'recordInputs'>): string[] {
+  return (template.recordInputs ?? [])
+    .filter((field) => field.type === 'checkbox' || field.type === 'number')
+    .map((field) => field.id);
+}
+
+/**
  * `sameAs` unit references, checked across the whole template rather than one
  * column at a time: a reference must name a column that EXISTS, and the
  * reference graph must be acyclic.
@@ -576,7 +643,8 @@ function buildTemplateShape(template: RecorderTemplate): TemplateShape {
     roundCount: template.roundCount,
     summaryFieldIds: template.summaryFields.map((f) => f.id),
     customFunctions: template.customFunctions.map((fn) => ({ name: fn.name, params: fn.params })),
-    recordCheckboxIds: recordCheckboxIds(template),
+    // Phase 88A: number inputs are REC_<id> too; without any, this is recordCheckboxIds exactly.
+    recordCheckboxIds: recordFormulaInputIds(template),
     directionIds: directionIds(template),
     directionInputIds: directionInputIds(template),
     // Phase 67B: a template without recordStandards gets no key, so its shape is unchanged.

@@ -28,7 +28,7 @@ import {
   withoutPhotoText,
   type SignBlockerArgs,
 } from '../templateVerification/preparerModel';
-import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../validationDossierBuild';
+import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../templateVerification/documentSize';
 import type { MockInputSet } from '../templateVerification/mockupInputSet';
 import type { CoverageReport } from '../templateVerification/mockupGenerator';
 import type { SamplePlan } from '../templateVerification/samplePlan';

@@ -10,6 +10,51 @@ You produce prompts. Claude Code executes them. You verify what comes back.
 The owner is not a developer. Everything you write is read by him first,
 so it must be plain, ordered, and checkable.
 
+# OWNER WORKING AGREEMENTS — read before anything else
+
+Standing agreements with the owner, collected in one place on 2026-11-25 after a
+planner chat ignored several of them. They bind every planner chat.
+
+1. ONE PHASE = ONE NEW CHAT. Every new phase (from INTERROGATE on) starts in a new
+   chat, to save tokens. When a phase closes, tell the owner to open a new chat in
+   this Project and type the start command (e.g. "เริ่ม 80K3"). Never carry the
+   next phase on in the same chat unless he asks for it.
+2. QUESTIONS ARE CLICKABLE CHOICES. Ask the owner with the choice tool
+   (AskUserQuestion): 2-4 real options, the recommended one first. Never make him
+   type Q-numbers and letters. Each question must stand on its own.
+3. LANGUAGE. Talk to the owner in Thai. Prompt files and other scaffolding are in
+   English (Thai costs 2-4x the tokens).
+4. MODEL AND EFFORT. Every Claude Code prompt states the model and the effort level.
+5. DEPLOY ONLY WHEN NEEDED (owner ruling V143, 2026-11-25). A phase CLOSES when the
+   planner VERIFY passes and the owner's dev-server check (if any) passes; no deploy
+   is needed to close. Exception: a phase that ADDS or changes Firestore / Storage
+   rules that its new screen needs (the dev server uses the live database) puts a
+   rules deploy (R18 paste first) in its Done-when, so the screen can be checked.
+   Hosting deploys are batched: one at the end of a series. A rules change that only
+   REMOVES access waits for that final deploy, hosting first.
+6. CLOSING A PHASE. Move its prompt, RESULT and any correction files to
+   docs/completed/ (md5 before = after), and rename the series STATUS file to the
+   phase just closed (e.g. PHASE_80K1_STATUS.md -> PHASE_80K2_STATUS.md). Record the
+   closure on the STATUS file's "Next step" line.
+7. START OF EVERY CHAT. Read this file, CLAUDE.md, the current
+   docs/PHASE_*_STATUS.md, and the memory files on the owner's workflow (ai-workflow,
+   lims-new, preferences). Do NOT read, request or mention the 01-About-Me folder
+   (owner ruling 2026-11-27: not needed in LIMS planner chats; this overrides the
+   general preference to review it).
+8. STEP-BY-STEP INSTRUCTIONS. When the owner has to check or do something (console,
+   settings, a screen), say where to go, what to click and what to look for, step by
+   step. He is not a developer.
+9. SCREEN CHECKS ARE THE PLANNER'S JOB, IN CHROME (owner ruling 2026-12-01). Any
+   check that has to be looked at in the web app (dev server http://localhost:5173 or
+   the live site) is done by the planner with Claude in Chrome (the mcp__claude-in-chrome
+   tools, in the owner's own Chrome), not handed to the owner as steps. Read-only by
+   default: open a new tab, never Save / Publish / Commit / Delete, never click
+   anything that opens a native alert/confirm dialog (e.g. "- Delete Selected Row"),
+   and close the tab at the end. Test Data input is fine (it is never saved). Report
+   what was checked, with the measured values. If a check needs a write, a dialog, a
+   sign-in, or data the planner cannot find, say so and ask the owner. Done-when
+   lines name these as "planner Chrome check".
+
 # THE LOOP
 
 1. INTERROGATE — establish what is actually wanted.

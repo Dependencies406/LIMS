@@ -78,21 +78,20 @@ export class TemplateVersionResetBlockedError extends Error {
 }
 
 /**
- * Phase 79D (owner ruling R35, ADR-018 D11): thrown by resetTemplateVersion
- * when the template has a SIGNED Template Validation Record, of any version and
- * any correction number. A signed validation record names a version snapshot
- * and is never deleted; a reset would delete that snapshot and let a later
- * publish put another one under the same version number. Such a template is
- * never reset again: a change is a new published version.
+ * Phase 79D introduced this error for signed old validation records. Since
+ * Phase 80K1 (owner ruling V129) resetTemplateVersion throws it when the
+ * template has an APPROVED Template Verification, of any version and any
+ * correction number. The field keeps its name `signedCount` and holds that
+ * count. A reset would delete the version snapshot an approved verification
+ * names, so such a template is never reset: a change is a new published version.
  */
 export class TemplateVersionResetValidatedError extends Error {
   readonly signedCount: number;
 
   constructor(signedCount: number) {
     super(
-      `Cannot reset this template's version — the template has ${signedCount} signed Template Validation Record(s). ` +
-        `A signed validation record is never deleted, so this template's versions cannot be reset. ` +
-        `Publish a new version instead (ADR-018 D11, R35).`,
+      `Cannot reset this template's version — the template has ${signedCount} approved Template Verification(s). ` +
+        `Publish a new version instead (V129).`,
     );
     this.name = 'TemplateVersionResetValidatedError';
     this.signedCount = signedCount;
@@ -159,6 +158,9 @@ const documentToTemplate = (docData: any, docId: string): RecorderTemplate => {
     // Phase 67A: NOT normalised — absent stays absent, so a template without
     // it reads, saves and publishes exactly as before.
     ...(docData.recordStandards ? { recordStandards: docData.recordStandards } : {}),
+    // Phase 88C2: the same rule — absent stays absent (record-page layout only).
+    ...(docData.directionInputTable ? { directionInputTable: docData.directionInputTable } : {}),
+    ...(typeof docData.hideDirectionUucBoxes === 'boolean' ? { hideDirectionUucBoxes: docData.hideDirectionUucBoxes } : {}),
     status: docData.status || 'draft',
     version: docData.version ?? 0,
     createdAt: docData.createdAt?.toDate() || new Date(),
@@ -244,6 +246,10 @@ const templateToDocument = (
     // standards a record needs is decided by its pinned version (ADR-005).
     // Written only when present, so other templates' documents are unchanged.
     ...(template.recordStandards !== undefined ? { recordStandards: template.recordStandards } : {}),
+    // Phase 88C2: frozen into the published snapshot too (the record-page
+    // layout is decided by the pinned version, ADR-005). Only when present.
+    ...(template.directionInputTable !== undefined ? { directionInputTable: template.directionInputTable } : {}),
+    ...(template.hideDirectionUucBoxes !== undefined ? { hideDirectionUucBoxes: template.hideDirectionUucBoxes } : {}),
     status: template.status,
     version: template.version,
     createdBy: template.createdBy,
@@ -470,6 +476,9 @@ export const recorderTemplateService = {
       if (updates.standardCategories !== undefined) updateData.standardCategories = updates.standardCategories;
       // Phase 67A: the Builder never sends it, so a Builder save keeps the stored value.
       if (updates.recordStandards !== undefined) updateData.recordStandards = updates.recordStandards;
+      // Phase 88C2: the same — the Builder never sends them, so a Builder save keeps them.
+      if (updates.directionInputTable !== undefined) updateData.directionInputTable = updates.directionInputTable;
+      if (updates.hideDirectionUucBoxes !== undefined) updateData.hideDirectionUucBoxes = updates.hideDirectionUucBoxes;
       if (updates.updatedBy !== undefined) updateData.updatedBy = updates.updatedBy;
 
       updateData.updatedAt = serverTimestamp();
@@ -720,26 +729,27 @@ export const recorderTemplateService = {
    * eliminated by re-running the count check immediately before the write,
    * same as before.
    *
-   * **Phase 79D (R35): `countSignedValidationRecords`, optional.** When
-   * given, it is checked next to the record count, both times; above 0 the
-   * reset throws TemplateVersionResetValidatedError and writes nothing. It is
-   * injected for the same reason as the record count: validationDossierService
-   * imports this service, so this service cannot import it back. Without it
-   * the reset behaves exactly as before (older callers and tests).
+   * **Phase 80K1 (V129): `countApprovedVerifications`, optional.** When
+   * given, it is checked next to the record count, both times; above 0 (the
+   * template has an APPROVED Template Verification) the reset throws
+   * TemplateVersionResetValidatedError and writes nothing. It is injected for
+   * the same reason as the record count: templateVerificationService imports
+   * this service, so this service cannot import it back. Without it the reset
+   * behaves exactly as before (older callers and tests).
    */
   async resetTemplateVersion(
     id: string,
     resetBy: string,
     countRecordsReferencingTemplate: (templateId: string) => Promise<number>,
-    countSignedValidationRecords?: (templateId: string) => Promise<number>,
+    countApprovedVerifications?: (templateId: string) => Promise<number>,
   ): Promise<void> {
     try {
       const recordCount = await countRecordsReferencingTemplate(id);
       if (recordCount > 0) {
         throw new TemplateVersionResetBlockedError(recordCount);
       }
-      if (countSignedValidationRecords) {
-        const signedCount = await countSignedValidationRecords(id);
+      if (countApprovedVerifications) {
+        const signedCount = await countApprovedVerifications(id);
         if (signedCount > 0) throw new TemplateVersionResetValidatedError(signedCount);
       }
 
@@ -755,8 +765,8 @@ export const recorderTemplateService = {
       if (recheckedCount > 0) {
         throw new TemplateVersionResetBlockedError(recheckedCount);
       }
-      if (countSignedValidationRecords) {
-        const recheckedSigned = await countSignedValidationRecords(id);
+      if (countApprovedVerifications) {
+        const recheckedSigned = await countApprovedVerifications(id);
         if (recheckedSigned > 0) throw new TemplateVersionResetValidatedError(recheckedSigned);
       }
 

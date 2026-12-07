@@ -219,6 +219,7 @@ function draftRecord(over: Partial<TemplateVerification> = {}): TemplateVerifica
     sampleConfirmedBy: null,
     calculatorUsed: null,
     platformValidationReport: null,
+    cpCode: null,
     preparedSignature: null,
     approvedSignature: null,
     conclusionJson: null,
@@ -319,8 +320,23 @@ function storedConfirmation(itemKey: string, n: number, over: Partial<CpConfirma
 
 const allConfirmed = (): CpConfirmation[] => inventory.items.map((item) => storedConfirmation(item.key, 1));
 
+/**
+ * 81D (V164): every toast message drawn so far in the current test, in order. A toast is removed after 3 s of real
+ * time (src/hooks/useToast.tsx), so a test that reads the screen only after a slow reload can miss a toast that was
+ * shown. Emptied in beforeEach; a toast id is recorded once, so a toast left over from an earlier test is not counted.
+ */
+const shownToasts: string[] = [];
+const seenToastIds = new Set<string>();
+
 function Toasts() {
   const { toasts } = useToast();
+  React.useEffect(() => {
+    for (const t of toasts) {
+      if (seenToastIds.has(t.id)) continue;
+      seenToastIds.add(t.id);
+      shownToasts.push(t.message);
+    }
+  }, [toasts]);
   return (
     <div>
       {toasts.map((t) => (
@@ -380,6 +396,7 @@ function expectOnlyReadButtons(): void {
 }
 
 beforeEach(() => {
+  shownToasts.length = 0;
   PERMS.held = new Set([APPROVE]);
   AUTH.currentUser.uid = UID;
   AUTH.currentUser.position = 'Laboratory manager';
@@ -455,7 +472,8 @@ describe('80I3C a-c - Start a correction', () => {
 
     finish();
     expect(await screen.findByText(`Verification ${CORRECTION_ID}`)).toBeTruthy();
-    expect(toasts()).toContain('Correction draft created.');
+    // 81D (V164): read from the record of shown toasts, not the screen; the toast may be gone by now on a slow PC.
+    await waitFor(() => expect(shownToasts.filter((m) => m === 'Correction draft created.')).toHaveLength(1));
     expect(SVC.listForTemplate).toHaveBeenCalledTimes(2);
     expect(SVC.createCorrection).toHaveBeenCalledTimes(1);
     // The new draft: its correction line, its reason in the box (approve held), no Start a correction.
@@ -502,7 +520,9 @@ describe('80I3C a-c - Start a correction', () => {
     await waitFor(() => expect(SVC.listForTemplate).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(startButton().disabled).toBe(false));
     expect(reasonBox().value).toBe('typed reason');
-    expect(toasts()).not.toContain('Correction draft created.');
+    // 81D: read from the record of shown toasts. The screen can still hold test a's toast (it lasts 3 s of real time
+    // and the toast list is shared by the whole file), which made this check fail on a fast PC.
+    expect(shownToasts).not.toContain('Correction draft created.');
   });
 });
 

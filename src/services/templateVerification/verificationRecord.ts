@@ -11,8 +11,7 @@
  *     reads it holds createdAt / updatedAt as Date and, without a description,
  *     `description: undefined` (recorderTemplateService.ts documentToTemplate),
  *     so it is never JSON-safe itself. The record stores
- *     snapshotJson = JSON.stringify(template), as the dossier does
- *     (validationDossierBuild.ts:134), and EVERY calculation runs on
+ *     snapshotJson = JSON.stringify(template), and EVERY calculation runs on
  *     JSON.parse(snapshotJson): the record rebuilds from what it holds.
  *   - `diffSets`, `orderLikeGenerated`: what an edit changed in the sets.
  *   - `planFromSets`: the hand-calculation plan (80G2) from the stored sets.

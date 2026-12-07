@@ -658,6 +658,22 @@ A common Type A uncertainty component: the spread of repeated readings. /
 เป็นองค์ประกอบความไม่แน่นอนประเภท A (Type A) ที่พบบ่อย คือการกระจายตัวของค่าที่อ่านซ้ำ
 หลายครั้ง
 
+#### `col_maxgap(COLUMN)`
+
+The largest gap between neighbouring values of one column, after sorting them
+from smallest to largest. It is meant for the largest spacing between
+neighbouring points. Row order does not matter, and two equal values have a
+gap of 0. Needs at least 2 rows.
+
+ช่วงห่างที่มากที่สุดระหว่างค่าที่อยู่ติดกันของคอลัมน์หนึ่ง หลังจากเรียงค่าจากน้อยไปมาก
+ใช้หาระยะห่างที่มากที่สุดระหว่างจุดที่อยู่ติดกัน ลำดับของแถวไม่มีผล และค่าที่เท่ากันสองค่า
+มีช่วงห่างเป็น 0 ต้องมีอย่างน้อย 2 แถว
+
+```
+col_maxgap(M_NOM)
+```
+Nominal points 50, 100, 200, 400 give 200. / จุดค่าระบุ 50, 100, 200, 400 ได้ผลเป็น 200
+
 ---
 
 ## Part 3 — Ready-to-use recipes / สูตรสำเร็จรูปพร้อมใช้งาน

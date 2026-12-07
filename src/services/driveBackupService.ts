@@ -76,7 +76,7 @@ export function clearBackupHistory(): void {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /** Recursively convert Firestore Timestamps → ISO strings */
-function serializeFirestore(obj: unknown): unknown {
+export function serializeFirestore(obj: unknown): unknown {
   if (obj === null || obj === undefined) return obj;
   if (typeof obj === 'object' && obj !== null) {
     if (typeof (obj as any).toDate === 'function') {
@@ -97,7 +97,7 @@ function serializeFirestore(obj: unknown): unknown {
 }
 
 /** Make a string safe for use as a file/folder name inside a ZIP */
-function safeName(name: string, fallback = 'unnamed'): string {
+export function safeName(name: string, fallback = 'unnamed'): string {
   return (name || fallback)
     .replace(/[/\\?%*:|"<>]/g, '_')
     .trim()
@@ -105,7 +105,7 @@ function safeName(name: string, fallback = 'unnamed'): string {
 }
 
 /** Trigger a browser download from a Blob */
-function triggerDownload(blob: Blob, fileName: string): void {
+export function triggerDownload(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -117,7 +117,7 @@ function triggerDownload(blob: Blob, fileName: string): void {
 }
 
 /** Timestamp string safe for filenames: 2026-04-28_14-30-00 */
-function fileTimestamp(): string {
+export function fileTimestamp(): string {
   return new Date()
     .toISOString()
     .replace('T', '_')

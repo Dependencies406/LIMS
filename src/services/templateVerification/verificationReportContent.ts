@@ -63,6 +63,8 @@ export interface VerificationReportInput {
   /** V107; derived by the caller (80J2). */
   supersededBy: { id: string; correctionNo: number } | null;
   printedAt: Date;
+  /** 87A: data URL of the calculator photo, by HandEntry id; only the latest entry of a step is read. */
+  photoDataUrls?: Readonly<Record<string, string>>;
 }
 
 // ── Content ──────────────────────────────────────────────────────────────────
@@ -184,6 +186,8 @@ export interface StepResultView {
   agree: boolean;
   resultText: string;
   evidence: string;
+  /** 87A: the latest entry's calculator photo as a png / jpeg data URL; null = none. */
+  photo: string | null;
   enteredBy: string;
   enteredAt: string;
 }
@@ -1030,6 +1034,7 @@ export function buildVerificationReportContent(input: VerificationReportInput): 
           : isNumericStep(step)
             ? NONE_TEXT
             : 'ไม่มี (ขั้นข้อความ) / none (text step)',
+      photo: evidence === null ? null : safeDrawing(input.photoDataUrls?.[result.latest.id]),
       enteredBy: userName(result.latest.enteredBy),
       enteredAt: reportDate(result.latest.enteredAt),
     };

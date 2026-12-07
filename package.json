@@ -22,7 +22,9 @@
     "create:crosshead-data-record": "tsx scripts/createCrossheadDataRecordPdfTemplate.ts",
     "create:crosshead-certificate-rev2": "tsx scripts/createCrossheadCertificateRev2PdfTemplate.ts",
     "create:crosshead-speed-certificate": "tsx scripts/createCrossheadSpeedCertificatePdfTemplate.ts",
-    "create:crosshead-speed-data-record": "tsx scripts/createCrossheadSpeedDataRecordPdfTemplate.ts"
+    "create:crosshead-speed-data-record": "tsx scripts/createCrossheadSpeedDataRecordPdfTemplate.ts",
+    "create:extensometer-certificate": "tsx scripts/createExtensometerCertificatePdfTemplate.ts",
+    "create:extensometer-data-record": "tsx scripts/createExtensometerDataRecordPdfTemplate.ts"
   },
   "dependencies": {
     "@trebco/treb": "^38.6.2",

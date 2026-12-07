@@ -4,7 +4,7 @@
  *
  * Phase 82 (owner rulings M1-M5): the record grid shows only the record's rows
  * and the template's columns, the Summary tab only its own rows and two
- * columns, and the grid box is as tall as its rows, up to 500 px.
+ * columns, and the grid box is as tall as its rows, up to 10 data rows (Phase 88C4; was 500 px).
  *
  * TREB cannot run in jsdom, so this is a fake that follows TREB 38.6.2's own
  * rules, each read from its source (docs/PHASE_82_RESULT.md §2b, C2, F2):
@@ -475,7 +475,7 @@ describe('Phase 82: the grid holds only the record\'s rows and the template\'s c
     expect(onRowsChange).not.toHaveBeenCalled();
   });
 
-  it('h. box height: as tall as the rows up to 500 px, capped above; recalculated after addRow and deleteSelectedRow', async () => {
+  it('h. box height: as tall as the rows up to 10 data rows, capped above; recalculated after addRow and deleteSelectedRow', async () => {
     const small = mount(template(3), rowsOf(5));
     const fiveRows = neededHeight(FIRST_DATA_ROW + 5);
     expect(fiveRows).toBeLessThanOrEqual(500);
@@ -495,7 +495,7 @@ describe('Phase 82: the grid holds only the record\'s rows and the template\'s c
     const large = mount(template(3), rowsOf(40));
     expect(neededHeight(FIRST_DATA_ROW + 40)).toBeGreaterThan(500);
     await settle();
-    expect(large.container.style.height).toBe('500px');
+    expect(large.container.style.height).toBe(`${neededHeight(FIRST_DATA_ROW + 10)}px`);
   });
 
   it('h2. the fallback className keeps only w-full (no fixed or minimum height class)', () => {
@@ -539,10 +539,10 @@ describe('Phase 82 correction 2: the box is never larger than the sheet (TREB pa
     expect(paddingLayouts(sheet.id)).toEqual([]);
   });
 
-  it('l. 30-row record: box 500 px tall; the rows stay FIRST_DATA_ROW + 30', async () => {
+  it('l. 30-row record: box 10 data rows tall; the rows stay FIRST_DATA_ROW + 30', async () => {
     const { container } = mount(template(3), rowsOf(30));
     await settle();
-    expect(container.style.height).toBe('500px');
+    expect(container.style.height).toBe(`${neededHeight(FIRST_DATA_ROW + 10)}px`);
     expect(mainSheet().rows).toBe(FIRST_DATA_ROW + 30);
     expect(mainSheet().columns).toBe(3);
     expect(paddingLayouts()).toEqual([]);

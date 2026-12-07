@@ -51,11 +51,13 @@ import {
   keepRequiredRounds,
   recordStandardEnvFromKey,
   recordStandardEnvKey,
+  recordNumberInputsKey,
   requiredRoundIndexes,
   tickedCheckboxKey,
+  withRecordNumberInputs,
   type RecordStandardEnv,
 } from '../../../services/recordEnvironment';
-import { directionIds, recordCheckboxIds } from '../../../services/recorderTemplateValidation';
+import { directionIds, recordCheckboxIds, recordNumberInputIds } from '../../../services/recorderTemplateValidation';
 import {
   filterStandardOptionsByCategory,
   findMissingConstantErrors,
@@ -78,6 +80,7 @@ import { equipmentControlService } from '../../../services/equipmentControlServi
 import { loadEquipmentConstants } from '../../../services/standardResolutionService';
 import type { EquipmentConstantValues } from '../../../services/referenceStandardVariables';
 import { FORCE_UNITS } from '../../../services/forceUnits';
+import { draftStartingRows } from '../../../services/draftStartingRows';
 import { evaluateMockup } from '../../../services/recorderTemplateMockup';
 import { findUnresolvedMarkers, normaliseRemark, unresolvedMarker, type InterpolationResult } from '../../../services/reportBlockText';
 import type { ComputedTraceNode, TraceStandardIdentity } from '../formula';
@@ -86,6 +89,7 @@ import type {
   EquipmentRecord,
   ForceUnit,
   RecordDirectionData,
+  RecordInputValue,
   RecordRow,
   RecorderTemplate,
   RoundEnvironment,
@@ -96,13 +100,17 @@ const TEST_RECORD_ID = 'test-data';
 const TEST_RECORD_STATUS = 'draft';
 
 /**
- * One blank row to start, as the old Test Data had — not a new draft's
- * `defaultRowCount` blank rows. A summary such as col_max over a formula
- * column waits while any row is blank (the record page does the same), so
- * extra blank rows would hide the summary until deleted. "+ Add Row" adds more.
+ * Phase 88C4 (owner ruling G4): Test Data starts like a new record — the same
+ * blank rows a new draft gets, `min(defaultRowCount, 5)` (draftStartingRows,
+ * shared with calibrationRecordService). Without directions these are the
+ * record's rows; with directions every direction gets this many and the
+ * record-level rows stay [], as on a new draft. Accepted consequence: a summary
+ * such as col_max over a formula column waits while any row is blank (the
+ * record page does the same), so it shows only once the extra rows are filled
+ * or removed with "− Delete Selected Row" (one row at a time).
  */
-function startingRows(): RecordRow[] {
-  return [{} as RecordRow];
+function startingRows(template: RecorderTemplate): RecordRow[] {
+  return draftStartingRows(template.defaultRowCount);
 }
 
 /** Every column's and summary field's formula name, for the grey key above a grid (D2, option 2A). */
@@ -172,17 +180,18 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
   // ── The local "record". Lost on leaving the tab (D3). ──
   const [uucResolution, setUucResolution] = useState('');
   const [uucUnit, setUucUnit] = useState('');
-  const [recordInputs, setRecordInputs] = useState<Record<string, boolean | string>>({});
+  // Phase 88A: a number input starts blank like a text field (awaiting-input, never a default).
+  const [recordInputs, setRecordInputs] = useState<Record<string, RecordInputValue>>({});
   const [environment, setEnvironment] = useState<RoundEnvironment[]>([]);
   const [reportUnit, setReportUnit] = useState<ForceUnit | undefined>(undefined);
   const [columnUnits, setColumnUnits] = useState<Record<string, string>>({});
-  const [initialRows] = useState<RecordRow[]>(() => (hasDirections ? [] : startingRows()));
+  const [initialRows] = useState<RecordRow[]>(() => (hasDirections ? [] : startingRows(template)));
   const [rows, setRows] = useState<RecordRow[]>(initialRows);
   // As on the record page: the whole directions map lives here, every panel
   // reports through onPatch, and the ref mirrors the latest map so two
   // changes in one tick never overwrite each other.
   const [directions, setDirections] = useState<Record<string, RecordDirectionData>>(() =>
-    Object.fromEntries((template.directions ?? []).map((direction) => [direction.id, { rows: startingRows() }])),
+    Object.fromEntries((template.directions ?? []).map((direction) => [direction.id, { rows: startingRows(template) }])),
   );
   const directionsRef = useRef(directions);
   directionsRef.current = directions;
@@ -287,6 +296,10 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
   // Primitive keys for the hooks, exactly as the record page builds them (freeze class).
   const recordCheckboxIdList = useMemo(() => recordCheckboxIds(template), [template]);
   const tickedRecordInputs = tickedCheckboxKey(recordCheckboxIdList, recordInputs);
+  // Phase 88A: the number inputs (REC_<id>), '' when the template has none.
+  const recordNumberIdList = useMemo(() => recordNumberInputIds(template), [template]);
+  const recordNumberKey = recordNumberInputsKey(recordNumberIdList, recordInputs);
+  const recordInputEnv = withRecordNumberInputs({ checkboxIds: recordCheckboxIdList, values: recordInputs }, recordNumberIdList);
   const requiredRoundsKey = requiredRoundIndexes(template, recordInputs).join(',');
   const requiredRounds = useMemo(
     () => (requiredRoundsKey ? requiredRoundsKey.split(',').map(Number) : []),
@@ -313,12 +326,13 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
     undefined,
     '',
     recordStandardsKey,
+    recordNumberKey,
   );
   // The record page's "re-run when an input changes" effects, in one.
   useEffect(() => {
     liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportUnit, uucResolution, uucUnit, tickedRecordInputs, recordStandardsKey]);
+  }, [reportUnit, uucResolution, uucUnit, tickedRecordInputs, recordStandardsKey, recordNumberKey]);
 
   const columnUnitMismatches = useMemo(
     () => findColumnUnitReportUnitMismatches(template, reportUnit, columnUnits),
@@ -402,7 +416,7 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
           environment,
           reportUnit,
           { uucResolution, uucUnit },
-          { checkboxIds: recordCheckboxIdList, values: recordInputs },
+          recordInputEnv,
           undefined,
           recordStandardEnvFromKey(recordStandardsKey),
         ),
@@ -459,7 +473,7 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
             environment,
             data.reportUnit,
             uuc,
-            { checkboxIds: recordCheckboxIdList, values: recordInputs },
+            recordInputEnv,
             {
               directionIds: directionIds(template),
               current: direction.id,
@@ -483,7 +497,7 @@ export const TestDataRecordPreview: React.FC<{ template: RecorderTemplate }> = (
         environment,
         reportUnit,
         { uucResolution, uucUnit },
-        { checkboxIds: recordCheckboxIdList, values: recordInputs },
+        recordInputEnv,
         undefined,
         recordStandardEnvFromKey(recordStandardsKey),
       );

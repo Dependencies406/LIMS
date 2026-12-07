@@ -14,8 +14,9 @@
  *     conclusionOf (the function approve calls) runs on them, so a conclusion
  *     that is not null is exactly what approve would store from the same data.
  *   - `approveBlockers`: why Approve is disabled, one sentence per reason, in
- *     the order of approve's refusals (V43: the approver entered no hand value
- *     and holds the latest confirmation of every formula; V49: the approver is
+ *     the order of approve's refusals (V43: the approver entered no hand value;
+ *     every formula has a confirmation, by any holder of approve (2026-11-27:
+ *     the approver no longer has to hold the latest one); V49: the approver is
  *     not the preparer). A step that disagrees and a formula that does not
  *     conform are NOT blockers (V54: the conclusion says so).
  *   - `approvedSignatureRoom`: the largest drawing the record can take, measured
@@ -30,7 +31,7 @@
  * never imported here.
  */
 
-import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../validationDossierBuild';
+import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from './documentSize';
 import { APPROVE_PERMISSION } from './cpConfirmationModel';
 import { compareHandValue, conclusionOf } from './verificationRecord';
 import type { CalculationInventory } from './calculationInventory';
@@ -58,8 +59,6 @@ export const REVIEW_TEXT = {
   enteredByApprover: (steps: readonly number[]): string =>
     `You entered hand values in this record (steps ${steps.join(', ')}); the approver enters none.`,
   unconfirmed: (n: number): string => `${n} formula(s) not confirmed against the CP yet.`,
-  notYours: (n: number): string =>
-    `The latest confirmation of ${n} formula(s) is not yours; the approver confirms every formula.`,
   tooLarge: 'This verification record is too large to hold the approval.',
   noCpCode: 'The CP code is not saved yet (Formula confirmation against the CP).',
   busy: 'Wait for the current work to finish.',
@@ -241,11 +240,6 @@ export function approveBlockers(args: ApproveBlockerArgs): string[] {
     const unconfirmed = chains.filter((chain) => chain.length === 0).length;
     if (unconfirmed > 0) {
       reasons.push(REVIEW_TEXT.unconfirmed(unconfirmed));
-      others = true;
-    }
-    const notYours = chains.filter((chain) => chain.length > 0 && chain[chain.length - 1].confirmedBy !== uid).length;
-    if (notYours > 0) {
-      reasons.push(REVIEW_TEXT.notYours(notYours));
       others = true;
     }
   }

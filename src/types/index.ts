@@ -1089,18 +1089,30 @@ export interface RecordNumberFormat {
  * Phase 49D — one record-level input, defined by the template author and
  * filled in once per record (not per row). A checkbox is exposed to formulas
  * as `REC_<id>` (1 ticked, 0 not); a text field is not a formula variable.
+ *
+ * Phase 88A — a number field is typed once per record (e.g. an extensometer's
+ * resolution) and is also `REC_<id>`: the number typed, or awaiting-input
+ * while blank or not a number — never 0. Commit refuses it blank and stores
+ * it as a number.
  */
 export interface RecordInputField {
   /** Same shape as section/column ids: `^[A-Z][A-Z0-9]*$`. */
   id: string;
   label: string;
-  type: 'checkbox' | 'text';
+  type: 'checkbox' | 'text' | 'number';
   /**
    * Checkboxes only. When true, the record cannot commit until this box is
    * ticked — an unticked one means the machine's condition is Abnormal.
    */
   mustBeTicked?: boolean;
 }
+
+/**
+ * One value of `CalibrationRecord.recordInputs`: a checkbox's boolean, a text
+ * field's string, a number field's typed text (Draft) or number (committed,
+ * Phase 88A).
+ */
+export type RecordInputValue = boolean | string | number;
 
 /**
  * Phase 49E — the author's settings for one environment round. Entry i of
@@ -1235,6 +1247,16 @@ export interface RecorderTemplate {
    * mean the same thing. Needs at least one direction to be used.
    */
   directionInputs?: DirectionInputField[];
+  /**
+   * Phase 88C2. Optional, script/fixture only (no Builder UI), never
+   * normalised: absent = the direction inputs show as one row of labelled
+   * boxes, exactly as before. Present = the inputs it names show as a table.
+   */
+  directionInputTable?: {
+    columns: string[];                               // column headings
+    rows: { label: string; inputIds: string[] }[];   // one direction-input id per column
+  };
+  hideDirectionUucBoxes?: boolean;   // true = per-direction Resolution and Unit boxes not shown
   /**
    * Phase 61A. Equipment Control category codes (e.g. 'DMN') the row's
    * standard picker is limited to. Absent and `[]` mean the same thing: every
@@ -1444,8 +1466,11 @@ export interface CalibrationRecord {
    * field id: a boolean for a checkbox, a string for a text field. Optional;
    * absent means `{}` (every checkbox unticked, every text field blank).
    * Written through `updateDraftRecord` while Draft, frozen with the rest.
+   *
+   * Phase 88A: a number field holds the text as typed while Draft, and the
+   * number itself once committed.
    */
-  recordInputs?: Record<string, boolean | string>;
+  recordInputs?: Record<string, RecordInputValue>;
   /**
    * Phase 49F. Keyed by `TemplateDirection.id`, present only when the pinned
    * template has directions. Such a record keeps `rows: []` and `summary: {}`,

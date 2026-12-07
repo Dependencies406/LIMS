@@ -269,12 +269,14 @@ export const ReviewSection: React.FC<{
   const notify = useRef(onEntriesLoaded);
   notify.current = onEntriesLoaded;
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  // Set true on every mount: React StrictMode (dev) runs mount -> cleanup -> mount,
+  // and a ref left false here dropped the loaded hand values ("Loading hand values..." forever).
+  useEffect(() => {
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const recordId = record.id;
   const load = useCallback(async (): Promise<void> => {

@@ -153,6 +153,9 @@ function startAt(path: string) {
 
 const description = () => document.querySelector('textarea') as HTMLTextAreaElement;
 const typeIn = (el: Element, value: string) => fireEvent.change(el, { target: { value } });
+// 81D: after a browser Back the whole App renders again; under the full suite's load that took longer than Testing
+// Library's 1 s default (79C, 80H, 80J3 runs). What is checked is unchanged; only the wait is longer.
+const AFTER_BACK = { timeout: 5000 };
 
 beforeEach(() => {
   mockGetCustomerByCode.mockResolvedValue({ id: 'C1', customerCode: 'C1', name: 'Acme Lab' });
@@ -270,10 +273,10 @@ describe('Phase 77 work note page', () => {
 
     // No stray guard entry: Back goes to the work note page, once more to the instrument page.
     await act(async () => window.history.back());
-    await screen.findByText('Work note');
+    await screen.findByText('Work note', undefined, AFTER_BACK);
     expect(screen.queryByRole('dialog')).toBeNull();
     await act(async () => window.history.back());
-    await screen.findByRole('button', { name: 'Add work entry' });
+    await screen.findByRole('button', { name: 'Add work entry' }, AFTER_BACK);
     expect(window.location.pathname).toBe(INSTRUMENT_PATH);
     // the message was shown once only
     expect(screen.queryByText('Work entry saved.')).toBeNull();
@@ -329,9 +332,9 @@ describe('Phase 77 work note page', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
 
     await act(async () => window.history.back());
-    await screen.findByText('Work note');
+    await screen.findByText('Work note', undefined, AFTER_BACK);
     await act(async () => window.history.back());
-    await screen.findByRole('button', { name: 'Add work entry' });
+    await screen.findByRole('button', { name: 'Add work entry' }, AFTER_BACK);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

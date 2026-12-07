@@ -148,7 +148,7 @@ documentation surface for no benefit.
 Lowercase `col_*`, per ADR-010.
 
 `col_mean(COL)` · `col_max(COL)` · `col_min(COL)` · `col_sum(COL)` ·
-`col_count(COL)` · `col_stdev(COL)`
+`col_count(COL)` · `col_stdev(COL)` · `col_maxgap(COL)`
 
 - The argument must be a **bare column reference** — never an expression.
   `col_mean(CAL_IND)` is valid; `col_mean(CAL_IND * 2)` is not.

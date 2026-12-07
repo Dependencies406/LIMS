@@ -34,12 +34,51 @@ import type { RecordRow, RoundEnvironment } from '../../../types';
 import type { StandardsById } from '../../recorderTemplateMockup';
 import { makeStandardKey } from '../../referenceStandardVariables';
 import { recordCheckboxIds } from '../../recorderTemplateValidation';
-import type {
-  ExpectedText,
-  ExpectedValue,
-  ReferenceCase,
-  ReferenceCaseDirectionInput,
-} from '../../referenceCaseComparison';
+// The case's types, copied here in Phase 80K1 when the old comparison engine was removed (V126).
+/** ADR-018 D6. */
+export type ReferenceCaseSource = 'hand-calculation' | 'legacy-workbook' | 'published-example' | 'pt-ilc';
+
+export interface ExpectedValue {
+  /** The full-precision value (D5, first rule). A string must be equal; a number uses the case tolerance. */
+  stored?: number | string;
+  /** Compare a stored NUMBER with ===, no tolerance (a class, the CMC, the 2-significant-figure U). */
+  exact?: true;
+  /** The text as printed (D5, second rule): an exact string. Columns only. */
+  reported?: string;
+  /** Present when this expected value deliberately differs from the case's source: what differs, whose decision. */
+  deviation?: string;
+}
+export interface ExpectedText { text: string; deviation?: string }
+
+export interface ReferenceCaseDirectionInput {
+  rows: RecordRow[];                    // every row must hold data
+  reportUnit: string;
+  inputs?: Record<string, string>;      // direction input boxes, as typed
+  uucResolution?: string;               // override of the Job item's value, as RecordDirectionData
+  uucUnit?: string;
+  remark?: string;
+}
+export interface ReferenceCase {
+  id: string;
+  title: string;
+  source: ReferenceCaseSource;
+  sourceNote: string;
+  /** D5: declared per case. A stored number passes when |app - expected| <= absolute OR <= relative x |expected|. */
+  tolerance: { relative: number; absolute: number };
+  inputs: {
+    uucResolution: string;                    // the Job item's resolution text
+    uucUnit: string;                          // the Job item's unit text
+    recordInputs: Record<string, boolean>;    // checkbox record inputs; only true counts as ticked
+    environment: RoundEnvironment[];
+    standards: StandardsById;
+    directions: Record<string, ReferenceCaseDirectionInput>;   // keyed by direction id
+  };
+  expected: Record<string, {                  // keyed by direction id
+    rows: Array<Record<string, ExpectedValue>>;                // rows[i] = input row i; keys like 'M_F1'
+    summary: Record<string, Pick<ExpectedValue, 'stored' | 'exact' | 'deviation'>>;   // keys like 'FN'
+    texts: Record<string, ExpectedText>;                       // keys = text block ids
+  }>;
+}
 import { EXCEL } from './forceIso7500Excel';
 import { FORCE_REV3_TEMPLATE } from './forceIso7500Rev3Template';
 import { FORCE_WORKBOOK_78 } from './forceIso7500WorkbookPrinted';

@@ -23,6 +23,7 @@ import { useUndoRedo } from '../modules/pdf-template-builder/hooks/useUndoRedo';
 import { useClipboard } from '../modules/pdf-template-builder/hooks/useClipboard';
 import type { PdfTemplate, PdfElement, PdfElementType, PdfPage, PdfTemplateScope } from '../modules/pdf-template-builder/types';
 import { PdfComponentScannerModal } from './PdfComponentScannerModal';
+import { PdfTemplateBuilderPreviewPanel } from './PdfTemplateBuilderPreviewPanel';
 import { Button } from './common';
 
 export interface PdfTemplateBuilderModalProps {
@@ -100,6 +101,8 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
   const [saving, setSaving] = useState(false);
   const [showSaveSuccess, setShowSaveSuccess] = useState(false);
   const [showComponentScanner, setShowComponentScanner] = useState(false);
+  /** Phase 89A: the template as it was on screen when Preview PDF was clicked (null = panel closed). */
+  const [previewTemplate, setPreviewTemplate] = useState<PdfTemplate | null>(null);
   const [activePageId, setActivePageId] = useState<string>('');
   const [activeLeftSidebarTab, setActiveLeftSidebarTab] = useState<'add' | 'layers' | 'pages'>('layers');
   /** The element just added from the Add tab: its selection must not switch to Layers. */
@@ -1018,6 +1021,16 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
               <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
               <span>Scan</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setPreviewTemplate(getCurrentTemplate())}
+              disabled={!isReady || !isAssigned(template)}
+              className="px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap hover:bg-gray-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              style={{ backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db' }}
+              title={isAssigned(template) ? 'Preview this template, as on screen, filled with existing data' : 'Choose the module (Used for) first'}
+            >
+              Preview PDF
+            </button>
             <Button variant="primary" size="sm" loading={saving} disabled={saving || !isReady || !templateName.trim()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleSave(); }}>
               Save
             </Button>
@@ -1483,6 +1496,9 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
       </div>
     )}
     <PdfComponentScannerModal isOpen={showComponentScanner} onClose={() => setShowComponentScanner(false)} />
+    {previewTemplate && (
+      <PdfTemplateBuilderPreviewPanel template={previewTemplate} onClose={() => setPreviewTemplate(null)} />
+    )}
     </>
   );
 };

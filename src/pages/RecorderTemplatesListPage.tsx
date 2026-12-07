@@ -206,15 +206,6 @@ export const RecorderTemplatesListPage: React.FC = () => {
                   {template.version > 0 && (
                     <button
                       type="button"
-                      onClick={() => navigate(`/recorder-templates/${template.id}/validation`)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"
-                    >
-                      Validation
-                    </button>
-                  )}
-                  {template.version > 0 && (
-                    <button
-                      type="button"
                       onClick={() => navigate(`/recorder-templates/${template.id}/verification`)}
                       className="px-2.5 py-1.5 text-xs font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"
                     >

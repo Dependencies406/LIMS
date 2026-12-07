@@ -863,6 +863,22 @@ function applyColumnAggregate(name: string, values: number[]): number {
         throw invalidComputation('col_stdev needs at least 2 rows.');
       }
       return requireFinite(sampleStandardDeviation(values), `${name}()`);
+    case 'col_maxgap': {
+      // Phase 88B: the largest difference between neighbouring values after
+      // sorting ascending, over the same values every aggregate reads (an empty
+      // cell has already made the column wait, above). Fewer than 2 values have
+      // no neighbour, so it fails the way col_stdev does. A sorted COPY, so the
+      // values reported to the trace stay in row order.
+      if (values.length < 2) {
+        throw invalidComputation('col_maxgap needs at least 2 rows.');
+      }
+      const sorted = [...values].sort((a, b) => a - b);
+      let largest = 0;
+      for (let i = 1; i < sorted.length; i++) {
+        largest = Math.max(largest, sorted[i] - sorted[i - 1]);
+      }
+      return requireFinite(largest, `${name}()`);
+    }
     default:
       throw invalidComputation(`Unknown column aggregate '${name}'.`);
   }

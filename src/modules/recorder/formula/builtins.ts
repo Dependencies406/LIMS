@@ -144,6 +144,8 @@ export const COLUMN_AGGREGATES = [
   'col_sum',
   'col_count',
   'col_stdev',
+  // Phase 88B: the largest gap between neighbouring values once sorted.
+  'col_maxgap',
 ] as const;
 
 export type ColumnAggregateName = (typeof COLUMN_AGGREGATES)[number];

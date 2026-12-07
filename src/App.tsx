@@ -36,12 +36,7 @@ import { ToastContainer } from './components/Toast';
 import { useToast } from './hooks/useToast';
 import './index.css';
 
-// Phase 79B: loaded on demand, so App's import graph stays free of the dossier
-// services (and so of services/firebase.ts) and of the built-in Reference Cases.
-const TemplateValidationPage = React.lazy(() =>
-  import('./pages/TemplateValidationPage').then((module) => ({ default: module.TemplateValidationPage })),
-);
-// Phase 80I1: the Template Verification page, loaded on demand as the validation page is.
+// Phase 80I1: the Template Verification page, loaded on demand.
 const TemplateVerificationPage = React.lazy(() =>
   import('./pages/TemplateVerificationPage').then((module) => ({ default: module.TemplateVerificationPage })),
 );
@@ -202,17 +197,6 @@ const AppContent: React.FC = () => {
               </AdminRoute>
             }
           />
-          <Route
-            path="recorder-templates/:templateId/validation"
-            element={
-              <AdminRoute>
-                <React.Suspense fallback={<div className="p-8 text-sm text-gray-400">Loading…</div>}>
-                  <TemplateValidationPage />
-                </React.Suspense>
-              </AdminRoute>
-            }
-          />
-
           {/* Voided Records (Admin Only, ADR-016) */}
           <Route
             path="records/voided"

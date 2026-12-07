@@ -1,0 +1,347 @@
+{
+  "madeAt": "2026-11-04T02:15:56.881Z",
+  "fixes": [
+    {
+      "jobDocId": "job-1782878330606",
+      "jobId": "SCS-CAL-26021",
+      "index": 0,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "746248 (QA-AG004)",
+      "after": "746248"
+    },
+    {
+      "jobDocId": "job-1782878330606",
+      "jobId": "SCS-CAL-26021",
+      "index": 1,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "746248 (QA-AG004)",
+      "after": "746248"
+    },
+    {
+      "jobDocId": "job-1782878330606",
+      "jobId": "SCS-CAL-26021",
+      "index": 2,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Displacement",
+      "before": "746248 (QA-AG004)",
+      "after": "746248"
+    },
+    {
+      "jobDocId": "job-1782878330606",
+      "jobId": "SCS-CAL-26021",
+      "index": 3,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "746248 (QA-AG004)",
+      "after": "746248"
+    },
+    {
+      "jobDocId": "job-1784002860088",
+      "jobId": "SCS-CAL-26025",
+      "index": 0,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "860680 (ID: BKB-QA-UTM-01)",
+      "after": "860680"
+    },
+    {
+      "jobDocId": "job-1784002860088",
+      "jobId": "SCS-CAL-26025",
+      "index": 1,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "860680 (ID: BKB-QA-UTM-01)",
+      "after": "860680"
+    },
+    {
+      "jobDocId": "job-1784002860088",
+      "jobId": "SCS-CAL-26025",
+      "index": 2,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Displacement",
+      "before": "860680 (ID: BKB-QA-UTM-01)",
+      "after": "860680"
+    },
+    {
+      "jobDocId": "job-1784002860088",
+      "jobId": "SCS-CAL-26025",
+      "index": 3,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "860680 (ID: BKB-QA-UTM-01)",
+      "after": "860680"
+    },
+    {
+      "jobDocId": "job-1784186818656",
+      "jobId": "SCS-CAL-26027",
+      "index": 0,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "166453/2005 (ID: QCI-437)",
+      "after": "166453/2005"
+    },
+    {
+      "jobDocId": "job-1784186818656",
+      "jobId": "SCS-CAL-26027",
+      "index": 1,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "166453/2005 (ID: QCI-437)",
+      "after": "166453/2005"
+    },
+    {
+      "jobDocId": "job-1784186818656",
+      "jobId": "SCS-CAL-26027",
+      "index": 2,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "157962/2003 (ID: QCI-412)",
+      "after": "157962/2003"
+    },
+    {
+      "jobDocId": "job-1784186818656",
+      "jobId": "SCS-CAL-26027",
+      "index": 3,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "157962/2003 (ID: QCI-412)",
+      "after": "157962/2003"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 0,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "187559/2009 (ID: MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 1,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "187559/2009 (ID: MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 2,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "187559/2009 (ID: MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 3,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "187559/2009 (ID: MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 4,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "187559/2009 (ID: MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 5,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "187559/2009 (ID: MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 6,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Displacement",
+      "before": "187559/2009 (ID:MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 7,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "187559/2009 (ID: MS34-001-MB222)",
+      "after": "187559/2009"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 8,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "5966B17570 (ID:MS34-005-MB222)",
+      "after": "5966B17570"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 9,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Displacement",
+      "before": "5966B17570 (ID: MS34-005-MB222)",
+      "after": "5966B17570"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 10,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "5966B17570 (ID: MS34-005-MB222)",
+      "after": "5966B17570"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 11,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "3345B17569 (ID: MS34-004-MB222)",
+      "after": "3345B17569"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 12,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "3345B17569 (ID: MS34-004-MB222)",
+      "after": "3345B17569"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 13,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Displacement",
+      "before": "3345B17569 (ID: MS34-004-MB222)",
+      "after": "3345B17569"
+    },
+    {
+      "jobDocId": "job-1784529440726",
+      "jobId": "SCS-CAL-26028",
+      "index": 14,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "3345B17569 (ID: MS34-004-MB222)",
+      "after": "3345B17569"
+    },
+    {
+      "jobDocId": "job-1784866908155",
+      "jobId": "SCS-CAL-26029",
+      "index": 0,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "192503/2010 (ID: 03/71/05)",
+      "after": "192503/2010"
+    },
+    {
+      "jobDocId": "job-1784866908155",
+      "jobId": "SCS-CAL-26029",
+      "index": 1,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "192503/2010 (ID: 03/71/05)",
+      "after": "192503/2010"
+    },
+    {
+      "jobDocId": "job-1784866908155",
+      "jobId": "SCS-CAL-26029",
+      "index": 2,
+      "itemId": "",
+      "itemName": "Universal Testing Machine",
+      "before": "DO725249/2016 (ID: 03/71/06)",
+      "after": "DO725249/2016"
+    },
+    {
+      "jobDocId": "job-1784866908155",
+      "jobId": "SCS-CAL-26029",
+      "index": 3,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Displacement",
+      "before": "DO725249/2016 (ID: 03/71/06)",
+      "after": "DO725249/2016"
+    },
+    {
+      "jobDocId": "job-1784866908155",
+      "jobId": "SCS-CAL-26029",
+      "index": 4,
+      "itemId": "",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "DO725249/2016 (ID: 03/71/06)",
+      "after": "DO725249/2016"
+    },
+    {
+      "jobDocId": "job-1785913552489",
+      "jobId": "SCS-CAL-26032",
+      "index": 0,
+      "itemId": "1785913552489_eqkld_0",
+      "itemName": "Universal Testing Machine",
+      "before": "730720 (ID: TE0002)",
+      "after": "730720"
+    },
+    {
+      "jobDocId": "job-1788408812148",
+      "jobId": "SCS-CAL-26037",
+      "index": 0,
+      "itemId": "1788408812147_1o0e9_0",
+      "itemName": "Universal Testing Machine",
+      "before": "DO720147 / 2014 (ID: QA / 285)",
+      "after": "DO720147 / 2014"
+    },
+    {
+      "jobDocId": "job-1788408812148",
+      "jobId": "SCS-CAL-26037",
+      "index": 1,
+      "itemId": "1788408837559_346hu",
+      "itemName": "UTM - Crosshead Displacement",
+      "before": "DO720147 / 2014 (ID: QA / 285)",
+      "after": "DO720147 / 2014"
+    },
+    {
+      "jobDocId": "job-1788408812148",
+      "jobId": "SCS-CAL-26037",
+      "index": 2,
+      "itemId": "1788408912198_d7vr9",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "DO720147 / 2014 (ID: QA / 285)",
+      "after": "DO720147 / 2014"
+    },
+    {
+      "jobDocId": "job-1792652859959",
+      "jobId": "SCS-CAL-26046",
+      "index": 0,
+      "itemId": "1792652859963_gd6gl",
+      "itemName": "Universal Testing Machine",
+      "before": "166453/2005 (ID: QCI-437)",
+      "after": "166453/2005"
+    },
+    {
+      "jobDocId": "job-1792652859959",
+      "jobId": "SCS-CAL-26046",
+      "index": 1,
+      "itemId": "1793073675509_wvh4n",
+      "itemName": "UTM - Crosshead Speed",
+      "before": "166453/2005 (ID: QCI-437)",
+      "after": "166453/2005"
+    }
+  ]
+}

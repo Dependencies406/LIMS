@@ -83,6 +83,7 @@ const STYLE = [
   '.k{width:200px;background:#fafafa} .note{font-size:12px;color:#444} .wm{position:fixed;top:40%;left:15%;font-size:90px;color:rgba(200,0,0,.07);transform:rotate(-25deg);pointer-events:none;z-index:0}',
   '.banner{border:2px solid #b00000;color:#b00000;font-weight:700;font-size:16px;text-align:center;padding:6px;margin:8px 0} .sup{border:2px solid #7a5200;background:#fff3cd;color:#7a5200;font-weight:600;padding:6px;margin:8px 0}',
   '.bad{color:#b00000;font-weight:600} .good{color:#1d6b2f;font-weight:600} .sig{max-height:56px}',
+  '.calc{display:block;max-width:80mm;max-height:60mm;width:auto;height:auto;margin:4px 0 0}',
   '@page{size:A4;margin:12mm}',
   '@media print{body{max-width:none;padding:0} h2,h3{page-break-after:avoid;break-after:avoid} thead{display:table-header-group} tr{page-break-inside:avoid;break-inside:avoid} .wm{position:fixed}}',
 ].join('\n');
@@ -181,7 +182,7 @@ function stepBlock(content: VerificationReportContent, step: StepView): string {
       `<tr><td class="k">${text(labels.handValue)}</td><td>${code(result.handValue)}</td></tr>`,
       `<tr><td class="k">${text(labels.relativeDifference)}</td><td>${relativeDifferenceHtml(result.relativeDifference)}</td></tr>`,
       `<tr><td class="k">${text(labels.result)}</td><td><span class="${result.agree ? 'good' : 'bad'}">${text(result.resultText)}</span></td></tr>`,
-      `<tr><td class="k">${text(labels.evidence)}</td><td>${text(result.evidence)}</td></tr>`,
+      `<tr><td class="k">${text(labels.evidence)}</td><td>${text(result.evidence)}${result.photo !== null ? `<img class="calc" src="${escapeHtml(result.photo)}" alt="">` : ''}</td></tr>`,
       `<tr><td class="k">${text(labels.enteredBy)}</td><td>${text(result.enteredBy)} · ${text(result.enteredAt)}</td></tr>`,
     );
   }

@@ -58,12 +58,14 @@ import {
   environmentRoundName,
   environmentToEnvMap,
   parseDirectionInput,
+  parseRecordNumberInput,
   recordStandardEnvFromSnapshots,
   requiredRoundIndexes,
+  withRecordNumberInputs,
   type RecordStandardEnv,
   type UucItemText,
 } from './recordEnvironment';
-import { recordCheckboxIds } from './recorderTemplateValidation';
+import { recordCheckboxIds, recordNumberInputIds } from './recorderTemplateValidation';
 import { loadEquipmentConstants, resolveStandardsByKeys } from './standardResolutionService';
 import { toStandardSnapshot, type EquipmentConstantValues } from './referenceStandardVariables';
 import { equipmentControlService } from './equipmentControlService';
@@ -73,6 +75,7 @@ import { convertColumnDisplayValue } from './columnConversion';
 import { unitConversionRuleService } from './unitConversionRuleService';
 import { findUnresolvedMarkers, normaliseRemark, textBlocksUseRemark, unresolvedMarker } from './reportBlockText';
 import { matchUserFromAssignedStaffValue, userService } from './userService';
+import { draftStartingRows } from './draftStartingRows';
 
 /**
  * Firestore cannot store `undefined`, and snapshot dates must go in as Timestamps.
@@ -100,7 +103,8 @@ function standardSnapshotToDocument(snapshot: ReferenceStandardSnapshot | Enviro
  * seeds exactly `rows.length` (see its own file), never padding a shorter
  * record back up to `defaultRowCount`.
  */
-const DRAFT_STARTING_ROW_CAP = 5;
+// Phase 88C4: DRAFT_STARTING_ROW_CAP (5) and draftStartingRows() now live in ./draftStartingRows (imported above),
+// shared with the builder's Test Data tab (owner ruling G4).
 
 /**
  * Phase 22 Task 3: trims TRAILING wholly-empty rows down to the last row
@@ -505,7 +509,10 @@ function evaluateDirectionsForCommit(
       record.environment,
       data?.reportUnit,
       uuc,
-      { checkboxIds: recordCheckboxIds(snapshot), values: record.recordInputs },
+      withRecordNumberInputs(
+        { checkboxIds: recordCheckboxIds(snapshot), values: record.recordInputs },
+        recordNumberInputIds(snapshot),
+      ),
       {
         directionIds: allDirectionIds,
         current: direction.id,
@@ -808,6 +815,12 @@ interface CommitEvaluation {
    */
   recordStandardSnapshots: Record<string, RecordStandardSnapshot> | null;
   conversionSnapshots: Record<string, ConversionCellSnapshot>;
+  /**
+   * Phase 88A: the record's inputs with every number input as the number
+   * itself. Null when the pinned template has no number inputs, and then
+   * nothing new is written (the Draft's recordInputs stay as they are).
+   */
+  recordInputs: CalibrationRecord['recordInputs'] | null;
   /** The Job item values the record was evaluated with, frozen on contextSnapshot.item (49B, 50C). */
   itemUuc: { uucResolution: string; uucUnit: string };
   itemCertificate: {
@@ -967,7 +980,10 @@ function evaluateForCommit(
     record.environment,
     record.reportUnit,
     currentItemUuc,
-    { checkboxIds: recordCheckboxIds(snapshot), values: record.recordInputs },
+    withRecordNumberInputs(
+      { checkboxIds: recordCheckboxIds(snapshot), values: record.recordInputs },
+      recordNumberInputIds(snapshot),
+    ),
     undefined,
     recordStandardEnv,
   );
@@ -978,6 +994,22 @@ function evaluateForCommit(
   for (const field of snapshot.recordInputs ?? []) {
     if (field.type === 'checkbox' && field.mustBeTicked && record.recordInputs?.[field.id] !== true) {
       issues.push(`Machine condition Abnormal: '${field.label}' is not ticked. This record cannot be committed.`);
+    }
+  }
+
+  // Phase 88A: every number record input must hold a number (owner ruling
+  // X13), the same rule as a direction input box (:519-527) — blank is "not
+  // entered yet", never 0. The committed record keeps the number itself,
+  // frozen with the other record inputs. Null for a template without number
+  // inputs, which then writes nothing new.
+  let committedRecordInputs: CalibrationRecord['recordInputs'] | null = null;
+  for (const field of snapshot.recordInputs ?? []) {
+    if (field.type !== 'number') continue;
+    const value = parseRecordNumberInput(record.recordInputs?.[field.id]);
+    if (value === null) {
+      issues.push(`Record input '${field.label?.trim() || field.id}' needs a number.`);
+    } else {
+      committedRecordInputs = { ...(committedRecordInputs ?? record.recordInputs ?? {}), [field.id]: value };
     }
   }
 
@@ -1080,6 +1112,7 @@ function evaluateForCommit(
     environmentInstrument,
     recordStandardSnapshots,
     conversionSnapshots,
+    recordInputs: committedRecordInputs,
     itemUuc: currentItemUuc,
     itemCertificate: currentItemCertificate,
     jobReceivedDate: currentJobReceivedDate,
@@ -1566,11 +1599,7 @@ export const calibrationRecordService = {
         throw new Error(`Recorder template "${template.name}" is active but its published version is missing.`);
       }
 
-      const startingRows = (): RecordRow[] =>
-        Array.from(
-          { length: Math.min(version.snapshot.defaultRowCount, DRAFT_STARTING_ROW_CAP) },
-          () => ({} as RecordRow),
-        );
+      const startingRows = (): RecordRow[] => draftStartingRows(version.snapshot.defaultRowCount);
       // Phase 49F: with directions, every direction starts with the blank rows
       // a record without directions gets, and the record-level rows stay [].
       const templateDirections = version.snapshot.directions ?? [];
@@ -1753,6 +1782,9 @@ export const calibrationRecordService = {
           // Absent with directions (each direction carries its own, below) and
           // for a template without a text block, which writes what it always did.
           ...(evaluation.reportText ? { reportText: evaluation.reportText } : {}),
+          // Phase 88A: the number record inputs as numbers. Absent for a
+          // template without them, which writes what it always did.
+          ...(evaluation.recordInputs ? { recordInputs: evaluation.recordInputs } : {}),
           // Phase 49F: ONLY the ticked directions, so a direction that is not
           // ticked keeps nothing in the committed record (F4). Replaces the
           // draft's whole map. Absent for a template without directions.

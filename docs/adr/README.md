@@ -28,7 +28,11 @@ Supporting documents:
 | [015](ADR-015-display-time-unit-conversion.md) | Display-time unit conversion for non-force units; shared rule library | Accepted |
 | [016](ADR-016-voiding-records.md) | Voiding records: soft delete, admin-only, releases a pinned version | Accepted |
 | [017](ADR-017-report-blocks.md) | Report blocks: tables and text with their own row axis; third evaluation context | Accepted |
-| [018](ADR-018-recorder-template-validation.md) | Two-tier validation; Calculation Trace as primary evidence; documentation-only at the template tier | Accepted |
+| [018](ADR-018-recorder-template-validation.md) | Two-tier validation; Calculation Trace as primary evidence; documentation-only at the template tier | Accepted (partly superseded by 022) |
+| [019](ADR-019-certificate-number-allocation.md) | Allocate certificate numbers on the server; anyone signed in may allocate | Accepted (implementation not started) |
+| [020](ADR-020-template-id-rename.md) | Renaming a template ID is an explicit, previewed action | Accepted |
+| [021](ADR-021-equipment-constants-in-formulas.md) | Equipment constants are reachable from formulas as `STD_K{n}` | Accepted |
+| [022](ADR-022-template-verification.md) | Template Verification: blind hand calculation on mock-up inputs, two people, formula confirmed against the CP | Accepted |
 
 **Note:** ADR-004 was **revised** after deeper reading of `pdfTemplateRenderer.ts`
 — its original premises about the PDF type system, pagination, and element

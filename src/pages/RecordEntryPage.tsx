@@ -81,9 +81,11 @@ import {
   recordStandardEnvKey,
   tickedCheckboxKey,
   enabledDirections,
+  recordNumberInputsKey,
+  withRecordNumberInputs,
   type RecordStandardEnv,
 } from '../services/recordEnvironment';
-import { recordCheckboxIds, directionIds } from '../services/recorderTemplateValidation';
+import { recordCheckboxIds, directionIds, recordNumberInputIds } from '../services/recorderTemplateValidation';
 import {
   DirectionPanel,
   type DirectionPanelHandle,
@@ -449,6 +451,13 @@ export default function RecordEntryPage() {
     [state?.template],
   );
   const tickedRecordInputs = tickedCheckboxKey(recordCheckboxIdList, state?.record.recordInputs);
+  // Phase 88A: the number record inputs (REC_<id>), as one string for the
+  // hook ('' when the template has none, so it behaves exactly as before).
+  const recordNumberIdList = React.useMemo(
+    () => (state ? recordNumberInputIds(state.template) : []),
+    [state?.template],
+  );
+  const recordNumberKey = recordNumberInputsKey(recordNumberIdList, state?.record.recordInputs);
 
   // Phase 49E: the rounds this record must fill. Computed once per render as
   // a string ('1,2,5') and memoised on it, so the array keeps its identity
@@ -528,6 +537,7 @@ export default function RecordEntryPage() {
     undefined,
     '',
     recordStandardsKey,
+    recordNumberKey,
   );
 
   // ADR-015 D6: cells where conversion was needed but could not be applied,
@@ -627,7 +637,7 @@ export default function RecordEntryPage() {
           environment,
           state.record.reportUnit,
           { uucResolution, uucUnit },
-          { checkboxIds: recordCheckboxIdList, values: state.record.recordInputs },
+          withRecordNumberInputs({ checkboxIds: recordCheckboxIdList, values: state.record.recordInputs }, recordNumberIdList),
           undefined,
           recordStandardEnvFromKey(recordStandardsKey),
         ),
@@ -713,11 +723,12 @@ export default function RecordEntryPage() {
   }, [uucResolution, uucUnit]);
 
   // Phase 49D: same again for REC_* — keyed on the ticked-boxes string.
+  // Phase 88A: and on the number inputs' string ('' without any).
   useEffect(() => {
     if (!state) return;
     liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tickedRecordInputs]);
+  }, [tickedRecordInputs, recordNumberKey]);
 
   // Phase 67B: same again for RSTD_* — a pick or its constants arriving.
   useEffect(() => {

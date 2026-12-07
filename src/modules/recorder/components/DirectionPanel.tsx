@@ -35,8 +35,11 @@ import {
   effectiveDirectionUuc,
   environmentToEnvMap,
   parseDirectionInput,
+  recordNumberInputsKey,
   recordStandardEnvFromKey,
+  withRecordNumberInputs,
 } from '../../../services/recordEnvironment';
+import { recordNumberInputIds } from '../../../services/recorderTemplateValidation';
 import { findMissingConstantErrors, type StandardOption } from '../../../services/referenceStandardOptions';
 import {
   findColumnUnitReportUnitMismatches,
@@ -52,8 +55,10 @@ import type { StandardsById } from '../../../services/recorderTemplateMockup';
 import type { ComputedTraceNode, TraceStandardIdentity } from '../formula';
 import type {
   ConversionRule,
+  DirectionInputField,
   ForceUnit,
   RecordDirectionData,
+  RecordInputValue,
   RecordRow,
   RecorderTemplate,
   RoundEnvironment,
@@ -95,7 +100,7 @@ export interface DirectionPanelProps {
   /** `tickedCheckboxKey` for REC_*, and the same values unpacked for the trace. */
   tickedRecordInputs: string;
   recordCheckboxIdList: string[];
-  recordInputs: Record<string, boolean | string> | undefined;
+  recordInputs: Record<string, RecordInputValue> | undefined;
   standardsById: StandardsById;
   standardOptions: StandardOption[];
   standardSnapshotLabels: StandardLabelMap;
@@ -177,6 +182,12 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
     data.inputs,
   );
 
+  // Phase 88A: the record's number inputs (REC_<id>), one primitive string for
+  // the hook and the effect below, '' when the template has none — so a
+  // template without them passes exactly what it did before.
+  const numberInputIds = React.useMemo(() => recordNumberInputIds(template), [template]);
+  const numberInputsKey = recordNumberInputsKey(numberInputIds, recordInputs);
+
   const liveRecalc = useLiveRecalculation(
     template,
     data.rows,
@@ -192,6 +203,7 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
     direction.id,
     inputsKey,
     recordStandardsKey,
+    numberInputsKey,
   );
 
   // The page's three "re-run when an input changes" effects, in one: a
@@ -202,7 +214,7 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
   useEffect(() => {
     liveRecalc.handleRowsChange(liveRecalc.getLatestRows());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.reportUnit, uuc.uucResolution, uuc.uucUnit, tickedRecordInputs, inputsKey, recordStandardsKey]);
+  }, [data.reportUnit, uuc.uucResolution, uuc.uucUnit, tickedRecordInputs, inputsKey, recordStandardsKey, numberInputsKey]);
 
   useImperativeHandle(ref, () => ({
     getLatestRows: liveRecalc.getLatestRows,
@@ -244,7 +256,7 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
           environment,
           data.reportUnit,
           uuc,
-          { checkboxIds: recordCheckboxIdList, values: recordInputs },
+          withRecordNumberInputs({ checkboxIds: recordCheckboxIdList, values: recordInputs }, numberInputIds),
           {
             directionIds: directionIdsKey ? directionIdsKey.split(',') : [],
             current: direction.id,
@@ -301,10 +313,57 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
     onPatch(direction.id, { inputs: Object.keys(next).length > 0 ? next : undefined }, false);
   };
 
+  // Phase 88C2: two optional template fields, absent = exactly as before.
+  // `hideDirectionUucBoxes` drops the Resolution and Unit boxes;
+  // `directionInputTable` lays the inputs it names out as a table, below the
+  // other inputs. A table cell holds the same box, without its visible label
+  // (the label stays as aria-label, and as title).
+  const hideUucBoxes = template.hideDirectionUucBoxes === true;
+  const inputTable = template.directionInputTable;
+  const tableInputIds = new Set(inputTable ? inputTable.rows.flatMap((row) => row.inputIds) : []);
+  const looseInputs = declaredInputs.filter((input) => !tableInputIds.has(input.id));
+
+  const renderDirectionInputBox = (input: DirectionInputField, inTable: boolean) => {
+    const inputLabel = input.label?.trim() || input.id;
+    const text = data.inputs?.[input.id] ?? '';
+    const notANumber = text.trim() !== '' && parseDirectionInput(text) === null;
+    return (
+      <div key={input.id} className="flex flex-col gap-0.5">
+        <div className="flex items-center gap-2">
+          {!inTable && <label className="font-medium text-gray-700">{inputLabel}</label>}
+          {isReadOnly ? (
+            <span
+              className="text-gray-600"
+              data-testid={`frozen-input-${direction.id}-${input.id}`}
+              title={inTable ? inputLabel : undefined}
+            >
+              {text !== '' ? text : '—'}
+            </span>
+          ) : (
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label={`${label} ${inputLabel}`}
+              aria-invalid={notANumber}
+              title={inTable ? inputLabel : undefined}
+              value={text}
+              onChange={(e) => handleInputChange(input.id, e.target.value)}
+              onBlur={() => onPatch(direction.id, {}, true)}
+              className={`w-24 border rounded px-2 py-1 text-sm bg-yellow-50 ${notANumber ? 'border-red-500' : 'border-gray-300'}`}
+            />
+          )}
+          <span className="font-mono text-[10px] text-gray-400">DIR_IN_{input.id}</span>
+        </div>
+        {!isReadOnly && notANumber && <span className="text-xs text-red-600">not a number</span>}
+      </div>
+    );
+  };
+
   return (
     <div className="border border-gray-300 rounded-lg p-4 space-y-3" data-testid={`direction-panel-${direction.id}`}>
       <h2 className="text-base font-semibold text-gray-900">{label}</h2>
 
+      {(usesReportUnit || !hideUucBoxes) && (
       <div className="flex flex-wrap items-center gap-4 text-sm">
         {/* Phase 63A: only for a template that reads the reporting unit (e.g. not Crosshead, mm only). */}
         {usesReportUnit && (
@@ -329,7 +388,9 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
           </div>
         )}
 
-        {/* F3: blank means the Job item's value, shown as the placeholder. */}
+        {/* F3: blank means the Job item's value, shown as the placeholder.
+            Phase 88C2: not shown when the template sets hideDirectionUucBoxes. */}
+        {!hideUucBoxes && (<>
         <div className="flex items-center gap-2">
           <label className="font-medium text-gray-700">Resolution</label>
           {isReadOnly ? (
@@ -362,41 +423,51 @@ export const DirectionPanel = forwardRef<DirectionPanelHandle, DirectionPanelPro
             />
           )}
         </div>
+        </>)}
       </div>
+      )}
 
-      {/* Phase 49G2: one box per direction input, e.g. the residual zero after each run. */}
-      {declaredInputs.length > 0 && (
+      {/* Phase 49G2: one box per direction input, e.g. the residual zero after each run.
+          Phase 88C2: with a directionInputTable, only the inputs it does not name. */}
+      {looseInputs.length > 0 && (
         <div className="flex flex-wrap items-start gap-4 text-sm" data-testid={`direction-inputs-${direction.id}`}>
-          {declaredInputs.map((input) => {
-            const inputLabel = input.label?.trim() || input.id;
-            const text = data.inputs?.[input.id] ?? '';
-            const notANumber = text.trim() !== '' && parseDirectionInput(text) === null;
-            return (
-              <div key={input.id} className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-2">
-                  <label className="font-medium text-gray-700">{inputLabel}</label>
-                  {isReadOnly ? (
-                    <span className="text-gray-600" data-testid={`frozen-input-${direction.id}-${input.id}`}>
-                      {text !== '' ? text : '—'}
-                    </span>
-                  ) : (
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      aria-label={`${label} ${inputLabel}`}
-                      aria-invalid={notANumber}
-                      value={text}
-                      onChange={(e) => handleInputChange(input.id, e.target.value)}
-                      onBlur={() => onPatch(direction.id, {}, true)}
-                      className={`w-24 border rounded px-2 py-1 text-sm bg-yellow-50 ${notANumber ? 'border-red-500' : 'border-gray-300'}`}
-                    />
-                  )}
-                  <span className="font-mono text-[10px] text-gray-400">DIR_IN_{input.id}</span>
-                </div>
-                {!isReadOnly && notANumber && <span className="text-xs text-red-600">not a number</span>}
-              </div>
-            );
-          })}
+          {looseInputs.map((input) => renderDirectionInputBox(input, false))}
+        </div>
+      )}
+
+      {/* Phase 88C2: the template's table of direction inputs (e.g. the Extensometer's
+          gauge-length sets). Scrolls sideways on a narrow screen. */}
+      {inputTable && (
+        <div className="overflow-x-auto text-sm" data-testid={`direction-input-table-wrap-${direction.id}`}>
+          <table className="border-collapse" data-testid={`direction-input-table-${direction.id}`}>
+            <thead>
+              <tr>
+                <th scope="col" className="px-2 py-1" />
+                {inputTable.columns.map((heading, i) => (
+                  <th key={i} scope="col" className="px-2 py-1 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {heading}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {inputTable.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  <th scope="row" className="px-2 py-1 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {row.label}
+                  </th>
+                  {row.inputIds.map((inputId, cellIndex) => {
+                    const input = declaredInputs.find((candidate) => candidate.id === inputId);
+                    return (
+                      <td key={cellIndex} className="px-2 py-1 align-top">
+                        {input ? renderDirectionInputBox(input, true) : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 

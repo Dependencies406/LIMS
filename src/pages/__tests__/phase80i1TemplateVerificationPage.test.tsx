@@ -107,7 +107,6 @@ vi.mock('../DocumentIndexPage', () => ({ DocumentIndexPage: stub('Documents page
 vi.mock('../RecycleBinPage', () => ({ RecycleBinPage: stub('Recycle bin page') }));
 vi.mock('../SettingsPage', () => ({ SettingsPage: stub('Settings page') }));
 vi.mock('../RecorderTemplateBuilderPage', () => ({ RecorderTemplateBuilderPage: stub('Builder page') }));
-vi.mock('../TemplateValidationPage', () => ({ TemplateValidationPage: stub('Old validation page') }));
 vi.mock('../VoidedRecordsPage', () => ({ VoidedRecordsPage: stub('Voided page') }));
 vi.mock('../RecordEntryPage', () => ({ default: stub('Record page') }));
 vi.mock('../equipment/EquipmentDashboardPage', () => ({ EquipmentDashboardPage: stub('Equipment page') }));
@@ -199,6 +198,7 @@ function draftRecord(over: Partial<TemplateVerification> = {}): TemplateVerifica
     sampleConfirmedBy: null,
     calculatorUsed: null,
     platformValidationReport: null,
+    cpCode: null,
     preparedSignature: null,
     approvedSignature: null,
     conclusionJson: null,
@@ -283,7 +283,7 @@ afterEach(async () => {
 // -- a. The list page -------------------------------------------------------------------
 
 describe('80I1 3a - the Verification button on the Recorder Templates list', () => {
-  it('shown for a published template, absent for a never published one, opens the new route; Validation is still there', async () => {
+  it('shown for a published template, absent for a never published one, opens the new route; no Validation button (V126)', async () => {
     TPL.getAllTemplates.mockResolvedValue([
       { ...templateAt(2), id: 'published-1', name: 'Published one' },
       { ...templateAt(0), id: 'draft-1', name: 'Never published' },
@@ -293,7 +293,6 @@ describe('80I1 3a - the Verification button on the Recorder Templates list', () 
         <Routes>
           <Route path="/recorder-templates" element={<RecorderTemplatesListPage />} />
           <Route path="/recorder-templates/:templateId/verification" element={<p>verification page for the route</p>} />
-          <Route path="/recorder-templates/:templateId/validation" element={<p>validation page for the route</p>} />
         </Routes>
       </MemoryRouter>,
     );
@@ -302,10 +301,10 @@ describe('80I1 3a - the Verification button on the Recorder Templates list', () 
     expect(within(rowOf('Never published')).queryByRole('button', { name: 'Verification' })).toBeNull();
     expect(within(rowOf('Never published')).queryByRole('button', { name: 'Validation' })).toBeNull();
     const published = within(rowOf('Published one'));
-    expect(published.getByRole('button', { name: 'Validation' })).toBeTruthy();
-    // Right after the Validation button.
+    expect(published.queryByRole('button', { name: 'Validation' })).toBeNull();
+    // Right after the Edit / View button.
     const names = published.getAllByRole('button').map((b) => b.textContent);
-    expect(names.indexOf('Verification')).toBe(names.indexOf('Validation') + 1);
+    expect(['Edit', 'View']).toContain(names[names.indexOf('Verification') - 1]);
     fireEvent.click(published.getByRole('button', { name: 'Verification' }));
     expect(screen.getByText('verification page for the route')).toBeTruthy();
   });
@@ -314,7 +313,7 @@ describe('80I1 3a - the Verification button on the Recorder Templates list', () 
 // -- b. The route -----------------------------------------------------------------------
 
 describe('80I1 3b - the route, through the real App', () => {
-  it('renders the page for a signed-in NON-admin user; the old validation route stays admin-only', async () => {
+  it('renders the page for a signed-in NON-admin user; the old validation route is gone and goes to Jobs (V126)', async () => {
     PERMS.held = new Set();
     window.history.replaceState(null, '', `/recorder-templates/${TID}/verification`);
     render(<App />);

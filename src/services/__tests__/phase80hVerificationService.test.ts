@@ -709,13 +709,10 @@ describe('Task 5b - refusals, each writing nothing (the store compared before an
     stage('prepared');
     const item = inventory.items[3];
     await service.confirmFormula(ID, item.key, { ...conformingInput(item), reason: 'Checked again by C.' }, C);
-    await refusedWritingNothing(
-      () => service.approve(ID, signatureOf(B, 'Approver B'), B),
-      recordAction(
-        'cannot be approved',
-        `the latest confirmation of these formulas is not the approver's: '${item.key}_2'; the approver confirms every formula (V43).`,
-      ),
-    );
+    // 2026-11-27 (owner): the latest confirmation may be another holder's; the approver need not hold every one.
+    await service.setCpCode(ID, 'SCS-CP-01', B);
+    const approved = await service.approve(ID, signatureOf(B, 'Approver B'), B);
+    expect(approved.status).toBe('approved');
   }, SLOW);
 
   it('approve a draft; every write to an approved record; deleteDraft of a prepared record', async () => {

@@ -316,7 +316,8 @@ const MAIN_SHEET_NAME = 'Data Record';
 /*
  * Phase 82 (owner rulings M1-M4): the grid holds ONLY the record's rows and
  * the template's columns, the Summary tab only one row per summary field and
- * two columns, and the box is as tall as its rows, up to 500 px. TREB facts
+ * two columns, and the box is as tall as its rows, up to 10 data rows under the
+ * header rows (Summary: up to 10 rows; Phase 88C4 rulings G2/G3). TREB facts
  * used (TREB 38.6.2 source in node_modules/@trebco/treb; docs/PHASE_82_RESULT.md §2b):
  * - A new sheet is 30 x 20 (treb-data-model sheet.ts:323 `Sheet.Blank`,
  *   treb-grid grid_base.ts:2090), and `expand` defaults to true
@@ -359,17 +360,61 @@ const MAIN_SHEET_NAME = 'Data Record';
  *   size - `.treb-grid` client size (tab bar, scrollbars). header = the 1 x 1 px
  *   TREB keeps with headers off (grid_base.ts:4355; Sheet 1) or 60 x 25 (a new
  *   sheet's defaults, sheet.ts:56/:214; Summary), read from the grid template TREB
- *   writes on `.treb-grid` (grid_layout.ts:150-151). Height capped at 500 px; width
- *   capped by the parent (max-width: 100%). Then TREB's own test is re-run on the
- *   real client size and any excess taken off.
+ *   writes on `.treb-grid` (grid_layout.ts:150-151). Width capped by the parent
+ *   (max-width: 100%). Then TREB's own test is re-run on the real client size and
+ *   any excess taken off.
+ * Phase 88C4 — the row cap (owner rulings G2, G3): the HEIGHT is computed from rows
+ *   [0, min(target rows, FIRST_DATA_ROW + 10)) on Sheet 1 and [0, min(target rows, 10))
+ *   on Summary (GRID_MAX_VISIBLE_DATA_ROWS); more rows scroll inside the box. The
+ *   sheet itself is still cut to its full target. A capped box is SHORTER than its
+ *   sheet, so TREB adds no rows (it pads only when the node is taller,
+ *   base_layout.ts:2328). The width is fitted again after the height. TREB's
+ *   `.treb-grid` has `overflow: scroll` (grid.scss:85), so both scrollbars' space is
+ *   reserved anyway and the second width fit normally changes nothing.
+ * Phase 88C4 — F1, why a box that fits every row could still scroll: TREB appends
+ *   its table sort button to `.treb-grid` (base_layout.ts:373-375, :1489-1490), at
+ *   `top: 100px`, `height: 1em` = 14 px (table.scss:27-38; font-size 14px,
+ *   border-box: layout.scss), hidden only by `opacity: 0`. So the scroll content
+ *   is at least 114 px tall: 1 + 2 x 25 + 1 x 25 = 76 px of rows (1 data row) left
+ *   38 px to scroll. A Tab moves the selection and calls ScrollIntoView
+ *   (grid.ts:6770), which asks for scrollTop = row bottom - (clientHeight - frozen
+ *   header) = 75 - (76 - 51) = 50 (base_layout.ts:1931-1933); the browser clamps it
+ *   to 114 - 76 = 38, and the data row sits under the frozen header rows. This
+ *   grid has no tables, so the button is never shown: it gets `display: none`
+ *   right after CreateSpreadsheet (TREB writes only its opacity, pointer-events,
+ *   top, left and tabindex, base_layout.ts:474-477, :794-817).
  * - The box is set BEFORE TREB lays out: before each mount trim, after addRow's
  *   writes, before deleteSelectedRow's DeleteRows. A tab switch lays out before any
  *   event arrives (it sends `selection` with reason 'sheet-change', grid.ts:7005-7009,
  *   embedded-spreadsheet.ts:6591-6596), so then the box is fitted and the sheet
- *   trimmed AGAIN. 'view-change' is a zoom (embedded-spreadsheet.ts:1033-1035), same.
+ *   trimmed AGAIN. 'view-change' is TREB's own scale change ('scale',
+ *   embedded-spreadsheet.ts:1033-1035), same. A BROWSER zoom sends no event: TREB lays
+ *   out on a window resize that changed the pixel ratio (grid.ts:7347-7352).
+ * Phase 88C4 correction — Summary columns (owner ruling A, 2026-12-01;
+ *   docs/PHASE_88C4_CORRECTION_RESULT.md §4): DRAWING grows a sheet too. A left-aligned,
+ *   unwrapped, unmerged string wider than its cell runs on into the empty cells to its
+ *   right, and TREB creates each cell it checks, up to index `last_column`, which is the
+ *   laid-out column COUNT, one past the last column (tile_renderer.ts:1853-1858,
+ *   :1889-1893; base_layout.ts:2324; cells.ts:347-350). So each layout pass + draw adds a
+ *   column while such a text still reaches past the last column: a message in Summary's B
+ *   made the trimmed 2-column Summary 4 wide after a tab switch (the trim's own pass, then
+ *   TREB's ResizeObserver and ours). Fix: on the Summary tab, columns A and B are as wide
+ *   as their widest text (TREB's auto-size, never below the default width), so no text
+ *   runs past B and no cell is created; done before the box fit and the trim, on a switch
+ *   to Summary, on 'view-change', and after new values while Summary is on screen. Summary
+ *   has no merged cells, so Phase 20's reason not to auto-size Sheet 1 (see
+ *   computeColumnWidths) does not apply.
  */
+/** Phase 88C4: only the height TREB first lays out at (the mount effect); no longer a cap on the box. */
 const GRID_MAX_HEIGHT_PX = 500;
+/** Phase 88C4 (G2/G3): the box shows at most this many data rows (Sheet 1, under its header rows) or rows (Summary). */
+const GRID_MAX_VISIBLE_DATA_ROWS = 10;
 const SUMMARY_COLUMN_COUNT = 2;
+
+/** Phase 88C4: how many of a sheet's rows the box height is computed from, at most (see the block above). */
+function boxRowCap(isSummary: boolean): number {
+  return isSummary ? GRID_MAX_VISIBLE_DATA_ROWS : FIRST_DATA_ROW + GRID_MAX_VISIBLE_DATA_ROWS;
+}
 
 interface SheetSize { rows: number; columns: number }
 
@@ -406,14 +451,18 @@ function activeSheetId(sheet: EmbeddedSpreadsheet): number | undefined {
  * Phase 82 correction 2: the px TREB lays out for rows [0, rows) and columns
  * [0, columns) of one sheet — each rounded x scale, as base_layout.ts:401-407.
  * `skipRow`: a row about to be deleted; the rows after it move up.
+ * Phase 88C4: the height counts only the first `boxRows` of those rows (the row cap).
  */
-function sheetExtent(data: SerializedSheetSizes, target: SheetSize, scale: number, skipRow?: number): { width: number; height: number } {
+function sheetExtent(data: SerializedSheetSizes, target: SheetSize, scale: number, boxRows: number, skipRow?: number): { width: number; height: number } {
   const rowHeight = data.default_row_height ?? 25; // sheet.ts:125
   const columnWidth = data.default_column_width ?? 100; // sheet.ts:122
   let height = 0;
+  let counted = 0;
   const rowCount = skipRow === undefined ? target.rows : target.rows + 1;
-  for (let row = 0; row < rowCount; row++) {
-    if (row !== skipRow) height += Math.round((data.row_height?.[row] ?? rowHeight) * scale);
+  for (let row = 0; row < rowCount && counted < boxRows; row++) {
+    if (row === skipRow) continue;
+    height += Math.round((data.row_height?.[row] ?? rowHeight) * scale);
+    counted += 1;
   }
   let width = 0;
   for (let column = 0; column < target.columns; column++) {
@@ -440,10 +489,17 @@ function fitBoxToExtent(container: HTMLElement, extent: { width: number; height:
   const needHeight = extent.height + headerTrack(grid.style.gridTemplateRows);
   // Width first: the tab bar inside the box can change height with its width.
   container.style.maxWidth = '100%';
-  const chromeWidth = container.offsetWidth - grid.clientWidth;
-  container.style.width = `${Math.max(0, Math.floor(chromeWidth + needWidth))}px`;
+  const fitWidth = () => {
+    const chromeWidth = container.offsetWidth - grid.clientWidth;
+    container.style.width = `${Math.max(0, Math.floor(chromeWidth + needWidth))}px`;
+  };
+  fitWidth();
+  // Phase 88C4: no 500 px cap here any more — `extent` is already cut to the row cap (sheetExtent's boxRows).
   const chromeHeight = container.offsetHeight - grid.clientHeight;
-  container.style.height = `${Math.max(0, Math.min(GRID_MAX_HEIGHT_PX, Math.floor(chromeHeight + needHeight)))}px`;
+  container.style.height = `${Math.max(0, Math.floor(chromeHeight + needHeight))}px`;
+  // Phase 88C4: the width again, on the client width as it is with this height (a capped box scrolls
+  // vertically; a browser that only then showed a vertical scrollbar would have narrowed the client width).
+  fitWidth();
   // TREB's own test, on the client sizes it reads (base_layout.ts:2316, :2328): take off any excess rounding left.
   const overWidth = grid.clientWidth - needWidth;
   if (overWidth > 0) container.style.width = `${Math.max(0, Math.floor(parseFloat(container.style.width) - overWidth))}px`;
@@ -451,11 +507,15 @@ function fitBoxToExtent(container: HTMLElement, extent: { width: number; height:
   if (overHeight > 0) container.style.height = `${Math.max(0, Math.floor(parseFloat(container.style.height) - overHeight))}px`;
 }
 
-/** Phase 82 correction 2: fit the box to the ACTIVE sheet's `data` cut to `target` (optionally without `skipRow`). */
-function fitBoxToSheet(container: HTMLElement, sheet: EmbeddedSpreadsheet, data: SerializedSheetSizes | undefined, target: SheetSize, skipRow?: number): void {
+/**
+ * Phase 82 correction 2: fit the box to the ACTIVE sheet's `data` cut to `target` (optionally without `skipRow`).
+ * Phase 88C4: the height from at most `rowCap` of those rows (boxRowCap); `target` itself is unchanged.
+ */
+function fitBoxToSheet(container: HTMLElement, sheet: EmbeddedSpreadsheet, data: SerializedSheetSizes | undefined, target: SheetSize, rowCap: number, skipRow?: number): void {
   if (!data) return;
   const scale = (sheet as { scale?: unknown }).scale;
-  fitBoxToExtent(container, sheetExtent(data, target, typeof scale === 'number' && scale > 0 ? scale : 1, skipRow));
+  const boxRows = Math.min(target.rows, rowCap);
+  fitBoxToExtent(container, sheetExtent(data, target, typeof scale === 'number' && scale > 0 ? scale : 1, boxRows, skipRow));
 }
 
 /**
@@ -468,6 +528,25 @@ function trimActiveSheet(sheet: EmbeddedSpreadsheet, size: SheetSize | undefined
   const targetColumns = Math.max(1, columns);
   if (size.rows > targetRows) sheet.DeleteRows(targetRows, size.rows - targetRows);
   if (size.columns > targetColumns) sheet.DeleteColumns(targetColumns, size.columns - targetColumns);
+}
+
+/**
+ * Phase 88C4 correction (owner ruling A): the ACTIVE Summary sheet's columns A and B as
+ * wide as their widest text, never narrower than the sheet's default width, so no label
+ * or value runs on past B (see the block above). SetColumnWidth names no sheet: it acts
+ * on the active one (grid_base.ts:620-627 -> grid.ts:8080).
+ */
+function fitSummaryColumnsToText(sheet: EmbeddedSpreadsheet, data: SerializedSheetSizes): void {
+  const columns = Array.from({ length: SUMMARY_COLUMN_COUNT }, (_, column) => column);
+  const scale = (sheet as { scale?: unknown }).scale;
+  const px = typeof scale === 'number' && scale > 0 ? scale : 1;
+  // Back to the default first: an auto-size leaves a column with no text at its old width
+  // (grid.ts:2787-2789). A given width is screen px, divided by the scale (grid.ts:8092).
+  sheet.SetColumnWidth(columns, Math.round((data.default_column_width ?? 100) * px));
+  // TREB's own auto-size, never below the width just set (allow_shrinking false): each cell's
+  // text measured as it is drawn, + 14 px (grid.ts:2767-2791; tile_renderer.ts:183-223 and
+  // :1800 both use PrepText), against TREB's overflow test, text > width - 8 (:1821).
+  sheet.SetColumnWidth(columns, undefined, false);
 }
 
 function toRangeArea(area: IArea): IArea {
@@ -961,10 +1040,25 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       if (!sheet || !container) return;
       const id = activeSheetId(sheet);
       if (id === undefined) return;
-      const data = serializedSheets(sheet).find((s) => s?.id === id);
+      let data = serializedSheets(sheet).find((s) => s?.id === id);
       if (!data) return;
-      const target = targetSizeFor(summarySheetIdRef.current !== null && id === summarySheetIdRef.current);
-      fitBoxToSheet(container, sheet, data, target);
+      const isSummary = summarySheetIdRef.current !== null && id === summarySheetIdRef.current;
+      if (trim && isSummary) {
+        // Phase 88C4 correction (owner ruling A): the columns fit their text BEFORE the box
+        // is fitted and the sheet trimmed. Read the sheet again: its widths changed, and a
+        // width change can lay out and draw at once (grid.ts:8109-8122), creating cells the
+        // trim below then cuts.
+        isProgrammaticWriteRef.current = true;
+        try {
+          fitSummaryColumnsToText(sheet, data);
+        } finally {
+          isProgrammaticWriteRef.current = false;
+        }
+        data = serializedSheets(sheet).find((s) => s?.id === id);
+        if (!data) return;
+      }
+      const target = targetSizeFor(isSummary);
+      fitBoxToSheet(container, sheet, data, target, boxRowCap(isSummary));
       if (!trim) return;
       isProgrammaticWriteRef.current = true;
       try {
@@ -1015,6 +1109,11 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
         chart_menu: false,
       });
       sheetRef.current = sheet;
+      // Phase 88C4 (F1): TREB's table sort button sits inside `.treb-grid` at 100-114 px, hidden only
+      // by opacity, so it made the scroll content at least 114 px tall (see the block at the top).
+      // This grid has no tables; take the button out of layout so a box that fits its rows cannot scroll.
+      const sortButton = container.querySelector<HTMLElement>('.treb-sort-button');
+      if (sortButton) sortButton.style.display = 'none';
       if (hasSummaryFields) {
         container
           .querySelectorAll<HTMLElement>('[data-command="add-tab"], [data-command="delete-tab"]')
@@ -1086,7 +1185,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
         // Summary is still active here (AddSheet made it so).
         const summaryData = serializedSheets(sheet)[1];
         const summaryTarget = targetSizeFor(true);
-        fitBoxToSheet(container, sheet, summaryData, summaryTarget);
+        fitBoxToSheet(container, sheet, summaryData, summaryTarget, boxRowCap(true));
         trimActiveSheet(sheet, sizeOf(summaryData), summaryTarget.rows, summaryTarget.columns);
         // Phase 49K correction: AddSheet also makes the new sheet the active
         // one, so the technician would land on Summary and every write that
@@ -1097,7 +1196,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
       // Read after ActivateSheet(0): its layout ran in the box as it was then.
       const mainData = serializedSheets(sheet)[0];
       const mainTarget = targetSizeFor(false);
-      fitBoxToSheet(container, sheet, mainData, mainTarget);
+      fitBoxToSheet(container, sheet, mainData, mainTarget, boxRowCap(false));
       trimActiveSheet(sheet, sizeOf(mainData), mainTarget.rows, mainTarget.columns);
 
       // Phase 58A: let the tablet keyboard appear (see setEditorInputMode's
@@ -1477,7 +1576,7 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
           if (container) {
             const mainData = serializedSheets(sheet).find((s) => s?.id === mainSheetIdRef.current);
             const target = targetSizeFor(false);
-            fitBoxToSheet(container, sheet, mainData, { rows: Math.max(1, target.rows - 1), columns: target.columns }, rowIndex);
+            fitBoxToSheet(container, sheet, mainData, { rows: Math.max(1, target.rows - 1), columns: target.columns }, boxRowCap(false), rowIndex);
           }
           isProgrammaticWriteRef.current = true;
           try {
@@ -1553,6 +1652,10 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
           } finally {
             isProgrammaticWriteRef.current = false;
           }
+          // Phase 88C4 correction (owner ruling A): with the Summary tab on screen, the new
+          // values may be wider (or narrower) than column B. Fit the columns again, then the
+          // box, then cut back to 2 columns.
+          if (activeSheetId(sheet) === summarySheetId) refitActiveSheet(true);
         },
         scrollToSection(sectionId: string) {
           const sheet = sheetRef.current;
@@ -1616,8 +1719,8 @@ export const RecordingGrid = forwardRef<RecordingGridHandle, RecordingGridProps>
 
     // Phase 82: the height is no longer a class — the mount effect sets it
     // inline (500 px while TREB first lays out, then fitted to the active
-    // sheet: height up to 500 px, width up to the parent's; see
-    // refitActiveSheet). The callers pass "w-full" too.
+    // sheet: height up to 10 data rows (Phase 88C4), width up to the
+    // parent's; see refitActiveSheet). The callers pass "w-full" too.
     return (
       <>
         <div ref={containerRef} className={className || 'w-full'} />

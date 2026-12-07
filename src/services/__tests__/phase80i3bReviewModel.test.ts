@@ -16,7 +16,7 @@ import { DEFAULT_TEMPLATE_RANGES } from '../templateVerification/defaultRanges';
 import { buildDraftContent, conclusionOf, planFromSets } from '../templateVerification/verificationRecord';
 import { buildCalculationInventory, type CalculationInventory } from '../templateVerification/calculationInventory';
 import { isNumericStep } from '../templateVerification/verificationEvidence';
-import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../validationDossierBuild';
+import { documentBytes, MAX_DOSSIER_DOCUMENT_BYTES } from '../templateVerification/documentSize';
 import {
   REVIEW_TEXT,
   approveBlockers,
@@ -273,17 +273,6 @@ describe('80I3B 1i - approveBlockers', () => {
     ],
     ['one formula unconfirmed', () => ({ confirmations: allConfirmed().slice(1) }), () => REVIEW_TEXT.unconfirmed(1)],
     [
-      'two latest confirmations by someone else',
-      () => ({
-        confirmations: [
-          ...allConfirmed(),
-          confirmationOf(inventory.items[0].key, 2, { confirmedBy: 'other' }),
-          confirmationOf(inventory.items[1].key, 2, { confirmedBy: 'other' }),
-        ],
-      }),
-      () => REVIEW_TEXT.notYours(2),
-    ],
-    [
       'a step without a hand value (conclusionOf)',
       () => ({ entries: agreeingEntries().filter((entry) => entry.stepNo !== plan.steps[2].stepNo) }),
       () => `These steps have no hand value: ${plan.steps[2].stepNo}.`,
@@ -292,6 +281,19 @@ describe('80I3B 1i - approveBlockers', () => {
     ['busy', () => ({ busy: true }), () => REVIEW_TEXT.busy],
   ])('%s: that reason alone', (_name, over, reason) => {
     expect(approveBlockers(validArgs(over()))).toEqual([reason()]);
+  });
+
+  it('latest confirmations by someone else (the preparer included) block nothing (2026-11-27)', () => {
+    const byOthers = validArgs({
+      confirmations: [
+        ...allConfirmed(),
+        confirmationOf(inventory.items[0].key, 2, { confirmedBy: 'other' }),
+        confirmationOf(inventory.items[1].key, 2, { confirmedBy: 'prep1' }),
+      ],
+    });
+    expect(approveBlockers(byOthers)).toEqual([]);
+    const allByPreparer = validArgs({ confirmations: allConfirmed().map((c) => ({ ...c, confirmedBy: 'prep1' })) });
+    expect(approveBlockers(allByPreparer)).toEqual([]);
   });
 
   it('the reasons come in approve\'s order', () => {
@@ -311,7 +313,6 @@ describe('80I3B 1i - approveBlockers', () => {
       REVIEW_TEXT.isPreparer,
       REVIEW_TEXT.enteredByApprover(plan.steps.map((step) => step.stepNo)),
       REVIEW_TEXT.unconfirmed(1),
-      REVIEW_TEXT.notYours(56),
       REVIEW_TEXT.tooLarge,
       REVIEW_TEXT.busy,
     ]);

@@ -13,7 +13,13 @@
  * lives; the screen, the Commit button and commitRecord all call it.
  */
 
-import type { EnvironmentRoundSetting, RecorderTemplate, RoundEnvironment, TemplateDirection } from '../types';
+import type {
+  EnvironmentRoundSetting,
+  RecordInputValue,
+  RecorderTemplate,
+  RoundEnvironment,
+  TemplateDirection,
+} from '../types';
 import { forceUnitToNewtons } from './forceUnits';
 import type { CellValue } from '../modules/recorder/formula';
 import { recordStandardLabelKey, recordStandardPickKey } from '../modules/recorder/formula/evaluator';
@@ -74,7 +80,7 @@ export function buildEnvironmentFromDrafts(
  */
 export function requiredRoundIndexes(
   template: Pick<RecorderTemplate, 'roundCount'> & { environmentRounds?: EnvironmentRoundSetting[] },
-  recordInputs: Record<string, boolean | string> | undefined,
+  recordInputs: Record<string, RecordInputValue> | undefined,
 ): number[] {
   const settings = template.environmentRounds ?? [];
   const required: number[] = [];
@@ -135,6 +141,11 @@ export function keepRequiredRounds(environment: RoundEnvironment[], requiredRoun
  * template defines — 1 when ticked in the record, 0 otherwise. A checkbox
  * always has a value, so these keys are never null.
  *
+ * Phase 88A: `rec.numberIds`, when given, adds `REC_<id>` for every number
+ * record input too — the number typed (`parseRecordNumberInput`), `null`
+ * (awaiting-input, never 0) while blank or not a number. Without
+ * `numberIds` the map is exactly what it was before 88A.
+ *
  * Phase 49E: `ENV_RH_R{n}` is no longer emitted — relative humidity is not
  * recorded, and a saved pre-49E value is ignored.
  *
@@ -170,6 +181,9 @@ export function environmentToEnvMap(
   if (rec) {
     for (const id of rec.checkboxIds) {
       env[`REC_${id}`] = rec.values?.[id] === true ? 1 : 0;
+    }
+    for (const id of rec.numberIds ?? []) {
+      env[`REC_${id}`] = parseRecordNumberInput(rec.values?.[id]);
     }
   }
   if (direction) {
@@ -294,7 +308,7 @@ export function parseDirectionInput(text: string | null | undefined): number | n
  */
 export function enabledDirections(
   template: { directions?: TemplateDirection[] },
-  recordInputs: Record<string, boolean | string> | undefined,
+  recordInputs: Record<string, RecordInputValue> | undefined,
 ): TemplateDirection[] {
   return (template.directions ?? []).filter((direction) => recordInputs?.[direction.enabledBy] === true);
 }
@@ -324,10 +338,61 @@ function chooseOverride(override: string | undefined, jobValue: string | null | 
  * Phase 49D: what `environmentToEnvMap` needs for `REC_*` — the pinned
  * template's checkbox ids (`recordCheckboxIds`) and the record's own values.
  * Only `=== true` counts as ticked; a missing value, `false` or a string is 0.
+ *
+ * Phase 88A: `numberIds` — the pinned template's number input ids
+ * (`recordNumberInputIds`), read from the same `values`. Absent (or empty),
+ * there is no number REC_* and the map is exactly as before.
  */
 export interface RecordInputEnv {
   checkboxIds: string[];
-  values?: Record<string, boolean | string>;
+  values?: Record<string, RecordInputValue>;
+  numberIds?: string[];
+}
+
+/**
+ * Phase 88A: `rec` with the template's number input ids added, or `rec`
+ * itself (the same object) when there are none — so every caller of a
+ * template without number inputs passes exactly what it did before.
+ */
+export function withRecordNumberInputs(rec: RecordInputEnv, numberIds: string[]): RecordInputEnv {
+  return numberIds.length === 0 ? rec : { ...rec, numberIds };
+}
+
+/**
+ * Phase 88A: a number record input's value. A Draft holds the text as typed:
+ * trimmed, then `Number()`, kept only when finite (`parseDirectionInput`, the
+ * same rule as a direction input box). A committed record holds the number
+ * itself. Anything else — blank, not a number, a boolean, missing — is `null`
+ * ("not entered yet"), never 0. `'0'` is a real 0.
+ */
+export function parseRecordNumberInput(value: RecordInputValue | null | undefined): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') return parseDirectionInput(value);
+  return null;
+}
+
+function recordNumberInputText(value: RecordInputValue | undefined): string {
+  if (typeof value === 'number') return String(value);
+  return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Phase 88A: a stable string standing for "what is in each number record
+ * input" — `JSON.stringify` of `[id, text]` pairs in template order (a
+ * committed number as `String(n)`, a blank box as `''`) — for a React
+ * dependency list, for the same reason as `tickedCheckboxKey`. `''` when the
+ * template has no number inputs, which `recordNumberInputsFromKey` reads as
+ * "no number REC_* at all".
+ */
+export function recordNumberInputsKey(ids: string[], values: Record<string, RecordInputValue> | undefined): string {
+  return ids.length === 0 ? '' : JSON.stringify(ids.map((id) => [id, recordNumberInputText(values?.[id])]));
+}
+
+/** The inverse of `recordNumberInputsKey`: the ids and their texts, or undefined for `''`. */
+export function recordNumberInputsFromKey(key: string): { ids: string[]; values: Record<string, string> } | undefined {
+  if (!key) return undefined;
+  const pairs = JSON.parse(key) as Array<[string, string]>;
+  return { ids: pairs.map(([id]) => id), values: Object.fromEntries(pairs) };
 }
 
 /**
@@ -339,7 +404,7 @@ export interface RecordInputEnv {
  */
 export function tickedCheckboxKey(
   checkboxIds: string[],
-  values: Record<string, boolean | string> | undefined,
+  values: Record<string, RecordInputValue> | undefined,
 ): string {
   return checkboxIds.filter((id) => values?.[id] === true).join(',');
 }

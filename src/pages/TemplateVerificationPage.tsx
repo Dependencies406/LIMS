@@ -112,7 +112,7 @@ function unusedPhotosDone(result: { deleted: number; named: number; recent: numb
   return `${counts} Kept, not recognised as calculator photos of this draft: ${result.unrecognised.map((p) => `'${p}'`).join(', ')}.`;
 }
 
-/** Full precision: String() of a number, never rounded; a text in quotes (as TemplateValidationPage.tsx shows values). */
+/** Full precision: String() of a number, never rounded; a text in quotes. */
 function shown(value: number | string | null | undefined): string {
   if (value === null || value === undefined) return '(no value)';
   return typeof value === 'string' ? `"${value}"` : String(value);
@@ -215,7 +215,7 @@ export const TemplateVerificationPage: React.FC = () => {
   const { hasPermission: canApprove } = usePermission(APPROVE);
   const uid = currentUser?.uid ?? '';
 
-  // As TemplateValidationPage.tsx: display name, else first + last name, else the e-mail, else the uid.
+  // Display name, else first + last name, else the e-mail, else the uid.
   const userName = (id: string | null): string => {
     if (!id) return '—';
     const u = users.find((x) => x.uid === id);

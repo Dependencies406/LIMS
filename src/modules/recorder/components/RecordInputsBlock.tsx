@@ -17,10 +17,17 @@
  * (calibration runs), then text fields (note). Template order inside each
  * group; an empty group is not shown. If there are no required checkboxes the
  * status line stays after all groups.
+ *
+ * Phase 88A: a number field (REC_<ID>, typed once per record) is a box like a
+ * direction input's — decimal keyboard, red "not a number" while it does not
+ * parse — in its own group between the runs and the note. Typing is local;
+ * blur saves, as a text field. Read-only it shows the frozen number. A
+ * template without number fields renders exactly as before.
  */
 
 import React from 'react';
-import type { RecordInputField } from '../../../types';
+import type { RecordInputField, RecordInputValue } from '../../../types';
+import { parseRecordNumberInput } from '../../../services/recordEnvironment';
 
 export function RecordInputsBlock({
   fields,
@@ -31,7 +38,7 @@ export function RecordInputsBlock({
   showVariableNames = false,
 }: {
   fields: RecordInputField[];
-  values: Record<string, boolean | string>;
+  values: Record<string, RecordInputValue>;
   isReadOnly: boolean;
   onChange: (fieldId: string, value: boolean | string, persist: boolean) => void;
   onTextBlur: () => void;
@@ -58,15 +65,55 @@ export function RecordInputsBlock({
       fields: fields.filter((field) => field.type === 'checkbox' && !field.mustBeTicked),
     },
     {
+      key: 'numbers',
+      heading: 'Values / ค่าที่บันทึก',
+      fields: fields.filter((field) => field.type === 'number'),
+    },
+    {
       key: 'note',
       heading: 'Note / หมายเหตุ',
-      fields: fields.filter((field) => field.type !== 'checkbox'),
+      fields: fields.filter((field) => field.type !== 'checkbox' && field.type !== 'number'),
     },
   ].filter((group) => group.fields.length > 0);
   const statusInMachineGroup = groups[0].key === 'machine';
 
+  const renderNumberField = (field: RecordInputField) => {
+    const value = values[field.id];
+    const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value : '';
+    const notANumber = text.trim() !== '' && parseRecordNumberInput(text) === null;
+    return (
+      <div key={field.id} className="flex flex-col gap-0.5">
+        <label className="flex items-center gap-2 text-sm text-gray-800">
+          {showVariableNames ? (
+            <span className="min-w-[80px]">
+              <span className="block font-medium">{field.label}</span>
+              <span className="block font-mono text-[10px] text-gray-400">REC_{field.id}</span>
+            </span>
+          ) : (
+            <span className="min-w-[80px] font-medium">{field.label}</span>
+          )}
+          {isReadOnly ? (
+            <span className="text-gray-700" data-testid={`frozen-record-input-${field.id}`}>{text !== '' ? text : '—'}</span>
+          ) : (
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label={field.label}
+              aria-invalid={notANumber}
+              value={text}
+              onChange={(e) => onChange(field.id, e.target.value, false)}
+              onBlur={onTextBlur}
+              className={`w-32 border rounded px-2 py-1 text-sm bg-yellow-50 ${notANumber ? 'border-red-500' : 'border-gray-300'}`}
+            />
+          )}
+        </label>
+        {!isReadOnly && notANumber && <span className="text-xs text-red-600">not a number</span>}
+      </div>
+    );
+  };
+
   const renderField = (field: RecordInputField) =>
-    field.type === 'checkbox' ? (
+    field.type === 'number' ? renderNumberField(field) : field.type === 'checkbox' ? (
       <label key={field.id} className="flex items-center gap-2 text-sm text-gray-800">
         <input
           type="checkbox"

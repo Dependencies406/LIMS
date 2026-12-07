@@ -259,7 +259,7 @@ async function typeGuideStep10() {
   tension.residualZero.forEach((zero, i) => {
     fireEvent.change(within(tensionPanel).getByLabelText(`Tension Zero after Run ${i + 1}`), { target: { value: String(zero) } });
   });
-  expect(JSON.parse(within(tensionPanel).getByTestId('recording-grid').getAttribute('data-rows') || '[]')).toEqual([{}]);
+  expect(JSON.parse(within(tensionPanel).getByTestId('recording-grid').getAttribute('data-rows') || '[]')).toEqual([{}, {}, {}, {}, {}]);
   const rows = GUIDE_ROWS.map(guideRow);
   fireEvent.change(within(tensionPanel).getByLabelText('grid input'), { target: { value: JSON.stringify(rows) } });
   return tensionPanel;
