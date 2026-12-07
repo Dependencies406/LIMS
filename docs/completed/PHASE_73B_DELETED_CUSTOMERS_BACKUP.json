@@ -1,0 +1,2244 @@
+{
+  "phase": "73B",
+  "description": "Backup of customers permanently deleted in Phase 73B. Timestamps: {_seconds,_nanoseconds,iso}.",
+  "backupTimeUtc": "2026-11-10T09:49:35.298Z",
+  "project": "scs-lims",
+  "nBefore": 317,
+  "deleteCount": 48,
+  "settingsAtBackup": {
+    "path": "system/customerIdSettings",
+    "data": {
+      "currentSequence": 316,
+      "currentYear": 2026,
+      "customerTypePrefix": "CM",
+      "organizationPrefix": "CPN",
+      "prefix": "CM",
+      "yearlyReset": true
+    },
+    "updateTime": {
+      "_seconds": 1793932760,
+      "_nanoseconds": 716694000,
+      "iso": "2026-11-06T02:39:20.717Z"
+    }
+  },
+  "task1Table": {
+    "gateRunUtc": "2026-11-10T09:46:29.933Z",
+    "markdown": "| code | name | address (first 60 chars) | jobs | instruments | serviceRequests | subcollections | storage files | other hits | DELETE or SKIP (reason) |\n|---|---|---|---|---|---|---|---|---|---|\n| CM-26049 | GRAND SIAM COMPOSITES CO., LTD. (Branch 00002) | 88/7 ถนนทางหลวงระยอง-3191 ต.มาบตาพุด อ.เมืองระยอง จ.ระยอง 21 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26050 | โครงการวิจัยเพื่อการพัฒนามาตรฐานผลิตภัณฑ์ยางไทยปี2 | คณะวิทยาศาสตร์ มหาวิทยาลัยมหิดล 999 ถ.พุทธมณฑลสาย4 ต.ศาลายา  | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26055 | บริษัท ASIA DRINK CO.,LTD | 627,629 ถนนวานิช1 แขวงสัมพันธวงศ์ เขตสัมพันธวงศ์ กรุงเทพฯ 10 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26060 | BRILLANT ALLIANCE THAI GLOBAL LIMITED | 393 Moo.17 Bangsaothong Sub-District, Bangsaothong Districe, | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26061 | BODY FASHION(THAILAND)LTD. | 393 Moo.17 Tambol Bangsaothong,Amphur Bangsaothong,Samutprak | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26076 | DELTA UPSILON LABORATORY COMPANY LIMITED | 241/9 ซอยท่าข้าม 8 แขวงแสมดำ เขตบางขุนเทียน กรุงเทพฯ 10150 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26077 | EPES CARBIDE (THAILAND) CO.,LTD | 11/328 Moo.4 T.TAKHIAN TIA A.BANG LAMUNG CHONBURI 20150 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26085 | Geoplast Co.,Ltd | 77/172 Sinnsathorn Tower 38th Floor, Krungthonburi Road,Klon | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26087 | HENG RUAY DEE MACHINERY COMPANY LIMITED | 56/26 หมู่ที่ 5 ตำบลปลายบาง อำเภอบางกรวย จังหวัดนนทบุรี 1113 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26110 | M & K BANGKOK CO.,LTD | 2/11,Thosapolland 4 Buliding,Soi Bangna-Trad25, Bangna-Trad  | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26111 | MAXI POWER PLUS COMPANY LIMITED | 73,75 Chatuchot Rd.,Ao Ngoen, Sai Mai, Bangkok 10220 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26112 | MIEN TRUNG CEMENT ONE MEMBER COMPANY LIMITED | Land plots No. 278 +279, Map sheet No. 25, Nationa Highway 1 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26116 | ParexGroup Company Limited | 183 Regent House Building,Rajdamri Road, Lumpini Pathumwan,B | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26131 | Song Gianh Cement Joint Stock Company | Cuong Trung C Hamlet, Tuyen Hoa Commune, Quang Tri Province, | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26133 | TOTAL INNOLOGY CO.,LTD | 73/233 Moo.3,Tubma,Muang Rayong, Rayong,thailand 21000 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26135 | THAIMED BABY PRODUCTS CO.,LTD | 125 Moo.11,Tambol Banpru Amphur Hatyai , Songkhla Thailand 9 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26158 | YETI PRODUCTS (THAILAND) LIMITED | 108/1, Moo 1, A, SAEN PHUDAT, BAN PHO, 'CHACHOENGSAO 24140 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26160 | ZWICKROELL PTE LTD. | 18 Boon Lay Way๒06-105/106 TradeHub21 Singapore 609966 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26166 | K N D COMPANY LIMITED | 2/167 หมู่ที่1 ซอยแจ้งวัฒนะ ถ.แจ้งวัฒนะ แขวงทุ่งสองห้อง เขตห | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26184 | NA. WANGKAEW COMPANY LIMITED | 1028 หมู่ 2 ต.แม่ปะ อ.แม่สอด จ.ตาก 63110 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26191 | THAI BITUMEN COMPANY LIMITED | Tipco Tower 1, 118/1 Rama 6 Road, Phayathai District, Bangko | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26192 | บริษัท โทเทิ่ล อินโนโลยี จำกัด | 73/233 หมู่ที่ 3 ต.ทับมา อ.เมืองระยอง จ.ระยอง 21000 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26196 | TENSON CO., LTD. | 83/88 หมู่ที่ 6 ตำบลท่าทราย อำเภอเมืองสมุทรสาคร จังหวัดสมุทร | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26201 | BOUN WNGINEERING CO.,LTD. | 111/61 หมู่ที่ 3 ตำบลบางเมือง อำเภอสมุทรปราการ จังหวัดสมุทรป | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26207 | PENN ASIA COMPANY LIMITED | 468 ซ.คลองแค ม.2 ถ.เศรษฐกิจ อ้อมน้อย กระทุ่มแบน จ.สมุทรสาคร  | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26210 | P A C CONSTRUCTION COMPANY LIMITED | 121/5 หมู่4 ตำบลตะพง อำเภอเมือง จังหวัดระยอง 21000 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26212 | THAIPHATANASIN PIPE & FITTING CO.,LTD. | 19/49 ถ.สุขุมวิท ต.เนินพระ อ.เมืองระยอง จ.ระยอง 21150 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26232 | RAYCOL ASPHALT CO., LTD. | Tipco Tower 1, 118/1 Rama 6 Road, Phayathai District, Bangko | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26237 | LABOTECH COMPANY LIMITED | 1032/14 ชั้น 4 ถนนพระราม 4 แขวงทุ่งมหาเมฆ เขตสาทร กรุงเทพมหา | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26239 | POLYMER RESEARCH AND DEVELOPMENT COMPANY LIMITED | 121/168 หมู่ 11 ซ.ธนสิทธิ์ ถ.เทพารักษ์ ต.บางปลา อ.บางพลี จ.ส | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26242 | ศูนย์ควบคุมยางฉะเชิงเทรา | 99 หมู่ 4 ตำบลลาดกระทิง อำเภอสนามชัยเขต จังหวัดฉะเชิงเทรา 24 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26243 | ศูนย์ควบคุมยางหนองคาย | 209 หมู่ 8 ต.พระบาทนาสิงห์ อ.รัตนวาปี จ.หนองคาย 43120 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26244 | MATERIALS RESEARCH CENTER(MILD) CO., LTD. | 818/193 หมู่ 10 ตำบลในคลองบางปลากด อำเภอพระสมุทรเจดีย์ จังหว | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26249 | SIAM RESEARCH AND INNOVATION COMPANY LIMITED | 51 หมู่8 ตำบลทับกวาง อำเภอแก่งคอย จังหวัดสระบุรี 18260 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26251 | SUBSINEE INDUSTRY COMPANY LIMITED | 84/13 หมู่ที่3 ต.ท่าเสา อ.กระทุ่มแบน จ.สมุทรสาคร 74110 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26253 | Thai Industrial Standards Institute (TISI) | ถ.พระรามที่ 6 แขวงทุ่งพญาไท เขตราชเทวี กรุงเทพฯ 10140 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26254 | สถาบันวิจัยยางหนองคาย | 209 หมู่ 8 ต.พระบาทนาสิงห์ อ.รัตนวาปี จ.หนองคาย 43120 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26258 | SIAM KRAFT INDUSTRY COMPANY LIMITED | 99 หมู่ 6 ถนน แสงชุโต ตำบลวังศาลา อำเภอท่าม่วง จังหวัดกาญจนบ | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26261 | Bureau of Radiation and Medical Devices | 88/7 Bamrasnaradura, Tiwanon Rd., Talat Khwan Subdistrict, M | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26262 | ILIOS COMPANY LIMITED | 149 ถนนมหาราช ตำบลปากน้ำ อำเภอเมืองกระบี่ จังหวัดกระบี่ 8100 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26267 | INDEPENDENT SPEED COMPANY LIMITED | 5 ซ.สมเด็จเจ้าพระยา12 ถ.สมเด็จเจ้าพระยา แขวงสมเด็จเจ้าพระยา  | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26283 | ACCURATE ASIA CO., LTD. | 9/50 หมู่ 5 ตำบลคลองสอง อำเภอคลองสอง จังหวัดปทุมธานี 12120 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26292 | การวิจัยและนวัตกรรมสำหรับผลิตภัณฑ์ เครื่องมือทดสอบคุณภาพ | ห้องปฏิบัติการมาตรฐาน ISO/IEC 17025 เพื่อควบคุม คุณสมบัติและ | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26295 | โครงการพัฒนาวิชาการด้านพอลิเมอร์และวัสดุที่เกี่ยวข้อง | 50 ถ.งามวงศ์วาน แขวงลาดยาว เขตจตุจักร กรุงเทพ ฯ 10900 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26304 | ฝ่ายอุตสาหกรรมยาง การยางแห่งประเทศไทย | 50 ถ.พหลโยธิน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26305 | ฝ่ายวิจัยและอุตสาหกรรมยาง การยางแห่งประเทศไทย | 50 ถ.พหลโยธิน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26306 | POLYLAB ENGINEERING COMPANY LIMITED | 72/229 ซอยศาลาธรรมสพน์ 15 แขวงศาลาธรรมสพน์ เขตทวีวัฒนา กรุงเ | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n| CM-26311 | Kasetsart University | 50 ถนนงามวงศ์วาน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900 | 0 | 0 | 0 | 0 | 0 | 0 | DELETE |\n\nTotals: DELETE 48, SKIP 0\n",
+    "rows": [
+      {
+        "code": "CM-26049",
+        "name": "GRAND SIAM COMPOSITES CO., LTD. (Branch 00002)",
+        "address60": "88/7 ถนนทางหลวงระยอง-3191 ต.มาบตาพุด อ.เมืองระยอง จ.ระยอง 21",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26050",
+        "name": "โครงการวิจัยเพื่อการพัฒนามาตรฐานผลิตภัณฑ์ยางไทยปี2",
+        "address60": "คณะวิทยาศาสตร์ มหาวิทยาลัยมหิดล 999 ถ.พุทธมณฑลสาย4 ต.ศาลายา ",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26055",
+        "name": "บริษัท ASIA DRINK CO.,LTD",
+        "address60": "627,629 ถนนวานิช1 แขวงสัมพันธวงศ์ เขตสัมพันธวงศ์ กรุงเทพฯ 10",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26060",
+        "name": "BRILLANT ALLIANCE THAI GLOBAL LIMITED",
+        "address60": "393 Moo.17 Bangsaothong Sub-District, Bangsaothong Districe,",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26061",
+        "name": "BODY FASHION(THAILAND)LTD.",
+        "address60": "393 Moo.17 Tambol Bangsaothong,Amphur Bangsaothong,Samutprak",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26076",
+        "name": "DELTA UPSILON LABORATORY COMPANY LIMITED",
+        "address60": "241/9 ซอยท่าข้าม 8 แขวงแสมดำ เขตบางขุนเทียน กรุงเทพฯ 10150",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26077",
+        "name": "EPES CARBIDE (THAILAND) CO.,LTD",
+        "address60": "11/328 Moo.4 T.TAKHIAN TIA A.BANG LAMUNG CHONBURI 20150",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26085",
+        "name": "Geoplast Co.,Ltd",
+        "address60": "77/172 Sinnsathorn Tower 38th Floor, Krungthonburi Road,Klon",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26087",
+        "name": "HENG RUAY DEE MACHINERY COMPANY LIMITED",
+        "address60": "56/26 หมู่ที่ 5 ตำบลปลายบาง อำเภอบางกรวย จังหวัดนนทบุรี 1113",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26110",
+        "name": "M & K BANGKOK CO.,LTD",
+        "address60": "2/11,Thosapolland 4 Buliding,Soi Bangna-Trad25, Bangna-Trad ",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26111",
+        "name": "MAXI POWER PLUS COMPANY LIMITED",
+        "address60": "73,75 Chatuchot Rd.,Ao Ngoen, Sai Mai, Bangkok 10220",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26112",
+        "name": "MIEN TRUNG CEMENT ONE MEMBER COMPANY LIMITED",
+        "address60": "Land plots No. 278 +279, Map sheet No. 25, Nationa Highway 1",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26116",
+        "name": "ParexGroup Company Limited",
+        "address60": "183 Regent House Building,Rajdamri Road, Lumpini Pathumwan,B",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26131",
+        "name": "Song Gianh Cement Joint Stock Company",
+        "address60": "Cuong Trung C Hamlet, Tuyen Hoa Commune, Quang Tri Province,",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26133",
+        "name": "TOTAL INNOLOGY CO.,LTD",
+        "address60": "73/233 Moo.3,Tubma,Muang Rayong, Rayong,thailand 21000",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26135",
+        "name": "THAIMED BABY PRODUCTS CO.,LTD",
+        "address60": "125 Moo.11,Tambol Banpru Amphur Hatyai , Songkhla Thailand 9",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26158",
+        "name": "YETI PRODUCTS (THAILAND) LIMITED",
+        "address60": "108/1, Moo 1, A, SAEN PHUDAT, BAN PHO, 'CHACHOENGSAO 24140",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26160",
+        "name": "ZWICKROELL PTE LTD.",
+        "address60": "18 Boon Lay Way๒06-105/106 TradeHub21 Singapore 609966",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26166",
+        "name": "K N D COMPANY LIMITED",
+        "address60": "2/167 หมู่ที่1 ซอยแจ้งวัฒนะ ถ.แจ้งวัฒนะ แขวงทุ่งสองห้อง เขตห",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26184",
+        "name": "NA. WANGKAEW COMPANY LIMITED",
+        "address60": "1028 หมู่ 2 ต.แม่ปะ อ.แม่สอด จ.ตาก 63110",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26191",
+        "name": "THAI BITUMEN COMPANY LIMITED",
+        "address60": "Tipco Tower 1, 118/1 Rama 6 Road, Phayathai District, Bangko",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26192",
+        "name": "บริษัท โทเทิ่ล อินโนโลยี จำกัด",
+        "address60": "73/233 หมู่ที่ 3 ต.ทับมา อ.เมืองระยอง จ.ระยอง 21000",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26196",
+        "name": "TENSON CO., LTD.",
+        "address60": "83/88 หมู่ที่ 6 ตำบลท่าทราย อำเภอเมืองสมุทรสาคร จังหวัดสมุทร",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26201",
+        "name": "BOUN WNGINEERING CO.,LTD.",
+        "address60": "111/61 หมู่ที่ 3 ตำบลบางเมือง อำเภอสมุทรปราการ จังหวัดสมุทรป",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26207",
+        "name": "PENN ASIA COMPANY LIMITED",
+        "address60": "468 ซ.คลองแค ม.2 ถ.เศรษฐกิจ อ้อมน้อย กระทุ่มแบน จ.สมุทรสาคร ",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26210",
+        "name": "P A C CONSTRUCTION COMPANY LIMITED",
+        "address60": "121/5 หมู่4 ตำบลตะพง อำเภอเมือง จังหวัดระยอง 21000",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26212",
+        "name": "THAIPHATANASIN PIPE & FITTING CO.,LTD.",
+        "address60": "19/49 ถ.สุขุมวิท ต.เนินพระ อ.เมืองระยอง จ.ระยอง 21150",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26232",
+        "name": "RAYCOL ASPHALT CO., LTD.",
+        "address60": "Tipco Tower 1, 118/1 Rama 6 Road, Phayathai District, Bangko",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26237",
+        "name": "LABOTECH COMPANY LIMITED",
+        "address60": "1032/14 ชั้น 4 ถนนพระราม 4 แขวงทุ่งมหาเมฆ เขตสาทร กรุงเทพมหา",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26239",
+        "name": "POLYMER RESEARCH AND DEVELOPMENT COMPANY LIMITED",
+        "address60": "121/168 หมู่ 11 ซ.ธนสิทธิ์ ถ.เทพารักษ์ ต.บางปลา อ.บางพลี จ.ส",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26242",
+        "name": "ศูนย์ควบคุมยางฉะเชิงเทรา",
+        "address60": "99 หมู่ 4 ตำบลลาดกระทิง อำเภอสนามชัยเขต จังหวัดฉะเชิงเทรา 24",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26243",
+        "name": "ศูนย์ควบคุมยางหนองคาย",
+        "address60": "209 หมู่ 8 ต.พระบาทนาสิงห์ อ.รัตนวาปี จ.หนองคาย 43120",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26244",
+        "name": "MATERIALS RESEARCH CENTER(MILD) CO., LTD.",
+        "address60": "818/193 หมู่ 10 ตำบลในคลองบางปลากด อำเภอพระสมุทรเจดีย์ จังหว",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26249",
+        "name": "SIAM RESEARCH AND INNOVATION COMPANY LIMITED",
+        "address60": "51 หมู่8 ตำบลทับกวาง อำเภอแก่งคอย จังหวัดสระบุรี 18260",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26251",
+        "name": "SUBSINEE INDUSTRY COMPANY LIMITED",
+        "address60": "84/13 หมู่ที่3 ต.ท่าเสา อ.กระทุ่มแบน จ.สมุทรสาคร 74110",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26253",
+        "name": "Thai Industrial Standards Institute (TISI)",
+        "address60": "ถ.พระรามที่ 6 แขวงทุ่งพญาไท เขตราชเทวี กรุงเทพฯ 10140",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26254",
+        "name": "สถาบันวิจัยยางหนองคาย",
+        "address60": "209 หมู่ 8 ต.พระบาทนาสิงห์ อ.รัตนวาปี จ.หนองคาย 43120",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26258",
+        "name": "SIAM KRAFT INDUSTRY COMPANY LIMITED",
+        "address60": "99 หมู่ 6 ถนน แสงชุโต ตำบลวังศาลา อำเภอท่าม่วง จังหวัดกาญจนบ",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26261",
+        "name": "Bureau of Radiation and Medical Devices",
+        "address60": "88/7 Bamrasnaradura, Tiwanon Rd., Talat Khwan Subdistrict, M",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26262",
+        "name": "ILIOS COMPANY LIMITED",
+        "address60": "149 ถนนมหาราช ตำบลปากน้ำ อำเภอเมืองกระบี่ จังหวัดกระบี่ 8100",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26267",
+        "name": "INDEPENDENT SPEED COMPANY LIMITED",
+        "address60": "5 ซ.สมเด็จเจ้าพระยา12 ถ.สมเด็จเจ้าพระยา แขวงสมเด็จเจ้าพระยา ",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26283",
+        "name": "ACCURATE ASIA CO., LTD.",
+        "address60": "9/50 หมู่ 5 ตำบลคลองสอง อำเภอคลองสอง จังหวัดปทุมธานี 12120",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26292",
+        "name": "การวิจัยและนวัตกรรมสำหรับผลิตภัณฑ์ เครื่องมือทดสอบคุณภาพ",
+        "address60": "ห้องปฏิบัติการมาตรฐาน ISO/IEC 17025 เพื่อควบคุม คุณสมบัติและ",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26295",
+        "name": "โครงการพัฒนาวิชาการด้านพอลิเมอร์และวัสดุที่เกี่ยวข้อง",
+        "address60": "50 ถ.งามวงศ์วาน แขวงลาดยาว เขตจตุจักร กรุงเทพ ฯ 10900",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26304",
+        "name": "ฝ่ายอุตสาหกรรมยาง การยางแห่งประเทศไทย",
+        "address60": "50 ถ.พหลโยธิน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26305",
+        "name": "ฝ่ายวิจัยและอุตสาหกรรมยาง การยางแห่งประเทศไทย",
+        "address60": "50 ถ.พหลโยธิน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26306",
+        "name": "POLYLAB ENGINEERING COMPANY LIMITED",
+        "address60": "72/229 ซอยศาลาธรรมสพน์ 15 แขวงศาลาธรรมสพน์ เขตทวีวัฒนา กรุงเ",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      },
+      {
+        "code": "CM-26311",
+        "name": "Kasetsart University",
+        "address60": "50 ถนนงามวงศ์วาน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900",
+        "jobs": 0,
+        "instruments": 0,
+        "serviceRequests": 0,
+        "subcollections": 0,
+        "storageFiles": 0,
+        "otherHits": 0,
+        "verdict": "DELETE",
+        "reason": ""
+      }
+    ],
+    "totals": {
+      "DELETE": 48,
+      "SKIP": 0
+    }
+  },
+  "entries": [
+    {
+      "id": "CM-26049",
+      "path": "customers/CM-26049",
+      "data": {
+        "address": "88/7 ถนนทางหลวงระยอง-3191 ต.มาบตาพุด อ.เมืองระยอง จ.ระยอง 21150",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932211,
+          "_nanoseconds": 124000000,
+          "iso": "2026-11-06T02:30:11.124Z"
+        },
+        "email": "",
+        "name": "GRAND SIAM COMPOSITES CO., LTD. (Branch 00002)",
+        "officePhone": "038-684-241 ต่อ213,โทรสาร 038-684-255",
+        "phone": "",
+        "taxId": "0105539025015",
+        "updatedAt": {
+          "_seconds": 1793932211,
+          "_nanoseconds": 124000000,
+          "iso": "2026-11-06T02:30:11.124Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932211,
+        "_nanoseconds": 147986000,
+        "iso": "2026-11-06T02:30:11.148Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932211,
+        "_nanoseconds": 147986000,
+        "iso": "2026-11-06T02:30:11.148Z"
+      }
+    },
+    {
+      "id": "CM-26050",
+      "path": "customers/CM-26050",
+      "data": {
+        "address": "คณะวิทยาศาสตร์ มหาวิทยาลัยมหิดล 999 ถ.พุทธมณฑลสาย4 ต.ศาลายา อ.พุทธมณฑล นครปฐม 73170",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932213,
+          "_nanoseconds": 161000000,
+          "iso": "2026-11-06T02:30:13.161Z"
+        },
+        "email": "",
+        "name": "โครงการวิจัยเพื่อการพัฒนามาตรฐานผลิตภัณฑ์ยางไทยปี2",
+        "officePhone": "02-441-0511 แฟกซ์ 02-441-0511",
+        "phone": "",
+        "taxId": "",
+        "updatedAt": {
+          "_seconds": 1793932213,
+          "_nanoseconds": 161000000,
+          "iso": "2026-11-06T02:30:13.161Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932213,
+        "_nanoseconds": 184598000,
+        "iso": "2026-11-06T02:30:13.185Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932213,
+        "_nanoseconds": 184598000,
+        "iso": "2026-11-06T02:30:13.185Z"
+      }
+    },
+    {
+      "id": "CM-26055",
+      "path": "customers/CM-26055",
+      "data": {
+        "address": "627,629 ถนนวานิช1 แขวงสัมพันธวงศ์ เขตสัมพันธวงศ์ กรุงเทพฯ 10100",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932223,
+          "_nanoseconds": 331000000,
+          "iso": "2026-11-06T02:30:23.331Z"
+        },
+        "email": "",
+        "name": "บริษัท ASIA DRINK CO.,LTD",
+        "officePhone": "02-2238183-4",
+        "phone": "",
+        "taxId": "0105525005774",
+        "updatedAt": {
+          "_seconds": 1793932223,
+          "_nanoseconds": 331000000,
+          "iso": "2026-11-06T02:30:23.331Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932223,
+        "_nanoseconds": 345352000,
+        "iso": "2026-11-06T02:30:23.345Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932223,
+        "_nanoseconds": 345352000,
+        "iso": "2026-11-06T02:30:23.345Z"
+      }
+    },
+    {
+      "id": "CM-26060",
+      "path": "customers/CM-26060",
+      "data": {
+        "address": "393 Moo.17 Bangsaothong Sub-District, Bangsaothong Districe,Samutprakarn PRovince Thailand 10570",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932233,
+          "_nanoseconds": 427000000,
+          "iso": "2026-11-06T02:30:33.427Z"
+        },
+        "email": "",
+        "name": "BRILLANT ALLIANCE THAI GLOBAL LIMITED",
+        "officePhone": "02-182-1500-14 Ext:213 Fax:02-182-1599",
+        "phone": "",
+        "taxId": "0115562016752",
+        "updatedAt": {
+          "_seconds": 1793932233,
+          "_nanoseconds": 427000000,
+          "iso": "2026-11-06T02:30:33.427Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932233,
+        "_nanoseconds": 442560000,
+        "iso": "2026-11-06T02:30:33.443Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932233,
+        "_nanoseconds": 442560000,
+        "iso": "2026-11-06T02:30:33.443Z"
+      }
+    },
+    {
+      "id": "CM-26061",
+      "path": "customers/CM-26061",
+      "data": {
+        "address": "393 Moo.17 Tambol Bangsaothong,Amphur Bangsaothong,Samutprakarn Thailand 10570",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932235,
+          "_nanoseconds": 453000000,
+          "iso": "2026-11-06T02:30:35.453Z"
+        },
+        "email": "",
+        "name": "BODY FASHION(THAILAND)LTD.",
+        "officePhone": "02-315-3283 Fax:02-315-3299",
+        "phone": "",
+        "taxId": "0105532098068",
+        "updatedAt": {
+          "_seconds": 1793932235,
+          "_nanoseconds": 453000000,
+          "iso": "2026-11-06T02:30:35.453Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932235,
+        "_nanoseconds": 460843000,
+        "iso": "2026-11-06T02:30:35.461Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932235,
+        "_nanoseconds": 460843000,
+        "iso": "2026-11-06T02:30:35.461Z"
+      }
+    },
+    {
+      "id": "CM-26076",
+      "path": "customers/CM-26076",
+      "data": {
+        "address": "241/9 ซอยท่าข้าม 8 แขวงแสมดำ เขตบางขุนเทียน กรุงเทพฯ 10150",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932266,
+          "_nanoseconds": 581000000,
+          "iso": "2026-11-06T02:31:06.581Z"
+        },
+        "email": "",
+        "name": "DELTA UPSILON LABORATORY COMPANY LIMITED",
+        "officePhone": "02-530-7341",
+        "phone": "",
+        "taxId": "0105556042771",
+        "updatedAt": {
+          "_seconds": 1793932266,
+          "_nanoseconds": 581000000,
+          "iso": "2026-11-06T02:31:06.581Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932266,
+        "_nanoseconds": 596111000,
+        "iso": "2026-11-06T02:31:06.596Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932266,
+        "_nanoseconds": 596111000,
+        "iso": "2026-11-06T02:31:06.596Z"
+      }
+    },
+    {
+      "id": "CM-26077",
+      "path": "customers/CM-26077",
+      "data": {
+        "address": "11/328 Moo.4 T.TAKHIAN TIA A.BANG LAMUNG CHONBURI 20150",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932268,
+          "_nanoseconds": 608000000,
+          "iso": "2026-11-06T02:31:08.608Z"
+        },
+        "email": "",
+        "name": "EPES CARBIDE (THAILAND) CO.,LTD",
+        "officePhone": "033-002936-7 ,098-2837726",
+        "phone": "",
+        "taxId": "0105545088368",
+        "updatedAt": {
+          "_seconds": 1793932268,
+          "_nanoseconds": 608000000,
+          "iso": "2026-11-06T02:31:08.608Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932268,
+        "_nanoseconds": 616221000,
+        "iso": "2026-11-06T02:31:08.616Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932268,
+        "_nanoseconds": 616221000,
+        "iso": "2026-11-06T02:31:08.616Z"
+      }
+    },
+    {
+      "id": "CM-26085",
+      "path": "customers/CM-26085",
+      "data": {
+        "address": "77/172 Sinnsathorn Tower 38th Floor, Krungthonburi Road,Klongtonsai,Klongsarn, Bangkok 10600",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932284,
+          "_nanoseconds": 793000000,
+          "iso": "2026-11-06T02:31:24.793Z"
+        },
+        "email": "",
+        "name": "Geoplast Co.,Ltd",
+        "officePhone": "02-862-0960-7 แฟกซ์ 02-862-0780",
+        "phone": "",
+        "taxId": "0105536115307",
+        "updatedAt": {
+          "_seconds": 1793932284,
+          "_nanoseconds": 793000000,
+          "iso": "2026-11-06T02:31:24.793Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932284,
+        "_nanoseconds": 806970000,
+        "iso": "2026-11-06T02:31:24.807Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932284,
+        "_nanoseconds": 806970000,
+        "iso": "2026-11-06T02:31:24.807Z"
+      }
+    },
+    {
+      "id": "CM-26087",
+      "path": "customers/CM-26087",
+      "data": {
+        "address": "56/26 หมู่ที่ 5 ตำบลปลายบาง อำเภอบางกรวย จังหวัดนนทบุรี 11130 Tel.095-8194479",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932288,
+          "_nanoseconds": 877000000,
+          "iso": "2026-11-06T02:31:28.877Z"
+        },
+        "email": "",
+        "name": "HENG RUAY DEE MACHINERY COMPANY LIMITED",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "0125567016581",
+        "updatedAt": {
+          "_seconds": 1793932288,
+          "_nanoseconds": 877000000,
+          "iso": "2026-11-06T02:31:28.877Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932288,
+        "_nanoseconds": 884239000,
+        "iso": "2026-11-06T02:31:28.884Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932288,
+        "_nanoseconds": 884239000,
+        "iso": "2026-11-06T02:31:28.884Z"
+      }
+    },
+    {
+      "id": "CM-26110",
+      "path": "customers/CM-26110",
+      "data": {
+        "address": "2/11,Thosapolland 4 Buliding,Soi Bangna-Trad25, Bangna-Trad Road,Bangna, Bangkok 10260",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932335,
+          "_nanoseconds": 484000000,
+          "iso": "2026-11-06T02:32:15.484Z"
+        },
+        "email": "",
+        "name": "M & K BANGKOK CO.,LTD",
+        "officePhone": "02-173-6451 Fax:02-173-6450",
+        "phone": "",
+        "taxId": "0105549102691",
+        "updatedAt": {
+          "_seconds": 1793932335,
+          "_nanoseconds": 484000000,
+          "iso": "2026-11-06T02:32:15.484Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932335,
+        "_nanoseconds": 492261000,
+        "iso": "2026-11-06T02:32:15.492Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932335,
+        "_nanoseconds": 492261000,
+        "iso": "2026-11-06T02:32:15.492Z"
+      }
+    },
+    {
+      "id": "CM-26111",
+      "path": "customers/CM-26111",
+      "data": {
+        "address": "73,75 Chatuchot Rd.,Ao Ngoen, Sai Mai, Bangkok 10220",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932337,
+          "_nanoseconds": 506000000,
+          "iso": "2026-11-06T02:32:17.506Z"
+        },
+        "email": "",
+        "name": "MAXI POWER PLUS COMPANY LIMITED",
+        "officePhone": "02-152-6590",
+        "phone": "",
+        "taxId": "0105555156510",
+        "updatedAt": {
+          "_seconds": 1793932337,
+          "_nanoseconds": 506000000,
+          "iso": "2026-11-06T02:32:17.506Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932337,
+        "_nanoseconds": 514401000,
+        "iso": "2026-11-06T02:32:17.514Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932337,
+        "_nanoseconds": 514401000,
+        "iso": "2026-11-06T02:32:17.514Z"
+      }
+    },
+    {
+      "id": "CM-26112",
+      "path": "customers/CM-26112",
+      "data": {
+        "address": "Land plots No. 278 +279, Map sheet No. 25, Nationa Highway 14B,Phu Son Nam Hamlet, Hoa Tien Commune, Da Nang City, Vietnam",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932339,
+          "_nanoseconds": 534000000,
+          "iso": "2026-11-06T02:32:19.534Z"
+        },
+        "email": "",
+        "name": "MIEN TRUNG CEMENT ONE MEMBER COMPANY LIMITED",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "",
+        "updatedAt": {
+          "_seconds": 1793932339,
+          "_nanoseconds": 534000000,
+          "iso": "2026-11-06T02:32:19.534Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932339,
+        "_nanoseconds": 548670000,
+        "iso": "2026-11-06T02:32:19.549Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932339,
+        "_nanoseconds": 548670000,
+        "iso": "2026-11-06T02:32:19.549Z"
+      }
+    },
+    {
+      "id": "CM-26116",
+      "path": "customers/CM-26116",
+      "data": {
+        "address": "183 Regent House Building,Rajdamri Road, Lumpini Pathumwan,Bangkok 10330",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932347,
+          "_nanoseconds": 626000000,
+          "iso": "2026-11-06T02:32:27.626Z"
+        },
+        "email": "",
+        "name": "ParexGroup Company Limited",
+        "officePhone": "02-651-9838 Ext:900 Fax:02-650-2847",
+        "phone": "",
+        "taxId": "0105535137561",
+        "updatedAt": {
+          "_seconds": 1793932347,
+          "_nanoseconds": 626000000,
+          "iso": "2026-11-06T02:32:27.626Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932347,
+        "_nanoseconds": 633247000,
+        "iso": "2026-11-06T02:32:27.633Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932347,
+        "_nanoseconds": 633247000,
+        "iso": "2026-11-06T02:32:27.633Z"
+      }
+    },
+    {
+      "id": "CM-26131",
+      "path": "customers/CM-26131",
+      "data": {
+        "address": "Cuong Trung C Hamlet, Tuyen Hoa Commune, Quang Tri Province,Viet Nam",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932377,
+          "_nanoseconds": 888000000,
+          "iso": "2026-11-06T02:32:57.888Z"
+        },
+        "email": "",
+        "name": "Song Gianh Cement Joint Stock Company",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "0003100946237",
+        "updatedAt": {
+          "_seconds": 1793932377,
+          "_nanoseconds": 888000000,
+          "iso": "2026-11-06T02:32:57.888Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932377,
+        "_nanoseconds": 896969000,
+        "iso": "2026-11-06T02:32:57.897Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932377,
+        "_nanoseconds": 896969000,
+        "iso": "2026-11-06T02:32:57.897Z"
+      }
+    },
+    {
+      "id": "CM-26133",
+      "path": "customers/CM-26133",
+      "data": {
+        "address": "73/233 Moo.3,Tubma,Muang Rayong, Rayong,thailand 21000",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932381,
+          "_nanoseconds": 939000000,
+          "iso": "2026-11-06T02:33:01.939Z"
+        },
+        "email": "",
+        "name": "TOTAL INNOLOGY CO.,LTD",
+        "officePhone": "038-860-970, 087-066-6878, 094-936-9295 Fax.038-860-808",
+        "phone": "",
+        "taxId": "0215551002975",
+        "updatedAt": {
+          "_seconds": 1793932381,
+          "_nanoseconds": 939000000,
+          "iso": "2026-11-06T02:33:01.939Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932381,
+        "_nanoseconds": 952294000,
+        "iso": "2026-11-06T02:33:01.952Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932381,
+        "_nanoseconds": 952294000,
+        "iso": "2026-11-06T02:33:01.952Z"
+      }
+    },
+    {
+      "id": "CM-26135",
+      "path": "customers/CM-26135",
+      "data": {
+        "address": "125 Moo.11,Tambol Banpru Amphur Hatyai , Songkhla Thailand 90250",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932385,
+          "_nanoseconds": 984000000,
+          "iso": "2026-11-06T02:33:05.984Z"
+        },
+        "email": "",
+        "name": "THAIMED BABY PRODUCTS CO.,LTD",
+        "officePhone": "074-291177 Fax.074-291179",
+        "phone": "",
+        "taxId": "0105545033814",
+        "updatedAt": {
+          "_seconds": 1793932385,
+          "_nanoseconds": 984000000,
+          "iso": "2026-11-06T02:33:05.984Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932385,
+        "_nanoseconds": 996282000,
+        "iso": "2026-11-06T02:33:05.996Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932385,
+        "_nanoseconds": 996282000,
+        "iso": "2026-11-06T02:33:05.996Z"
+      }
+    },
+    {
+      "id": "CM-26158",
+      "path": "customers/CM-26158",
+      "data": {
+        "address": "108/1, Moo 1, A, SAEN PHUDAT, BAN PHO, 'CHACHOENGSAO 24140",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932432,
+          "_nanoseconds": 341000000,
+          "iso": "2026-11-06T02:33:52.341Z"
+        },
+        "email": "",
+        "name": "YETI PRODUCTS (THAILAND) LIMITED",
+        "officePhone": ".063-159-2479",
+        "phone": "",
+        "taxId": "0245568000873",
+        "updatedAt": {
+          "_seconds": 1793932432,
+          "_nanoseconds": 341000000,
+          "iso": "2026-11-06T02:33:52.341Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932432,
+        "_nanoseconds": 348837000,
+        "iso": "2026-11-06T02:33:52.349Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932432,
+        "_nanoseconds": 348837000,
+        "iso": "2026-11-06T02:33:52.349Z"
+      }
+    },
+    {
+      "id": "CM-26160",
+      "path": "customers/CM-26160",
+      "data": {
+        "address": "18 Boon Lay Way๒06-105/106 TradeHub21 Singapore 609966",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932436,
+          "_nanoseconds": 369000000,
+          "iso": "2026-11-06T02:33:56.369Z"
+        },
+        "email": "",
+        "name": "ZWICKROELL PTE LTD.",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "",
+        "updatedAt": {
+          "_seconds": 1793932436,
+          "_nanoseconds": 369000000,
+          "iso": "2026-11-06T02:33:56.369Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932436,
+        "_nanoseconds": 381428000,
+        "iso": "2026-11-06T02:33:56.381Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932436,
+        "_nanoseconds": 381428000,
+        "iso": "2026-11-06T02:33:56.381Z"
+      }
+    },
+    {
+      "id": "CM-26166",
+      "path": "customers/CM-26166",
+      "data": {
+        "address": "2/167 หมู่ที่1 ซอยแจ้งวัฒนะ ถ.แจ้งวัฒนะ แขวงทุ่งสองห้อง เขตหลักสี่ กรุงเทพฯ 10210",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932448,
+          "_nanoseconds": 849000000,
+          "iso": "2026-11-06T02:34:08.849Z"
+        },
+        "email": "",
+        "name": "K N D COMPANY LIMITED",
+        "officePhone": "02982-4690-4 แฟกซ์ 02-5739961",
+        "phone": "",
+        "taxId": "0105528032007",
+        "updatedAt": {
+          "_seconds": 1793932448,
+          "_nanoseconds": 849000000,
+          "iso": "2026-11-06T02:34:08.849Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932448,
+        "_nanoseconds": 858420000,
+        "iso": "2026-11-06T02:34:08.858Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932448,
+        "_nanoseconds": 858420000,
+        "iso": "2026-11-06T02:34:08.858Z"
+      }
+    },
+    {
+      "id": "CM-26184",
+      "path": "customers/CM-26184",
+      "data": {
+        "address": "1028 หมู่ 2 ต.แม่ปะ อ.แม่สอด จ.ตาก 63110",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932485,
+          "_nanoseconds": 206000000,
+          "iso": "2026-11-06T02:34:45.206Z"
+        },
+        "email": "",
+        "name": "NA. WANGKAEW COMPANY LIMITED",
+        "officePhone": "094-721-9222",
+        "phone": "",
+        "taxId": "0635554000449",
+        "updatedAt": {
+          "_seconds": 1793932485,
+          "_nanoseconds": 206000000,
+          "iso": "2026-11-06T02:34:45.206Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932485,
+        "_nanoseconds": 219907000,
+        "iso": "2026-11-06T02:34:45.220Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932485,
+        "_nanoseconds": 219907000,
+        "iso": "2026-11-06T02:34:45.220Z"
+      }
+    },
+    {
+      "id": "CM-26191",
+      "path": "customers/CM-26191",
+      "data": {
+        "address": "Tipco Tower 1, 118/1 Rama 6 Road, Phayathai District, Bangkok 10400, Thailand",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932499,
+          "_nanoseconds": 393000000,
+          "iso": "2026-11-06T02:34:59.393Z"
+        },
+        "email": "",
+        "name": "THAI BITUMEN COMPANY LIMITED",
+        "officePhone": "02-273-6000 แฟกซ์02-279-2341 077953-030 ต่อ 150 บัญชี 202",
+        "phone": "",
+        "taxId": "0105538135631",
+        "updatedAt": {
+          "_seconds": 1793932499,
+          "_nanoseconds": 393000000,
+          "iso": "2026-11-06T02:34:59.393Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932499,
+        "_nanoseconds": 406176000,
+        "iso": "2026-11-06T02:34:59.406Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932499,
+        "_nanoseconds": 406176000,
+        "iso": "2026-11-06T02:34:59.406Z"
+      }
+    },
+    {
+      "id": "CM-26192",
+      "path": "customers/CM-26192",
+      "data": {
+        "address": "73/233 หมู่ที่ 3 ต.ทับมา อ.เมืองระยอง จ.ระยอง 21000",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932501,
+          "_nanoseconds": 405000000,
+          "iso": "2026-11-06T02:35:01.405Z"
+        },
+        "email": "",
+        "name": "บริษัท โทเทิ่ล อินโนโลยี จำกัด",
+        "officePhone": "038-860-970,087-6878 แฟกซ์-038-860-808",
+        "phone": "",
+        "taxId": "0125551002975",
+        "updatedAt": {
+          "_seconds": 1793932501,
+          "_nanoseconds": 405000000,
+          "iso": "2026-11-06T02:35:01.405Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932501,
+        "_nanoseconds": 412632000,
+        "iso": "2026-11-06T02:35:01.413Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932501,
+        "_nanoseconds": 412632000,
+        "iso": "2026-11-06T02:35:01.413Z"
+      }
+    },
+    {
+      "id": "CM-26196",
+      "path": "customers/CM-26196",
+      "data": {
+        "address": "83/88 หมู่ที่ 6 ตำบลท่าทราย อำเภอเมืองสมุทรสาคร จังหวัดสมุทรสาคร 74000",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932509,
+          "_nanoseconds": 420000000,
+          "iso": "2026-11-06T02:35:09.420Z"
+        },
+        "email": "",
+        "name": "TENSON CO., LTD.",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "0745566007094",
+        "updatedAt": {
+          "_seconds": 1793932509,
+          "_nanoseconds": 420000000,
+          "iso": "2026-11-06T02:35:09.420Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932509,
+        "_nanoseconds": 428121000,
+        "iso": "2026-11-06T02:35:09.428Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932509,
+        "_nanoseconds": 428121000,
+        "iso": "2026-11-06T02:35:09.428Z"
+      }
+    },
+    {
+      "id": "CM-26201",
+      "path": "customers/CM-26201",
+      "data": {
+        "address": "111/61 หมู่ที่ 3 ตำบลบางเมือง อำเภอสมุทรปราการ จังหวัดสมุทรปราการ 10270",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932519,
+          "_nanoseconds": 460000000,
+          "iso": "2026-11-06T02:35:19.460Z"
+        },
+        "email": "",
+        "name": "BOUN WNGINEERING CO.,LTD.",
+        "officePhone": "081-6231369",
+        "phone": "",
+        "taxId": "0105551074667",
+        "updatedAt": {
+          "_seconds": 1793932519,
+          "_nanoseconds": 460000000,
+          "iso": "2026-11-06T02:35:19.460Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932519,
+        "_nanoseconds": 468171000,
+        "iso": "2026-11-06T02:35:19.468Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932519,
+        "_nanoseconds": 468171000,
+        "iso": "2026-11-06T02:35:19.468Z"
+      }
+    },
+    {
+      "id": "CM-26207",
+      "path": "customers/CM-26207",
+      "data": {
+        "address": "468 ซ.คลองแค ม.2 ถ.เศรษฐกิจ อ้อมน้อย กระทุ่มแบน จ.สมุทรสาคร 74130",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932531,
+          "_nanoseconds": 551000000,
+          "iso": "2026-11-06T02:35:31.551Z"
+        },
+        "email": "",
+        "name": "PENN ASIA COMPANY LIMITED",
+        "officePhone": "02-429-1410-6,Fax:02-429-4988",
+        "phone": "",
+        "taxId": "0745536000300",
+        "updatedAt": {
+          "_seconds": 1793932531,
+          "_nanoseconds": 551000000,
+          "iso": "2026-11-06T02:35:31.551Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932531,
+        "_nanoseconds": 558744000,
+        "iso": "2026-11-06T02:35:31.559Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932531,
+        "_nanoseconds": 558744000,
+        "iso": "2026-11-06T02:35:31.559Z"
+      }
+    },
+    {
+      "id": "CM-26210",
+      "path": "customers/CM-26210",
+      "data": {
+        "address": "121/5 หมู่4 ตำบลตะพง อำเภอเมือง จังหวัดระยอง 21000",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932537,
+          "_nanoseconds": 560000000,
+          "iso": "2026-11-06T02:35:37.560Z"
+        },
+        "email": "",
+        "name": "P A C CONSTRUCTION COMPANY LIMITED",
+        "officePhone": "033-650-602,095-095-2465 แฟกซ์ 033-650-420",
+        "phone": "",
+        "taxId": "0215540001581",
+        "updatedAt": {
+          "_seconds": 1793932537,
+          "_nanoseconds": 560000000,
+          "iso": "2026-11-06T02:35:37.560Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932537,
+        "_nanoseconds": 572390000,
+        "iso": "2026-11-06T02:35:37.572Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932537,
+        "_nanoseconds": 572390000,
+        "iso": "2026-11-06T02:35:37.572Z"
+      }
+    },
+    {
+      "id": "CM-26212",
+      "path": "customers/CM-26212",
+      "data": {
+        "address": "19/49 ถ.สุขุมวิท ต.เนินพระ อ.เมืองระยอง จ.ระยอง 21150",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932541,
+          "_nanoseconds": 600000000,
+          "iso": "2026-11-06T02:35:41.600Z"
+        },
+        "email": "",
+        "name": "THAIPHATANASIN PIPE & FITTING CO.,LTD.",
+        "officePhone": "038-694-444 แฟกซ์ 038-694-546",
+        "phone": "",
+        "taxId": "0215553004673",
+        "updatedAt": {
+          "_seconds": 1793932541,
+          "_nanoseconds": 600000000,
+          "iso": "2026-11-06T02:35:41.600Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932541,
+        "_nanoseconds": 608444000,
+        "iso": "2026-11-06T02:35:41.608Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932541,
+        "_nanoseconds": 608444000,
+        "iso": "2026-11-06T02:35:41.608Z"
+      }
+    },
+    {
+      "id": "CM-26232",
+      "path": "customers/CM-26232",
+      "data": {
+        "address": "Tipco Tower 1, 118/1 Rama 6 Road, Phayathai District, Bangkok 10400, Thailand",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932581,
+          "_nanoseconds": 884000000,
+          "iso": "2026-11-06T02:36:21.884Z"
+        },
+        "email": "",
+        "name": "RAYCOL ASPHALT CO., LTD.",
+        "officePhone": "02-273-6000 Fax: 02-279-2341",
+        "phone": "",
+        "taxId": "0105528043947",
+        "updatedAt": {
+          "_seconds": 1793932581,
+          "_nanoseconds": 884000000,
+          "iso": "2026-11-06T02:36:21.884Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932581,
+        "_nanoseconds": 891638000,
+        "iso": "2026-11-06T02:36:21.892Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932581,
+        "_nanoseconds": 891638000,
+        "iso": "2026-11-06T02:36:21.892Z"
+      }
+    },
+    {
+      "id": "CM-26237",
+      "path": "customers/CM-26237",
+      "data": {
+        "address": "1032/14 ชั้น 4 ถนนพระราม 4 แขวงทุ่งมหาเมฆ เขตสาทร กรุงเทพมหานคร 10120",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932591,
+          "_nanoseconds": 965000000,
+          "iso": "2026-11-06T02:36:31.965Z"
+        },
+        "email": "",
+        "name": "LABOTECH COMPANY LIMITED",
+        "officePhone": "02-637-00002",
+        "phone": "",
+        "taxId": "0105549112476",
+        "updatedAt": {
+          "_seconds": 1793932591,
+          "_nanoseconds": 965000000,
+          "iso": "2026-11-06T02:36:31.965Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932591,
+        "_nanoseconds": 974087000,
+        "iso": "2026-11-06T02:36:31.974Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932591,
+        "_nanoseconds": 974087000,
+        "iso": "2026-11-06T02:36:31.974Z"
+      }
+    },
+    {
+      "id": "CM-26239",
+      "path": "customers/CM-26239",
+      "data": {
+        "address": "121/168 หมู่ 11 ซ.ธนสิทธิ์ ถ.เทพารักษ์ ต.บางปลา อ.บางพลี จ.สมุทรปราการ 10540",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932596,
+          "_nanoseconds": 13000000,
+          "iso": "2026-11-06T02:36:36.013Z"
+        },
+        "email": "",
+        "name": "POLYMER RESEARCH AND DEVELOPMENT COMPANY LIMITED",
+        "officePhone": "02-7524770-1 ต่อ 118 แฟกซ์ 02-750-6446",
+        "phone": "",
+        "taxId": "0115552002996",
+        "updatedAt": {
+          "_seconds": 1793932596,
+          "_nanoseconds": 13000000,
+          "iso": "2026-11-06T02:36:36.013Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932596,
+        "_nanoseconds": 21547000,
+        "iso": "2026-11-06T02:36:36.022Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932596,
+        "_nanoseconds": 21547000,
+        "iso": "2026-11-06T02:36:36.022Z"
+      }
+    },
+    {
+      "id": "CM-26242",
+      "path": "customers/CM-26242",
+      "data": {
+        "address": "99 หมู่ 4 ตำบลลาดกระทิง อำเภอสนามชัยเขต จังหวัดฉะเชิงเทรา 24160",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932602,
+          "_nanoseconds": 55000000,
+          "iso": "2026-11-06T02:36:42.055Z"
+        },
+        "email": "",
+        "name": "ศูนย์ควบคุมยางฉะเชิงเทรา",
+        "officePhone": "038-086-951,089-527-3896",
+        "phone": "",
+        "taxId": "0994000158921",
+        "updatedAt": {
+          "_seconds": 1793932602,
+          "_nanoseconds": 55000000,
+          "iso": "2026-11-06T02:36:42.055Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932602,
+        "_nanoseconds": 62933000,
+        "iso": "2026-11-06T02:36:42.063Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932602,
+        "_nanoseconds": 62933000,
+        "iso": "2026-11-06T02:36:42.063Z"
+      }
+    },
+    {
+      "id": "CM-26243",
+      "path": "customers/CM-26243",
+      "data": {
+        "address": "209 หมู่ 8 ต.พระบาทนาสิงห์ อ.รัตนวาปี จ.หนองคาย 43120",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932604,
+          "_nanoseconds": 66000000,
+          "iso": "2026-11-06T02:36:44.066Z"
+        },
+        "email": "",
+        "name": "ศูนย์ควบคุมยางหนองคาย",
+        "officePhone": "042-490-926 แฟกซ์ 042-490-926",
+        "phone": "",
+        "taxId": "",
+        "updatedAt": {
+          "_seconds": 1793932604,
+          "_nanoseconds": 66000000,
+          "iso": "2026-11-06T02:36:44.066Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932604,
+        "_nanoseconds": 74545000,
+        "iso": "2026-11-06T02:36:44.075Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932604,
+        "_nanoseconds": 74545000,
+        "iso": "2026-11-06T02:36:44.075Z"
+      }
+    },
+    {
+      "id": "CM-26244",
+      "path": "customers/CM-26244",
+      "data": {
+        "address": "818/193 หมู่ 10 ตำบลในคลองบางปลากด อำเภอพระสมุทรเจดีย์ จังหวัดสมุทรปราการ 10290",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932606,
+          "_nanoseconds": 81000000,
+          "iso": "2026-11-06T02:36:46.081Z"
+        },
+        "email": "",
+        "name": "MATERIALS RESEARCH CENTER(MILD) CO., LTD.",
+        "officePhone": "02-815-4119 แฟกซ์ 02-815-4118-9",
+        "phone": "",
+        "taxId": "0115557022847",
+        "updatedAt": {
+          "_seconds": 1793932606,
+          "_nanoseconds": 81000000,
+          "iso": "2026-11-06T02:36:46.081Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932606,
+        "_nanoseconds": 88676000,
+        "iso": "2026-11-06T02:36:46.089Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932606,
+        "_nanoseconds": 88676000,
+        "iso": "2026-11-06T02:36:46.089Z"
+      }
+    },
+    {
+      "id": "CM-26249",
+      "path": "customers/CM-26249",
+      "data": {
+        "address": "51 หมู่8 ตำบลทับกวาง อำเภอแก่งคอย จังหวัดสระบุรี 18260",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932616,
+          "_nanoseconds": 247000000,
+          "iso": "2026-11-06T02:36:56.247Z"
+        },
+        "email": "",
+        "name": "SIAM RESEARCH AND INNOVATION COMPANY LIMITED",
+        "officePhone": "02-586-3198 แฟกซ์ 02-586-3502 แฟกซ์ -032-691-416",
+        "phone": "",
+        "taxId": "0105540026411",
+        "updatedAt": {
+          "_seconds": 1793932616,
+          "_nanoseconds": 247000000,
+          "iso": "2026-11-06T02:36:56.247Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932616,
+        "_nanoseconds": 259151000,
+        "iso": "2026-11-06T02:36:56.259Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932616,
+        "_nanoseconds": 259151000,
+        "iso": "2026-11-06T02:36:56.259Z"
+      }
+    },
+    {
+      "id": "CM-26251",
+      "path": "customers/CM-26251",
+      "data": {
+        "address": "84/13 หมู่ที่3 ต.ท่าเสา อ.กระทุ่มแบน จ.สมุทรสาคร 74110",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932620,
+          "_nanoseconds": 593000000,
+          "iso": "2026-11-06T02:37:00.593Z"
+        },
+        "email": "",
+        "name": "SUBSINEE INDUSTRY COMPANY LIMITED",
+        "officePhone": "034-274-955 แฟกซ์ 034-246-700",
+        "phone": "",
+        "taxId": "0105560113041",
+        "updatedAt": {
+          "_seconds": 1793932620,
+          "_nanoseconds": 593000000,
+          "iso": "2026-11-06T02:37:00.593Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932620,
+        "_nanoseconds": 600364000,
+        "iso": "2026-11-06T02:37:00.600Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932620,
+        "_nanoseconds": 600364000,
+        "iso": "2026-11-06T02:37:00.600Z"
+      }
+    },
+    {
+      "id": "CM-26253",
+      "path": "customers/CM-26253",
+      "data": {
+        "address": "ถ.พระรามที่ 6 แขวงทุ่งพญาไท เขตราชเทวี กรุงเทพฯ 10140",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932624,
+          "_nanoseconds": 619000000,
+          "iso": "2026-11-06T02:37:04.619Z"
+        },
+        "email": "",
+        "name": "Thai Industrial Standards Institute (TISI)",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "0994000165161",
+        "updatedAt": {
+          "_seconds": 1793932624,
+          "_nanoseconds": 619000000,
+          "iso": "2026-11-06T02:37:04.619Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932624,
+        "_nanoseconds": 629367000,
+        "iso": "2026-11-06T02:37:04.629Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932624,
+        "_nanoseconds": 629367000,
+        "iso": "2026-11-06T02:37:04.629Z"
+      }
+    },
+    {
+      "id": "CM-26254",
+      "path": "customers/CM-26254",
+      "data": {
+        "address": "209 หมู่ 8 ต.พระบาทนาสิงห์ อ.รัตนวาปี จ.หนองคาย 43120",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932626,
+          "_nanoseconds": 666000000,
+          "iso": "2026-11-06T02:37:06.666Z"
+        },
+        "email": "",
+        "name": "สถาบันวิจัยยางหนองคาย",
+        "officePhone": "042-490-924,083-332-9911 แฟกซ์ 042-421-714",
+        "phone": "",
+        "taxId": "",
+        "updatedAt": {
+          "_seconds": 1793932626,
+          "_nanoseconds": 666000000,
+          "iso": "2026-11-06T02:37:06.666Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932626,
+        "_nanoseconds": 675520000,
+        "iso": "2026-11-06T02:37:06.676Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932626,
+        "_nanoseconds": 675520000,
+        "iso": "2026-11-06T02:37:06.676Z"
+      }
+    },
+    {
+      "id": "CM-26258",
+      "path": "customers/CM-26258",
+      "data": {
+        "address": "99 หมู่ 6 ถนน แสงชุโต ตำบลวังศาลา อำเภอท่าม่วง จังหวัดกาญจนบุรี 71130",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932634,
+          "_nanoseconds": 967000000,
+          "iso": "2026-11-06T02:37:14.967Z"
+        },
+        "email": "",
+        "name": "SIAM KRAFT INDUSTRY COMPANY LIMITED",
+        "officePhone": "034-615000-33809, 086-3282969",
+        "phone": "",
+        "taxId": "0105556020301",
+        "updatedAt": {
+          "_seconds": 1793932634,
+          "_nanoseconds": 967000000,
+          "iso": "2026-11-06T02:37:14.967Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932634,
+        "_nanoseconds": 975996000,
+        "iso": "2026-11-06T02:37:14.976Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932634,
+        "_nanoseconds": 975996000,
+        "iso": "2026-11-06T02:37:14.976Z"
+      }
+    },
+    {
+      "id": "CM-26261",
+      "path": "customers/CM-26261",
+      "data": {
+        "address": "88/7 Bamrasnaradura, Tiwanon Rd., Talat Khwan Subdistrict, Mueang District, Nonthaburi 11000",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932642,
+          "_nanoseconds": 218000000,
+          "iso": "2026-11-06T02:37:22.218Z"
+        },
+        "email": "",
+        "name": "Bureau of Radiation and Medical Devices",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "0994000160682",
+        "updatedAt": {
+          "_seconds": 1793932642,
+          "_nanoseconds": 218000000,
+          "iso": "2026-11-06T02:37:22.218Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932642,
+        "_nanoseconds": 233237000,
+        "iso": "2026-11-06T02:37:22.233Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932642,
+        "_nanoseconds": 233237000,
+        "iso": "2026-11-06T02:37:22.233Z"
+      }
+    },
+    {
+      "id": "CM-26262",
+      "path": "customers/CM-26262",
+      "data": {
+        "address": "149 ถนนมหาราช ตำบลปากน้ำ อำเภอเมืองกระบี่ จังหวัดกระบี่ 81000",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932644,
+          "_nanoseconds": 345000000,
+          "iso": "2026-11-06T02:37:24.345Z"
+        },
+        "email": "",
+        "name": "ILIOS COMPANY LIMITED",
+        "officePhone": "02-719-6969 แฟ็กซ์ 02-719-6969",
+        "phone": "",
+        "taxId": "0815558001073",
+        "updatedAt": {
+          "_seconds": 1793932644,
+          "_nanoseconds": 345000000,
+          "iso": "2026-11-06T02:37:24.345Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932644,
+        "_nanoseconds": 353920000,
+        "iso": "2026-11-06T02:37:24.354Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932644,
+        "_nanoseconds": 353920000,
+        "iso": "2026-11-06T02:37:24.354Z"
+      }
+    },
+    {
+      "id": "CM-26267",
+      "path": "customers/CM-26267",
+      "data": {
+        "address": "5 ซ.สมเด็จเจ้าพระยา12 ถ.สมเด็จเจ้าพระยา แขวงสมเด็จเจ้าพระยา เขตคลองสาน กรุงเทพฯ 10600",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932654,
+          "_nanoseconds": 389000000,
+          "iso": "2026-11-06T02:37:34.389Z"
+        },
+        "email": "",
+        "name": "INDEPENDENT SPEED COMPANY LIMITED",
+        "officePhone": "02-438-3577 แฟกซ์ 02-438-9655",
+        "phone": "",
+        "taxId": "0105550073870",
+        "updatedAt": {
+          "_seconds": 1793932654,
+          "_nanoseconds": 389000000,
+          "iso": "2026-11-06T02:37:34.389Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932654,
+        "_nanoseconds": 399534000,
+        "iso": "2026-11-06T02:37:34.400Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932654,
+        "_nanoseconds": 399534000,
+        "iso": "2026-11-06T02:37:34.400Z"
+      }
+    },
+    {
+      "id": "CM-26283",
+      "path": "customers/CM-26283",
+      "data": {
+        "address": "9/50 หมู่ 5 ตำบลคลองสอง อำเภอคลองสอง จังหวัดปทุมธานี 12120",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932686,
+          "_nanoseconds": 639000000,
+          "iso": "2026-11-06T02:38:06.639Z"
+        },
+        "email": "",
+        "name": "ACCURATE ASIA CO., LTD.",
+        "officePhone": "โทร.095-8948594,086-3690783 F.02-0406756",
+        "phone": "",
+        "taxId": "0135563007005",
+        "updatedAt": {
+          "_seconds": 1793932686,
+          "_nanoseconds": 639000000,
+          "iso": "2026-11-06T02:38:06.639Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932686,
+        "_nanoseconds": 661110000,
+        "iso": "2026-11-06T02:38:06.661Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932686,
+        "_nanoseconds": 661110000,
+        "iso": "2026-11-06T02:38:06.661Z"
+      }
+    },
+    {
+      "id": "CM-26292",
+      "path": "customers/CM-26292",
+      "data": {
+        "address": "ห้องปฏิบัติการมาตรฐาน ISO/IEC 17025 เพื่อควบคุม คุณสมบัติและผลิตภัณฑ์และมีความเป็นมิตรต่อ ต่อสิ่งแวดล้อม",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932704,
+          "_nanoseconds": 874000000,
+          "iso": "2026-11-06T02:38:24.874Z"
+        },
+        "email": "",
+        "name": "การวิจัยและนวัตกรรมสำหรับผลิตภัณฑ์ เครื่องมือทดสอบคุณภาพ",
+        "officePhone": "02-562-5555 ต่อ 646-501",
+        "phone": "",
+        "taxId": "0994000159382",
+        "updatedAt": {
+          "_seconds": 1793932704,
+          "_nanoseconds": 874000000,
+          "iso": "2026-11-06T02:38:24.874Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932704,
+        "_nanoseconds": 888010000,
+        "iso": "2026-11-06T02:38:24.888Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932704,
+        "_nanoseconds": 888010000,
+        "iso": "2026-11-06T02:38:24.888Z"
+      }
+    },
+    {
+      "id": "CM-26295",
+      "path": "customers/CM-26295",
+      "data": {
+        "address": "50 ถ.งามวงศ์วาน แขวงลาดยาว เขตจตุจักร กรุงเทพ ฯ 10900",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932711,
+          "_nanoseconds": 46000000,
+          "iso": "2026-11-06T02:38:31.046Z"
+        },
+        "email": "",
+        "name": "โครงการพัฒนาวิชาการด้านพอลิเมอร์และวัสดุที่เกี่ยวข้อง",
+        "officePhone": "02-562-5555 ext.64513 Fax : 02-942-8290",
+        "phone": "",
+        "taxId": "0994000159382",
+        "updatedAt": {
+          "_seconds": 1793932711,
+          "_nanoseconds": 46000000,
+          "iso": "2026-11-06T02:38:31.046Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932711,
+        "_nanoseconds": 72762000,
+        "iso": "2026-11-06T02:38:31.073Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932711,
+        "_nanoseconds": 72762000,
+        "iso": "2026-11-06T02:38:31.073Z"
+      }
+    },
+    {
+      "id": "CM-26304",
+      "path": "customers/CM-26304",
+      "data": {
+        "address": "50 ถ.พหลโยธิน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932732,
+          "_nanoseconds": 581000000,
+          "iso": "2026-11-06T02:38:52.581Z"
+        },
+        "email": "",
+        "name": "ฝ่ายอุตสาหกรรมยาง การยางแห่งประเทศไทย",
+        "officePhone": "02-940-5712 Fax:02-561-4744 การเงิน02-579-1576ต่อ 204",
+        "phone": "",
+        "taxId": "0994001057192",
+        "updatedAt": {
+          "_seconds": 1793932732,
+          "_nanoseconds": 581000000,
+          "iso": "2026-11-06T02:38:52.581Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932732,
+        "_nanoseconds": 586953000,
+        "iso": "2026-11-06T02:38:52.587Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932732,
+        "_nanoseconds": 586953000,
+        "iso": "2026-11-06T02:38:52.587Z"
+      }
+    },
+    {
+      "id": "CM-26305",
+      "path": "customers/CM-26305",
+      "data": {
+        "address": "50 ถ.พหลโยธิน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932737,
+          "_nanoseconds": 430000000,
+          "iso": "2026-11-06T02:38:57.430Z"
+        },
+        "email": "",
+        "name": "ฝ่ายวิจัยและอุตสาหกรรมยาง การยางแห่งประเทศไทย",
+        "officePhone": "02-940-5712 Fax.02-561-4744 การเงิน 02-579-1576 ต่อ 204",
+        "phone": "",
+        "taxId": "0994001057192",
+        "updatedAt": {
+          "_seconds": 1793932737,
+          "_nanoseconds": 430000000,
+          "iso": "2026-11-06T02:38:57.430Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932737,
+        "_nanoseconds": 445974000,
+        "iso": "2026-11-06T02:38:57.446Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932737,
+        "_nanoseconds": 445974000,
+        "iso": "2026-11-06T02:38:57.446Z"
+      }
+    },
+    {
+      "id": "CM-26306",
+      "path": "customers/CM-26306",
+      "data": {
+        "address": "72/229 ซอยศาลาธรรมสพน์ 15 แขวงศาลาธรรมสพน์ เขตทวีวัฒนา กรุงเทพ ฯ 10170",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932739,
+          "_nanoseconds": 895000000,
+          "iso": "2026-11-06T02:38:59.895Z"
+        },
+        "email": "",
+        "name": "POLYLAB ENGINEERING COMPANY LIMITED",
+        "officePhone": "02-487-4504 แฟกซ์ 02-432-4072",
+        "phone": "",
+        "taxId": "0105553144158",
+        "updatedAt": {
+          "_seconds": 1793932739,
+          "_nanoseconds": 895000000,
+          "iso": "2026-11-06T02:38:59.895Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932739,
+        "_nanoseconds": 904005000,
+        "iso": "2026-11-06T02:38:59.904Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932739,
+        "_nanoseconds": 904005000,
+        "iso": "2026-11-06T02:38:59.904Z"
+      }
+    },
+    {
+      "id": "CM-26311",
+      "path": "customers/CM-26311",
+      "data": {
+        "address": "50 ถนนงามวงศ์วาน แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900",
+        "contact": "",
+        "createdAt": {
+          "_seconds": 1793932752,
+          "_nanoseconds": 541000000,
+          "iso": "2026-11-06T02:39:12.541Z"
+        },
+        "email": "",
+        "name": "Kasetsart University",
+        "officePhone": "",
+        "phone": "",
+        "taxId": "0994000159382",
+        "updatedAt": {
+          "_seconds": 1793932752,
+          "_nanoseconds": 541000000,
+          "iso": "2026-11-06T02:39:12.541Z"
+        }
+      },
+      "createTime": {
+        "_seconds": 1793932752,
+        "_nanoseconds": 547860000,
+        "iso": "2026-11-06T02:39:12.548Z"
+      },
+      "updateTime": {
+        "_seconds": 1793932752,
+        "_nanoseconds": 547860000,
+        "iso": "2026-11-06T02:39:12.548Z"
+      }
+    }
+  ]
+}
