@@ -28,6 +28,7 @@ import { IconButton, PlusIcon, DuplicateIcon, ExcelIcon, CheckIcon } from './com
 import { JobAttachmentsPanel } from './JobAttachmentsPanel';
 import { JobAssignmentModal, type JobAssignmentResult } from './JobAssignmentModal';
 import { ItemSearchPopup } from './ItemSearchPopup';
+import { labTodayIso, completedDateAfterStatusChange, completedDateError } from '../utils/jobCompletion';
 import { InstrumentPickPopup } from './InstrumentPickPopup';
 import { subscribeToCustomerInstruments } from '../services/customerInstrumentService';
 import type { CustomerInstrument } from '../services/customerInstrumentList';
@@ -399,6 +400,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     assignedStaff: '',
     startDate: '',
     appointmentDate: '',
+    completedDate: '',
     poNumber: '',
     comments: '',
     // Service Information
@@ -510,6 +512,7 @@ export const JobModal: React.FC<JobModalProps> = ({
         startDate: currentJob.startDate || '',
         // Back-compat: treat existing scheduleDate as appointmentDate
         appointmentDate: currentJob.appointmentDate || (currentJob as any).scheduleDate || '',
+        completedDate: currentJob.completedDate || '',
         poNumber: currentJob.poNumber || '',
         comments: currentJob.comments || '',
         // Service Information
@@ -588,6 +591,7 @@ export const JobModal: React.FC<JobModalProps> = ({
         assignedStaff: '',
         startDate: '',
         appointmentDate: '',
+        completedDate: '',
         poNumber: '',
         comments: '',
         // Service Information - reset to defaults
@@ -748,6 +752,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       assignedStaff: form.assignedStaff,
       startDate: form.startDate,
       appointmentDate: form.appointmentDate || undefined,
+      completedDate: form.completedDate || undefined,
       poNumber: form.poNumber.trim() || undefined,
       comments: form.comments,
       equipment: equipment.filter(eq => eq.name || eq.model),
@@ -827,6 +832,19 @@ export const JobModal: React.FC<JobModalProps> = ({
 
   const handleChange = (field: string, value: string) => {
     setForm(prev => ({ ...prev, [field]: value }));
+  };
+
+  /**
+   * Phase 94 — the status dropdown. Setting Completed fills the Completed Date
+   * with today (lab calendar) when it is empty; leaving Completed clears it.
+   * Nothing else changes the date except its own input.
+   */
+  const handleStatusChange = (next: Job['status']) => {
+    setForm(prev => ({
+      ...prev,
+      status: next,
+      completedDate: completedDateAfterStatusChange(prev.status, next, prev.completedDate, labTodayIso(new Date())),
+    }));
   };
 
   const formatDateForExcel = (value?: string): string => {
@@ -1661,6 +1679,16 @@ export const JobModal: React.FC<JobModalProps> = ({
       return;
     }
 
+    // Phase 94 (R4): the Completed Date may not be in the future or before the Received Date.
+    if (form.status === 'Completed' && form.completedDate !== '') {
+      const completedErr = completedDateError(form.completedDate, form.startDate, labTodayIso(new Date()));
+      if (completedErr) {
+        setActiveJobTab('job');
+        setError(completedErr);
+        return;
+      }
+    }
+
     setLoading(true);
 
     try {
@@ -1673,6 +1701,8 @@ export const JobModal: React.FC<JobModalProps> = ({
         // also change a job stored with a legacy name, since the form holds the
         // matched user id.
         assignedStaff: _assignedStaff,
+        // Phase 94: written below only as the status allows, never by the spread.
+        completedDate: formCompletedDate,
         ...restForm
       } = form;
       
@@ -1730,6 +1760,16 @@ export const JobModal: React.FC<JobModalProps> = ({
       // Remove legacy scheduleDate if present on existing docs
       if (currentJob) {
         (jobData as any).scheduleDate = deleteField();
+      }
+
+      // Phase 94: the Completed Date is kept only while the status is Completed
+      // (R1, R2). A stored date is removed when the job leaves Completed; a job
+      // that never had one gets no key at all (R3: no back-fill).
+      const completedDateToSave = form.status === 'Completed' ? formCompletedDate.trim() : '';
+      if (completedDateToSave) {
+        (jobData as any).completedDate = completedDateToSave;
+      } else if (currentJob?.completedDate) {
+        (jobData as any).completedDate = deleteField();
       }
 
       // Notes files removed since the last save; deleted from Storage below,
@@ -2079,7 +2119,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            handleChange('status', 'Pending');
+                            handleStatusChange('Pending');
                             setShowStatusDropdown(false);
                           }}
                           className="w-full flex items-center space-x-3 px-4 py-2 text-sm text-gray-700 hover:bg-yellow-50 transition-colors"
@@ -2096,7 +2136,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            handleChange('status', 'In Progress');
+                            handleStatusChange('In Progress');
                             setShowStatusDropdown(false);
                           }}
                           className="w-full flex items-center space-x-3 px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 transition-colors"
@@ -2113,7 +2153,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            handleChange('status', 'Completed');
+                            handleStatusChange('Completed');
                             setShowStatusDropdown(false);
                           }}
                           className="w-full flex items-center space-x-3 px-4 py-2 text-sm text-gray-700 hover:bg-green-50 transition-colors"
@@ -2130,7 +2170,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            handleChange('status', 'Halt');
+                            handleStatusChange('Halt');
                             setShowStatusDropdown(false);
                           }}
                           className="w-full flex items-center space-x-3 px-4 py-2 text-sm text-gray-700 hover:bg-red-50 transition-colors"
@@ -2694,6 +2734,35 @@ export const JobModal: React.FC<JobModalProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Completed Date (Phase 94): shown while the status is Completed; admins edit it */}
+              {form.status === 'Completed' && (
+                <div
+                  data-testid="completed-date"
+                  className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+                >
+                  <div className="w-full min-w-0 sm:flex-1">
+                    <label className="text-sm font-medium text-gray-700">Completed Date</label>
+                    <p className="text-xs text-gray-500">Date the job was completed. Filled with today when the status is set to Completed.</p>
+                  </div>
+                  <div className="w-full min-w-0 sm:w-96 sm:max-w-md sm:flex-shrink-0">
+                    {isAdmin ? (
+                      <input
+                        type="date"
+                        value={form.completedDate}
+                        max={labTodayIso(new Date())}
+                        onChange={(e) => handleChange('completedDate', e.target.value)}
+                        className="input text-sm w-full min-w-0"
+                        aria-label="Completed Date"
+                      />
+                    ) : (
+                      <p className="text-sm text-gray-800 py-2">
+                        {form.completedDate ? isoDateToDmy(form.completedDate) : 'Not recorded'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               </fieldset>
 

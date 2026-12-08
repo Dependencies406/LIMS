@@ -18,6 +18,8 @@
 
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+// Phase 92: these page tests take 20-40 s under the full suite (Phase 91 run); the suite limit is 30 s.
+vi.setConfig({ testTimeout: 90_000 });
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 

@@ -35,7 +35,11 @@ planner chat ignored several of them. They bind every planner chat.
 6. CLOSING A PHASE. Move its prompt, RESULT and any correction files to
    docs/completed/ (md5 before = after), and rename the series STATUS file to the
    phase just closed (e.g. PHASE_80K1_STATUS.md -> PHASE_80K2_STATUS.md). Record the
-   closure on the STATUS file's "Next step" line.
+   closure on the STATUS file's "Next step" line. When the LAST phase of a series
+   closes (nothing left in flight; a batched hosting deploy may still be pending),
+   also move that series' STATUS file to docs/completed/ (md5 before = after). Open
+   items that outlive the series go to the next series' STATUS file, not left behind
+   in a closed one. Only STATUS files of series still in flight stay in docs/.
 7. START OF EVERY CHAT. Read this file, CLAUDE.md, the current
    docs/PHASE_*_STATUS.md, and the memory files on the owner's workflow (ai-workflow,
    lims-new, preferences). Do NOT read, request or mention the 01-About-Me folder

@@ -257,7 +257,19 @@ export const PdfTemplateBuilderPreviewPanel: React.FC<PdfTemplateBuilderPreviewP
   useEffect(() => {
     if (!isRecordScope) return;
     setRecordId('');
-    if (!job || !itemId) {
+    // Phase 92: no job → the records are not shown; stay 'idle' so the first render after the
+    // jobs load says "Loading records…", not a passing "No records" (Fill with not chosen yet).
+    if (!job) {
+      setRecords({ state: 'idle' });
+      return;
+    }
+    // Phase 92: a new job's first item is set by the effect above one render later; until then
+    // show "Loading records…", not a passing "No records" (Fill with has not been chosen yet).
+    if (!itemId && equipment[0]?.id) {
+      setRecords({ state: 'loading' });
+      return;
+    }
+    if (!itemId) {
       setRecords({ state: 'ready', items: [] });
       return;
     }

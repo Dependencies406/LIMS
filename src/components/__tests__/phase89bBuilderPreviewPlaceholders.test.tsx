@@ -457,7 +457,8 @@ function spyRenderer() {
 }
 
 async function clickPreview() {
-  await waitFor(() => expect(previewButton().disabled).toBe(false));
+  // Phase 92: the 1 s default ran out under full-suite load (Phase 91 run); wait up to 10 s.
+  await waitFor(() => expect(previewButton().disabled).toBe(false), { timeout: 10000 });
   await act(async () => {
     fireEvent.click(previewButton());
   });

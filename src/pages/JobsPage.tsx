@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { Job, Customer } from '../types';
+import type { Job, Customer, User } from '../types';
 import { db, collection, onSnapshot, query, orderBy } from '../services/firebase';
 import { firestoreToDate } from '../utils/dateUtils';
 import { JobModal } from '../components/JobModal';
@@ -12,6 +12,23 @@ import { JobListView } from '../components/jobs/JobListView';
 import { JobCardView } from '../components/jobs/JobCardView';
 import { JobGridView } from '../components/jobs/JobGridView';
 import { exportService } from '../services/exportService';
+import { userService } from '../services/userService';
+import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
+import { JobDashboardView } from '../components/jobs/JobDashboardView';
+import { computeJobDashboardStats } from '../utils/jobDashboardStats';
+import { computeJobTatStats } from '../utils/jobTatStats';
+
+// Phase 93: "Jobs" (the list, default) | "Overview" (job dashboard), remembered per browser.
+type JobsTab = 'jobs' | 'overview';
+const JOBS_TAB_STORAGE_KEY = 'lims-jobs-tab';
+const readStoredJobsTab = (): JobsTab => {
+  try {
+    return localStorage.getItem(JOBS_TAB_STORAGE_KEY) === 'overview' ? 'overview' : 'jobs';
+  } catch {
+    return 'jobs';
+  }
+};
+
 export const JobsPage: React.FC = () => {
   const navigate = useNavigate();
   const { success, error: showError } = useToast();
@@ -28,6 +45,40 @@ export const JobsPage: React.FC = () => {
   
   // View preferences with localStorage persistence
   const [jobsView, setJobsView] = useViewPreference('lims-jobs-view', 'card');
+
+  // Phase 93: tab switch + Overview data (users / equipment types loaded once, on first Overview open)
+  const [activeTab, setActiveTab] = useState<JobsTab>(readStoredJobsTab);
+  const [dashboardUsers, setDashboardUsers] = useState<User[]>([]);
+  const [dashboardTypes, setDashboardTypes] = useState<{ id: string; name: string; isActive: boolean }[]>([]);
+  const dashboardLoadStarted = useRef(false);
+
+  const selectTab = (tab: JobsTab) => {
+    setActiveTab(tab);
+    try {
+      localStorage.setItem(JOBS_TAB_STORAGE_KEY, tab);
+    } catch {
+      // storage unavailable: the tab still switches, it is just not remembered
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'overview' || dashboardLoadStarted.current) return;
+    dashboardLoadStarted.current = true;
+    userService
+      .getAllUsers()
+      .then(setDashboardUsers)
+      .catch((err) => {
+        console.error('Error loading users for the Overview:', err);
+        showError('Failed to load staff names for the Overview');
+      });
+    certificateNumberConfigService
+      .getAllConfigs()
+      .then((configs) => setDashboardTypes(configs.map(({ id, name, isActive }) => ({ id, name, isActive }))))
+      .catch((err) => {
+        console.error('Error loading equipment types for the Overview:', err);
+        showError('Failed to load equipment types for the Overview');
+      });
+  }, [activeTab, showError]);
 
   // Load jobs from Firebase
   useEffect(() => {
@@ -139,12 +190,52 @@ export const JobsPage: React.FC = () => {
     halt: jobs.filter(j => j.status === 'Halt').length,
   };
 
+  // Phase 93: Overview numbers, from ALL jobs (ignores the search box and the status filter)
+  const dashboardStats = useMemo(
+    () =>
+      activeTab === 'overview'
+        ? computeJobDashboardStats({
+            jobs,
+            customers,
+            users: dashboardUsers,
+            equipmentTypes: dashboardTypes,
+            today: new Date(),
+          })
+        : null,
+    [activeTab, jobs, customers, dashboardUsers, dashboardTypes]
+  );
+
+  // Phase 94: turnaround time for the Overview, from ALL jobs
+  const tatStats = useMemo(
+    () => (activeTab === 'overview' ? computeJobTatStats({ jobs, users: dashboardUsers }) : undefined),
+    [activeTab, jobs, dashboardUsers]
+  );
+
   return (
     <div className="flex-1 overflow-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Tab switch (Phase 93) */}
+        <div className="mb-4 inline-flex rounded-lg border border-gray-300 bg-white p-1" role="tablist" aria-label="Jobs page view">
+          {(['jobs', 'overview'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab}
+              onClick={() => selectTab(tab)}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                activeTab === tab ? 'bg-primary-600 text-white' : 'text-gray-600 hover:bg-gray-100'
+              }`}
+            >
+              {tab === 'jobs' ? 'Jobs' : 'Overview'}
+            </button>
+          ))}
+        </div>
+
         {/* Toolbar */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
           <div className="flex flex-wrap gap-4 flex-1">
+            {activeTab === 'jobs' && (<>
             {/* Animated Search Box */}
             <div className="relative">
               {!isSearchExpanded ? (
@@ -222,6 +313,7 @@ export const JobsPage: React.FC = () => {
               currentView={jobsView}
               onViewChange={setJobsView}
             />
+            </>)}
           </div>
 
           <div className="flex gap-2">
@@ -258,6 +350,9 @@ export const JobsPage: React.FC = () => {
           </div>
         </div>
 
+        {activeTab === 'overview' && dashboardStats ? (
+          <JobDashboardView stats={dashboardStats} loading={loading} tat={tatStats} />
+        ) : (<>
         {/* Status filter (dropdown replaces stat cards on all screen sizes) */}
         <div className="mb-6">
           <StatFilterDropdown
@@ -312,6 +407,7 @@ export const JobsPage: React.FC = () => {
             )}
           </>
         )}
+        </>)}
 
         {/* Job Modal */}
         {showJobModal && (
