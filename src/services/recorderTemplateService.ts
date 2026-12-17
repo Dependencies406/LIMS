@@ -120,6 +120,14 @@ export class TemplateVersionDeleteBlockedError extends Error {
   }
 }
 
+/**
+ * Phase 95A: a form code / revision counts as SET only when it is a string
+ * whose trim() is not empty; the value kept is the trimmed string. Anything
+ * else is "not set" and leaves no key behind.
+ */
+const setText = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+
 const documentToTemplate = (docData: any, docId: string): RecorderTemplate => {
   const equipmentTypeIds = getTemplateEquipmentTypeIds(docData);
   return {
@@ -161,6 +169,9 @@ const documentToTemplate = (docData: any, docId: string): RecorderTemplate => {
     // Phase 88C2: the same rule — absent stays absent (record-page layout only).
     ...(docData.directionInputTable ? { directionInputTable: docData.directionInputTable } : {}),
     ...(typeof docData.hideDirectionUucBoxes === 'boolean' ? { hideDirectionUucBoxes: docData.hideDirectionUucBoxes } : {}),
+    // Phase 95A: the same rule — only when set (a cleared box stores '' and reads as absent).
+    ...(setText(docData.formCode) !== undefined ? { formCode: setText(docData.formCode) } : {}),
+    ...(setText(docData.formRevision) !== undefined ? { formRevision: setText(docData.formRevision) } : {}),
     status: docData.status || 'draft',
     version: docData.version ?? 0,
     createdAt: docData.createdAt?.toDate() || new Date(),
@@ -259,6 +270,12 @@ const templateToDocument = (
   if (template.description !== undefined) {
     docData.description = template.description;
   }
+  // Phase 95A: written only when set, so create and the published snapshot
+  // carry them only when the lab filled them in (ADR-005).
+  const formCode = setText(template.formCode);
+  if (formCode !== undefined) docData.formCode = formCode;
+  const formRevision = setText(template.formRevision);
+  if (formRevision !== undefined) docData.formRevision = formRevision;
   if (template.createdAt) {
     docData.createdAt = Timestamp.fromDate(template.createdAt);
   }
@@ -457,6 +474,10 @@ export const recorderTemplateService = {
       const updateData: any = {};
       if (updates.name !== undefined) updateData.name = updates.name;
       if (updates.description !== undefined) updateData.description = updates.description;
+      // Phase 95A: a cleared Builder box stores '' here; reads and the next
+      // published snapshot treat '' as not set.
+      if (updates.formCode !== undefined) updateData.formCode = updates.formCode.trim();
+      if (updates.formRevision !== undefined) updateData.formRevision = updates.formRevision.trim();
       if (newTypeIds) {
         updateData.equipmentTypeId = newTypeIds[0];
         updateData.equipmentTypeIds = newTypeIds;

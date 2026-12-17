@@ -23,8 +23,8 @@ export const CreateRevisionDialog: React.FC<CreateRevisionDialogProps> = ({ onCa
       <div className="w-full max-w-lg bg-white rounded-xl shadow-xl p-6 space-y-4">
         <h2 className="text-lg font-semibold text-gray-900">Create Revision</h2>
         <p className="text-sm text-gray-600">
-          This record is committed and cannot be edited directly. Creating a revision starts a new Draft, pre-filled
-          with this record's data, that supersedes it once committed.
+          This record is committed and cannot be edited directly. Creating a revision marks this record
+          Superseded straight away and starts a new Draft, pre-filled with this record's data, to replace it.
         </p>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">

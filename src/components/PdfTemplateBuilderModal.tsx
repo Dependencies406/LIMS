@@ -965,8 +965,10 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
             </span>
           )}
 
-          {/* ── Tool groups ── */}
-          <div className="flex items-center gap-0.5 flex-1 min-w-0 overflow-x-hidden justify-center">
+          {/* ── Tool groups ── App fix 43 (2026-12-16): 'safe center' + scroll, so on a narrow
+              window (1280 px) the first buttons (Copy / Paste / Duplicate) are no longer pushed
+              out of sight; centred when there is room, scrollable when there is not. */}
+          <div className="flex items-center gap-0.5 flex-1 min-w-0 overflow-x-auto" style={{ justifyContent: 'safe center' }}>
 
             {/* Edit actions */}
             <div className="flex items-center gap-0.5" style={{ borderRight: '1px solid #e5e7eb', paddingRight: 8, marginRight: 4 }}>
@@ -1224,7 +1226,7 @@ export const PdfTemplateBuilderModal: React.FC<PdfTemplateBuilderModalProps> = (
                                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1" strokeWidth={2} /></svg>
                                     ) : element.type === 'image' ? (
                                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14M6 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                                    ) : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'treb-table' || element.type === 'record-table' || element.type === 'standards-table' ? (
+                                    ) : element.type === 'equipment-table' || element.type === 'documents-table' || element.type === 'treb-table' || element.type === 'record-table' || element.type === 'standards-table' || element.type === 'lab-equipment-table' ? (
                                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18M10 3v18M3 3h18v18H3z" /></svg>
                                     ) : element.type === 'chart' ? (
                                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>

@@ -40,6 +40,9 @@ export const staffPerformanceService = {
 
     const buckets = new Map<string, Job[]>();
     for (const job of jobs) {
+      // App fix 31 (2026-12-16): counted the same way as Jobs > Overview —
+      // Void, Superseded and deleted jobs are left out.
+      if (job.isDeleted || job.status === 'Void' || job.status === 'Superseded') continue;
       const key = canonicalKeyForJob(job);
       if (!key) continue;
       const list = buckets.get(key);
@@ -67,34 +70,40 @@ export const staffPerformanceService = {
       });
 
       const totalJobsAssigned = staffJobs.length;
-      const onTimePercentage = totalJobsAssigned > 0
-        ? (completedOnTime.length / totalJobsAssigned) * 100
-        : 0;
-      const overduePercentage = totalJobsAssigned > 0
-        ? (completedOverdue.length / totalJobsAssigned) * 100
-        : 0;
+      // App fix 31: On-Time % = on time / (on time + late), as Jobs > Overview (it was
+      // divided by every assigned job, open ones included).
+      const judged = completedOnTime.length + completedOverdue.length;
+      const onTimePercentage = judged > 0 ? (completedOnTime.length / judged) * 100 : 0;
+      const overduePercentage = judged > 0 ? (completedOverdue.length / judged) * 100 : 0;
 
+      // App fix 31: Avg Days = TAT, calendar days from the Received Date (startDate) to the
+      // Completed Date (same day = 0), as Jobs > Overview (it used the Appointment Date).
       let averageCompletionDays: number | undefined;
       const completionDurations = completedJobs
         .map(job => {
-          const start = toDateOnly(job.appointmentDate);
+          const start = toDateOnly(job.startDate);
           const completed = toDateOnly(job.completedDate);
           if (!start || !completed) return null;
-          const diffMs = completed.getTime() - start.getTime();
-          return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+          const days = Math.round(
+            (Date.UTC(completed.getFullYear(), completed.getMonth(), completed.getDate()) -
+              Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86_400_000
+          );
+          return days >= 0 ? days : null;
         })
         .filter((days): days is number => days !== null);
 
       if (completionDurations.length > 0) {
         const totalDays = completionDurations.reduce((sum, days) => sum + days, 0);
-        averageCompletionDays = Math.round((totalDays / completionDurations.length) * 100) / 100;
+        averageCompletionDays = Math.round((totalDays / completionDurations.length) * 10) / 10;
       }
 
       const staffUser = matchUserFromAssignedStaffValue(canonicalStaffId, users);
       const resolvedName = formatName(staffUser);
+      // App fix 33: a user id with no user behind it (deleted profile) is not shown raw.
+      const rawKey = canonicalStaffId.trim();
       const staffName =
         resolvedName ||
-        (canonicalStaffId.trim() ? canonicalStaffId.trim() : 'Unknown');
+        (/^[A-Za-z0-9]{20,}$/.test(rawKey) ? `Deleted user (${rawKey.slice(0, 6)}…)` : rawKey || 'Unknown');
 
       metrics.push({
         // New field names used by pages

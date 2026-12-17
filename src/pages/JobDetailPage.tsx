@@ -56,7 +56,8 @@ export default function JobDetailPage() {
           ...docSnap.data(),
           createdAt: firestoreToDate(docSnap.data().createdAt),
           updatedAt: firestoreToDate(docSnap.data().updatedAt),
-        })) as Customer[];
+        // App fix 11: a customer in the Recycle Bin is not offered.
+        })).filter((c) => !(c as { isDeleted?: boolean }).isDeleted) as Customer[];
         setCustomers(list);
       },
       (err) => {

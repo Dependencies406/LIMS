@@ -396,7 +396,7 @@ describe('80I1 3d - create the draft', () => {
     expect(await screen.findByText('Generating test data...')).toBeTruthy();
     expect(SVC.createDraft).toHaveBeenCalledWith(TID, 2, 'prep1');
     // Every button of the page is disabled while it runs.
-    expect(screen.getAllByRole('button').filter((b) => b.textContent !== '← Recorder Templates').every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect(screen.getAllByRole('button').filter((b) => b.textContent !== '← Template Verification').every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
     finish();
     expect(await screen.findByText(`Verification ${RECORD_ID}`)).toBeTruthy();
     expect(screen.queryByText('Generating test data...')).toBeNull();
@@ -601,7 +601,9 @@ describe('80I1 3i - delete the draft; a prepared or approved record has no actio
     store.records = [lockedRecord({ sampleConfirmedAt: new Date('2026-11-19T05:00:00.000Z'), sampleConfirmedBy: 'prep1', ...over })];
     await renderPage();
     const section = screen.getByRole('region', { name: 'Verification record' });
-    for (const b of within(section).queryAllByRole('button')) expect(['View photo', 'Reload hand values', 'Download report']).toContain(b.textContent);
+    // App fix 42 (2026-12-16): a holder of prepare may send a prepared record back to draft.
+    const allowed = ['View photo', 'Reload hand values', 'Download report', ...(status === 'prepared' ? ['Return to draft…'] : [])];
+    for (const b of within(section).queryAllByRole('button')) expect(allowed).toContain(b.textContent);
     expect(within(section).getByText(status)).toBeTruthy();
     expect(within(section).getByText(/^Prepared by: Pat Preparer, /)).toBeTruthy();
     if (status === 'approved') expect(within(section).getByText(/^Approved by: Alex Approver, /)).toBeTruthy();
@@ -627,7 +629,7 @@ describe('80I1 3i - delete the draft; a prepared or approved record has no actio
     TPL.getTemplateById.mockImplementation(async () => templateAt(0));
     await renderPage();
     expect(screen.getByText('This template has no published version yet.')).toBeTruthy();
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['← Recorder Templates']);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['← Template Verification']);
     expect(SVC.listForTemplate).not.toHaveBeenCalled();
     expect(SVC.getRanges).not.toHaveBeenCalled();
   });

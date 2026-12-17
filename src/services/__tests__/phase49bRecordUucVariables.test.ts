@@ -22,7 +22,7 @@ vi.mock('../firebase', async () => {
 });
 
 import * as firebaseMock from '../firebase';
-import { calibrationRecordService, RecordNotCommittableError } from '../calibrationRecordService';
+import { calibrationRecordService, ContextChoiceRequiredError, RecordNotCommittableError } from '../calibrationRecordService';
 import { recorderTemplateService } from '../recorderTemplateService';
 import { verifyTemplate } from '../recorderTemplateValidation';
 import { environmentToEnvMap, parseUucResolution } from '../recordEnvironment';
@@ -334,17 +334,33 @@ describe('commitRecord — evaluates with the CURRENT Job item (owner decision D
     const recordId = await setupFilledDraft({ resolution: '0.01', unit: 'N' });
     const draft = await calibrationRecordService.getRecordById(recordId);
     editJobItem({ resolution: '0.05', unit: 'kN' });
-    // Also edit a field that is NOT re-read at commit: it must stay as captured.
+    // Also edit a field that is NOT re-read at commit. App fix 8 (owner, 2026-12-16): commit now
+    // refuses until a value is chosen; choosing the Draft keeps it as captured.
     const entry = store().get(`jobs/${JOB_ID}`)!;
     store().set(`jobs/${JOB_ID}`, { data: { ...entry.data, customerName: 'Renamed Co' }, version: entry.version + 1 });
 
-    await calibrationRecordService.commitRecord(recordId, 'tech1');
+    const refused = await calibrationRecordService.commitRecord(recordId, 'tech1').catch((e) => e);
+    expect(refused).toBeInstanceOf(ContextChoiceRequiredError);
+    expect(refused.differences.map((d: { id: string }) => d.id)).toEqual(['job.customerName']);
+    expect((await calibrationRecordService.getRecordById(recordId))!.status).toBe('draft');
+
+    await calibrationRecordService.commitRecord(recordId, 'tech1', { 'job.customerName': 'draft' });
     const committed = await calibrationRecordService.getRecordById(recordId);
 
     // Phase 54A (owner ruling 2026-10-20)
     expect(committed!.contextSnapshot.job).toEqual({ ...draft!.contextSnapshot.job, assignedStaffName: 'Tech One' });
     expect(committed!.contextSnapshot.capturedAt.getTime()).toBe(draft!.contextSnapshot.capturedAt.getTime());
     expect(committed!.contextSnapshot.item).toEqual({ ...draft!.contextSnapshot.item, resolution: '0.05', unit: 'kN' });
+  });
+
+  it('app fix 8: choosing "Job now" puts the Job value on the record', async () => {
+    const recordId = await setupFilledDraft({ resolution: '0.01', unit: 'N' });
+    const entry = store().get(`jobs/${JOB_ID}`)!;
+    store().set(`jobs/${JOB_ID}`, { data: { ...entry.data, customerName: '  Renamed Co ' }, version: entry.version + 1 });
+    await calibrationRecordService.commitRecord(recordId, 'tech1', { 'job.customerName': 'job' });
+    const committed = await calibrationRecordService.getRecordById(recordId);
+    expect(committed!.status).toBe('committed');
+    expect(committed!.contextSnapshot.job.customerName).toBe('Renamed Co');
   });
 
   it('refuses to commit when the Job value became blank, even though the draft snapshot had a good one', async () => {

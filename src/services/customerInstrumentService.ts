@@ -9,6 +9,8 @@ import {
   addDoc,
   updateDoc,
   getDocs,
+  getDoc,
+  deleteDoc,
   onSnapshot,
   serverTimestamp,
   runTransaction,
@@ -19,7 +21,8 @@ import {
 } from './firebase';
 import { firestoreToDate } from '../utils/dateUtils';
 import { serialKeyOf } from './customerEquipmentHistory';
-import { dossierKeyOf, type CustomerInstrument, type InstrumentFields } from './customerInstrumentList';
+import { dossierKeyOf, type CustomerInstrument, type InstrumentFields, type SerialChange } from './customerInstrumentList';
+import { CUSTOMER_INSTRUMENT_LOGS_COLLECTION } from './customerInstrumentLogService';
 import {
   photoStoragePath,
   photosAfterDelete,
@@ -61,7 +64,118 @@ function toInstrument(id: string, data: Record<string, unknown>): CustomerInstru
     updatedAt: data.updatedAt ? firestoreToDate(data.updatedAt) : null,
     updatedBy: str(data.updatedBy),
     photos: photosOf(data.photos),
+    ...(Array.isArray(data.previousSerialKeys)
+      ? { previousSerialKeys: (data.previousSerialKeys as unknown[]).filter((k): k is string => typeof k === 'string') }
+      : {}),
+    ...(Array.isArray(data.serialChanges) ? { serialChanges: data.serialChanges as SerialChange[] } : {}),
   };
+}
+
+/**
+ * App fix 13 (owner, 2026-12-16): the jobs (any status, the Recycle Bin included) that hold an item
+ * of this customer with one of these serial keys. A customer-less job is matched by none.
+ */
+export async function jobsUsingInstrument(customerCode: string, serialKeys: readonly string[]): Promise<string[]> {
+  const keys = new Set(serialKeys.filter((k) => k));
+  if (!customerCode || keys.size === 0) return [];
+  const snapshot = await getDocs(query(collection(db, 'jobs'), where('customerCode', '==', customerCode)));
+  const found: string[] = [];
+  for (const d of snapshot.docs) {
+    const items = (d.data().equipment ?? []) as { serialNumber?: unknown }[];
+    if (items.some((item) => keys.has(serialKeyOf(item?.serialNumber)))) found.push(String(d.data().jobId || d.id));
+  }
+  return found;
+}
+
+/**
+ * App fix 13 (owner, 2026-12-16): an Admin changes a saved instrument's Serial No. Logged in
+ * serialChanges (who, old value, new value); the old key goes to previousSerialKeys so its job
+ * history stays with the instrument. Refused when another instrument of the customer has the new serial.
+ */
+export async function changeInstrumentSerial(
+  instrumentId: string,
+  newSerial: string,
+  by: { uid: string; name: string }
+): Promise<{ serialKey: string }> {
+  const serial = (newSerial || '').trim();
+  const newKey = serialKeyOf(serial);
+  if (!newKey) throw new Error('Type the new Serial No.');
+  const ref = doc(db, CUSTOMER_INSTRUMENTS_COLLECTION, instrumentId);
+  const current = await getDoc(ref);
+  if (!current.exists()) throw new Error(`Instrument ${instrumentId} not found`);
+  const data = current.data();
+  const oldKey = str(data.serialKey) || serialKeyOf(data.serialNumber);
+  if (newKey === oldKey) throw new Error('The new Serial No. is the same as the current one.');
+  const sameCustomer = await getDocs(
+    query(collection(db, CUSTOMER_INSTRUMENTS_COLLECTION), where('customerCode', '==', str(data.customerCode)))
+  );
+  if (sameCustomer.docs.some((d) => d.id !== instrumentId && (str(d.data().serialKey) || serialKeyOf(d.data().serialNumber)) === newKey)) {
+    throw new Error(`Customer ${str(data.customerCode)} already has an instrument with Serial No. ${serial}.`);
+  }
+  await runTransaction(db, async (transaction) => {
+    const fresh = await transaction.get(ref);
+    if (!fresh.exists()) throw new Error(`Instrument ${instrumentId} not found`);
+    const stored = fresh.data();
+    if ((str(stored.serialKey) || serialKeyOf(stored.serialNumber)) !== oldKey) {
+      throw new Error('The Serial No. was changed by someone else. Reload the page and try again.');
+    }
+    const change: SerialChange = {
+      oldSerial: str(stored.serialNumber),
+      newSerial: serial,
+      oldSerialKey: oldKey,
+      newSerialKey: newKey,
+      byUid: by.uid,
+      byName: by.name,
+      at: new Date().toISOString(),
+    };
+    const previous = Array.isArray(stored.previousSerialKeys) ? (stored.previousSerialKeys as string[]) : [];
+    const changes = Array.isArray(stored.serialChanges) ? (stored.serialChanges as SerialChange[]) : [];
+    transaction.update(ref, {
+      serialNumber: serial,
+      serialKey: newKey,
+      previousSerialKeys: previous.includes(oldKey) ? previous : [...previous, oldKey],
+      serialChanges: [...changes, change],
+      updatedAt: serverTimestamp(),
+      updatedBy: by.uid,
+    });
+  });
+  return { serialKey: newKey };
+}
+
+/**
+ * App fix 13 (owner, 2026-12-16): an Admin deletes a saved instrument that has never been used on a
+ * job (so on no certificate). Refused while a job holds it, or while it has work entries. Its photo
+ * files are deleted after the document (best effort).
+ */
+export async function deleteUnusedInstrument(instrumentId: string): Promise<void> {
+  const ref = doc(db, CUSTOMER_INSTRUMENTS_COLLECTION, instrumentId);
+  const current = await getDoc(ref);
+  if (!current.exists()) throw new Error(`Instrument ${instrumentId} not found`);
+  const data = current.data();
+  const keys = [
+    str(data.serialKey) || serialKeyOf(data.serialNumber),
+    ...(Array.isArray(data.previousSerialKeys) ? (data.previousSerialKeys as string[]) : []),
+  ];
+  const jobs = await jobsUsingInstrument(str(data.customerCode), keys);
+  if (jobs.length > 0) {
+    throw new Error(`This instrument is used on job(s) ${jobs.join(', ')}, so it cannot be deleted.`);
+  }
+  const logs = await getDocs(query(collection(db, CUSTOMER_INSTRUMENT_LOGS_COLLECTION), where('instrumentId', '==', instrumentId)));
+  if (!logs.empty) {
+    throw new Error(`This instrument has ${logs.size} work entr${logs.size === 1 ? 'y' : 'ies'}, so it cannot be deleted.`);
+  }
+  await deleteDoc(ref);
+  const photos = photosOf(data.photos);
+  for (const list of Object.values(photos ?? {})) {
+    for (const photo of (list ?? []) as { storagePath?: string }[]) {
+      if (!photo?.storagePath) continue;
+      try {
+        await deleteObject(storageRef(storage, photo.storagePath));
+      } catch (err) {
+        if ((err as { code?: string })?.code !== 'storage/object-not-found') console.error('Error deleting photo file:', err);
+      }
+    }
+  }
 }
 
 /** Live list of one customer's stored instruments. Returns the unsubscribe function. */

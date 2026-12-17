@@ -21,12 +21,18 @@
  * 3 rows of `[column name]`) through pdfTemplateRenderer.renderTemplateWithContext. It is
  * chosen automatically, once, when the panel opens with nothing to pick (never for the
  * document index). Jobs are listed by job number, highest first (owner B1).
+ *
+ * Phase 99B: the three Equipment forms render through equipmentTemplatePrintService.generatePdfBlob:
+ *   - equipmentRegister:      every piece of equipment, sorted by Equipment ID (kind 'register');
+ *   - equipmentControlRecord: the chosen equipment + equipmentService.getCalibrationEvents (kind 'record');
+ *   - equipmentUsageLog:      the chosen equipment + equipmentService.getUsageLogs, all dates (kind 'usageLog').
+ * The equipment list is read once (equipmentService.getAllEquipment); every call only reads.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PdfTemplate } from '../modules/pdf-template-builder/types';
 import { scopeLabel, type TemplateModuleScope } from '../modules/pdf-template-builder/templateModules';
-import type { CalibrationRecord, Equipment, Job, User } from '../types';
+import type { CalibrationRecord, Equipment, EquipmentRecord, Job, User } from '../types';
 import { templateUsesSingleEquipmentFields } from './TemplateBasedPdfPreviewModal';
 import { pdfTemplateRenderer } from '../services/pdfTemplateRenderer';
 import { staffPdfService } from '../services/staffPdfService';
@@ -36,6 +42,8 @@ import { jobService } from '../services/jobService';
 import { userService } from '../services/userService';
 import { trainingRecordService } from '../services/trainingRecordService';
 import { calibrationRecordService } from '../services/calibrationRecordService';
+import { equipmentService } from '../services/equipmentControlService';
+import { equipmentTemplatePrintService } from '../services/equipmentTemplatePrintService';
 import { Button } from './common';
 
 export interface PdfTemplateBuilderPreviewPanelProps {
@@ -96,10 +104,17 @@ const recordLabel = (r: CalibrationRecord): string => {
   return [number, r.status, formatDate(recordDate(r))].filter(Boolean).join(' · ');
 };
 
+/** Phase 99B: "<Equipment ID> — <name>". */
+const equipmentLabel = (e: EquipmentRecord): string => [e.id, e.name].filter(Boolean).join(' — ');
+
+/** Phase 99B: "Preview of:" for the register. */
+const REGISTER_LABEL = 'Equipment register';
+
 const EMPTY_TEXT = {
   jobs: 'No jobs to preview with yet.',
   staff: 'No staff to preview with yet.',
   records: 'No records to preview with yet.',
+  equipment: 'No equipment to preview with yet.',
 } as const;
 
 const selectClass = 'h-8 max-w-xs rounded border border-gray-300 bg-white px-2 text-sm text-gray-900';
@@ -113,10 +128,15 @@ export const PdfTemplateBuilderPreviewPanel: React.FC<PdfTemplateBuilderPreviewP
   const scope = template.scope as TemplateModuleScope;
   const isRecordScope = scope === 'calibrationRecords' || scope === 'calibrationDataRecords';
   const needsJobs = scope === 'jobs' || isRecordScope;
+  // Phase 99B: the three Equipment forms.
+  const isEquipmentScope =
+    scope === 'equipmentRegister' || scope === 'equipmentControlRecord' || scope === 'equipmentUsageLog';
 
   const [jobs, setJobs] = useState<Loadable<Job>>({ state: 'idle' });
   const [users, setUsers] = useState<Loadable<User>>({ state: 'idle' });
   const [records, setRecords] = useState<Loadable<CalibrationRecord>>({ state: 'idle' });
+  const [labEquipment, setLabEquipment] = useState<Loadable<EquipmentRecord>>({ state: 'idle' });
+  const [labEquipmentId, setLabEquipmentId] = useState('');
 
   const [jobSearch, setJobSearch] = useState('');
   const [jobId, setJobId] = useState('');
@@ -222,10 +242,29 @@ export const PdfTemplateBuilderPreviewPanel: React.FC<PdfTemplateBuilderPreviewP
           chooseAutomatically(false);
         });
     }
+    if (isEquipmentScope) {
+      // Phase 99B: read once, by Equipment ID ascending (the job list's localeCompare options).
+      setLabEquipment({ state: 'loading' });
+      equipmentService
+        .getAllEquipment()
+        .then((all) => {
+          if (cancelled) return;
+          const items = [...all].sort((a, b) =>
+            a.id.localeCompare(b.id, undefined, { numeric: true, sensitivity: 'base' }));
+          setLabEquipment({ state: 'ready', items });
+          if (items[0]) setLabEquipmentId(items[0].id);
+          chooseAutomatically(items.length === 0, EMPTY_TEXT.equipment);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setLabEquipment({ state: 'error', message: messageOf(err, 'Failed to load equipment.') });
+          chooseAutomatically(false);
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [needsJobs, scope]);
+  }, [needsJobs, scope, isEquipmentScope]);
 
   const jobList = jobs.state === 'ready' ? jobs.items : [];
   const job = jobList.find((j) => j.id === jobId) ?? null;
@@ -306,6 +345,8 @@ export const PdfTemplateBuilderPreviewPanel: React.FC<PdfTemplateBuilderPreviewP
   const user = userList.find((u) => u.uid === userUid) ?? null;
   const recordList = records.state === 'ready' ? records.items : [];
   const record = recordList.find((r) => r.id === recordId) ?? null;
+  const labEquipmentList = labEquipment.state === 'ready' ? labEquipment.items : [];
+  const chosenEquipment = labEquipmentList.find((e) => e.id === labEquipmentId) ?? null;
 
   const canPreview =
     !rendering &&
@@ -313,7 +354,9 @@ export const PdfTemplateBuilderPreviewPanel: React.FC<PdfTemplateBuilderPreviewP
       scope === 'documents' ||
       (scope === 'jobs' && !!job) ||
       (scope === 'staff' && !!user) ||
-      (isRecordScope && !!record));
+      (isRecordScope && !!record) ||
+      (scope === 'equipmentRegister' && labEquipmentList.length > 0) ||
+      ((scope === 'equipmentControlRecord' || scope === 'equipmentUsageLog') && !!chosenEquipment));
 
   const showPdf = useCallback((blob: Blob, label: string) => {
     const url = URL.createObjectURL(blob);
@@ -372,6 +415,21 @@ export const PdfTemplateBuilderPreviewPanel: React.FC<PdfTemplateBuilderPreviewP
           document: scope === 'calibrationDataRecords' ? 'dataRecord' : 'certificate',
         }));
         label = recordLabel(record);
+      } else if (scope === 'equipmentRegister' && labEquipmentList.length > 0) {
+        ({ blob } = await equipmentTemplatePrintService.generatePdfBlob(
+          template, { kind: 'register', equipment: labEquipmentList }, { continueWithNA: true }));
+        label = REGISTER_LABEL;
+      } else if (scope === 'equipmentControlRecord' && chosenEquipment) {
+        const calibrationEvents = await equipmentService.getCalibrationEvents(chosenEquipment.id);
+        ({ blob } = await equipmentTemplatePrintService.generatePdfBlob(
+          template, { kind: 'record', equipment: chosenEquipment, calibrationEvents }, { continueWithNA: true }));
+        label = equipmentLabel(chosenEquipment);
+      } else if (scope === 'equipmentUsageLog' && chosenEquipment) {
+        // No dates: the period prints "All dates".
+        const logs = await equipmentService.getUsageLogs(chosenEquipment.id);
+        ({ blob } = await equipmentTemplatePrintService.generatePdfBlob(
+          template, { kind: 'usageLog', equipment: chosenEquipment, logs }, { continueWithNA: true }));
+        label = equipmentLabel(chosenEquipment);
       } else {
         return;
       }
@@ -468,6 +526,30 @@ export const PdfTemplateBuilderPreviewPanel: React.FC<PdfTemplateBuilderPreviewP
             </label>
           )}
         </>
+      );
+    }
+    if (isEquipmentScope) {
+      // Phase 99B: the register prints every piece of equipment; the other two pick one.
+      if (labEquipment.state === 'loading' || labEquipment.state === 'idle') return loadingText('Loading equipment…');
+      if (labEquipment.state === 'error') return errorText(labEquipment.message);
+      if (labEquipmentList.length === 0) return emptyText(EMPTY_TEXT.equipment);
+      if (scope === 'equipmentRegister') {
+        return <span className="text-sm text-gray-700">All equipment, sorted by Equipment ID.</span>;
+      }
+      return (
+        <label className="flex items-center gap-1 text-sm text-gray-700">
+          Equipment
+          <select
+            aria-label="Equipment"
+            className={selectClass}
+            value={labEquipmentId}
+            onChange={(e) => setLabEquipmentId(e.target.value)}
+          >
+            {labEquipmentList.map((eq) => (
+              <option key={eq.id} value={eq.id}>{equipmentLabel(eq)}</option>
+            ))}
+          </select>
+        </label>
       );
     }
     // Records: job → item → record.

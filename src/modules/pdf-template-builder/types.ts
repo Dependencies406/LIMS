@@ -20,7 +20,8 @@ export type PdfElementType =
   | 'training-table'
   | 'treb-table'
   | 'record-table'
-  | 'standards-table';
+  | 'standards-table'
+  | 'lab-equipment-table';
 
 /** How an element participates in template-page overflow / continuation pages. Default: tables behave as dynamic when omitted (see renderer). */
 export type PdfElementOverflowRole = 'static' | 'dynamic';
@@ -315,6 +316,42 @@ export interface TrainingTableElement extends PdfElement {
   headerFontSize?: number;
   dataSource?: { type: string; key: string };
   staffUid?: string;
+}
+
+/**
+ * Phase 99A. Which Equipment Control rows a lab-equipment-table prints:
+ *  - register           → equipmentRegister.list  (Equipment Register)
+ *  - calibrationHistory → labEquipment.calibrationEvents (Equipment Control Record)
+ *  - usageLogs          → usageLogs.list (Equipment Usage Log)
+ * The rows come from equipmentTemplatePrintService's context, not from a job.
+ */
+export type LabEquipmentTableSource = 'register' | 'calibrationHistory' | 'usageLogs';
+
+/** Lab equipment table column definition (same shape as TrainingTableColumnDef). */
+export interface LabEquipmentTableColumnDef {
+  id: string;
+  label: string;
+  visible?: boolean;
+  width?: number;
+  align?: 'left' | 'center' | 'right';
+  order?: number;
+}
+
+/** Phase 99A. A table of the lab's own equipment (Equipment Control module). */
+export interface LabEquipmentTableElement extends PdfElement {
+  type: 'lab-equipment-table';
+  source: LabEquipmentTableSource;
+  width?: number;
+  height?: number;
+  columns: LabEquipmentTableColumnDef[];
+  headerStyle?: CellStyle;
+  cellStyle?: CellStyle;
+  borderColor?: string;
+  borderWidth?: number;
+  fontSize?: number;
+  headerFontSize?: number;
+  /** Format of the date columns. Absent = 'DD/MM/YYYY' (owner ruling R3). */
+  dateFormat?: string;
 }
 
 /**
@@ -652,7 +689,11 @@ export type PdfTemplateScope =
   | 'equipment'
   | 'calibrationRecords'
   /** Phase 54B: the data record PDF (raw data + calculation tables), signed by the Reviewer. */
-  | 'calibrationDataRecords';
+  | 'calibrationDataRecords'
+  /** Phase 99B: the three Equipment Control forms (equipmentTemplatePrintService). */
+  | 'equipmentRegister'
+  | 'equipmentControlRecord'
+  | 'equipmentUsageLog';
 
 /**
  * PDF template structure
@@ -866,4 +907,58 @@ export const TRAINING_TABLE_DEFAULT_COLUMNS: ReadonlyArray<{ id: string; label: 
   { id: 'completionDate', label: 'Completion Date', defaultWidth: 70 },
   { id: 'status', label: 'Status', defaultWidth: 55 },
 ];
+
+/**
+ * Phase 99A. Default columns of a lab-equipment-table, per source, in display
+ * order. Labels of the visible columns are the heads equipmentExportService
+ * prints today, word for word. Widths (pt) = today's mm widths × 2.835,
+ * rounded; a column that is 'auto' today gets the rest of that form's content
+ * width (Control Record: portrait, 182 mm; Register and Usage Log: landscape,
+ * 269 mm). Alignment = today's. visible: false = off by default (no width
+ * today; 62 pt for a date, otherwise 70-90 pt).
+ */
+export const LAB_EQUIPMENT_TABLE_DEFAULT_COLUMNS: Record<
+  LabEquipmentTableSource,
+  ReadonlyArray<{ id: string; label: string; defaultWidth: number; align: 'left' | 'center' | 'right'; visible: boolean }>
+> = {
+  register: [
+    { id: 'no', label: 'No.', defaultWidth: 23, align: 'center', visible: true },
+    { id: 'id', label: 'Equipment ID', defaultWidth: 74, align: 'left', visible: true },
+    { id: 'name', label: 'Name', defaultWidth: 136, align: 'left', visible: true },
+    { id: 'capacity', label: 'Capacity', defaultWidth: 68, align: 'left', visible: true },
+    { id: 'category', label: 'Category', defaultWidth: 45, align: 'left', visible: true },
+    { id: 'serialNumber', label: 'Serial No.', defaultWidth: 79, align: 'left', visible: true },
+    { id: 'status', label: 'Status', defaultWidth: 68, align: 'left', visible: true },
+    { id: 'custodian', label: 'Custodian', defaultWidth: 102, align: 'left', visible: true },
+    { id: 'lastCalibrationDate', label: 'Last Cal.', defaultWidth: 62, align: 'left', visible: true },
+    { id: 'nextCalibrationDate', label: 'Next Cal.', defaultWidth: 62, align: 'left', visible: true },
+    { id: 'manufacturer', label: 'Manufacturer', defaultWidth: 70, align: 'left', visible: false },
+    { id: 'model', label: 'Model', defaultWidth: 70, align: 'left', visible: false },
+    { id: 'location', label: 'Location', defaultWidth: 70, align: 'left', visible: false },
+  ],
+  calibrationHistory: [
+    { id: 'sentDate', label: 'Sent Date', defaultWidth: 62, align: 'left', visible: true },
+    { id: 'receivedDate', label: 'Received', defaultWidth: 62, align: 'left', visible: true },
+    { id: 'calibrationLab', label: 'Lab / Provider', defaultWidth: 113, align: 'left', visible: true },
+    { id: 'certificateNumber', label: 'Certificate No.', defaultWidth: 91, align: 'left', visible: true },
+    { id: 'result', label: 'Result', defaultWidth: 51, align: 'left', visible: true },
+    { id: 'notes', label: 'Notes', defaultWidth: 136, align: 'left', visible: true },
+    { id: 'calibrationDate', label: 'Calibration Date', defaultWidth: 62, align: 'left', visible: false },
+    { id: 'conditionBeforeSend', label: 'Condition Before Send', defaultWidth: 90, align: 'left', visible: false },
+    { id: 'conditionAfterReceive', label: 'Condition After Receive', defaultWidth: 90, align: 'left', visible: false },
+  ],
+  usageLogs: [
+    { id: 'date', label: 'Date', defaultWidth: 57, align: 'center', visible: true },
+    { id: 'operator', label: 'Operator', defaultWidth: 79, align: 'left', visible: true },
+    { id: 'linkedJob', label: 'Linked Job', defaultWidth: 62, align: 'center', visible: true },
+    { id: 'visual', label: 'Visual', defaultWidth: 48, align: 'center', visible: true },
+    { id: 'functional', label: 'Functional', defaultWidth: 57, align: 'center', visible: true },
+    { id: 'calDocs', label: 'Cal. Docs', defaultWidth: 48, align: 'center', visible: true },
+    { id: 'refValues', label: 'Ref. Values', defaultWidth: 51, align: 'center', visible: true },
+    { id: 'condition', label: 'Condition', defaultWidth: 57, align: 'center', visible: true },
+    { id: 'overall', label: 'Overall', defaultWidth: 48, align: 'center', visible: true },
+    { id: 'abnormal', label: 'Abnormal Details / Action', defaultWidth: 181, align: 'left', visible: true },
+    { id: 'notes', label: 'Notes', defaultWidth: 74, align: 'left', visible: true },
+  ],
+};
 

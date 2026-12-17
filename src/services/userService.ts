@@ -13,6 +13,8 @@ import {
   serverTimestamp,
   onSnapshot,
   createUserWithEmailAndPassword,
+  functions,
+  httpsCallable,
 } from './firebase';
 import { deleteUser as deleteUserAndRelatedData } from './firestoreDeletionService';
 import { initializeApp, deleteApp } from 'firebase/app';
@@ -396,13 +398,24 @@ export const userService = {
   /**
    * Permanently remove a user from the database: Firestore profile, known subcollections
    * (notifications, preferences), and Storage under users/{uid} and avatars/{uid}.
-   * Does not delete the Firebase Auth account (requires Admin SDK or Console).
+   * App fix 46 (owner, 2026-12-16): FIRST the Firebase Auth account is disabled (not deleted)
+   * by the disableUserAccount Cloud Function; when that fails nothing is deleted.
    *
    * @param targetUid User document ID to remove
    * @param performedByUid Admin (or caller) UID for deletion audit options
    */
   async deleteUserProfile(targetUid: string, performedByUid: string): Promise<void> {
     try {
+      try {
+        const disable = httpsCallable<{ uid: string }, { ok: true; existed: boolean }>(functions, 'disableUserAccount');
+        await disable({ uid: targetUid });
+      } catch (error) {
+        const message = (error as { message?: string })?.message || String(error);
+        throw new Error(
+          `The sign-in account could not be disabled, so the profile was not deleted (${message}). ` +
+            'If the disableUserAccount function has not been deployed yet, deploy the functions first.',
+        );
+      }
       const result = await deleteUserAndRelatedData(targetUid, {
         userId: performedByUid,
         softDelete: false,

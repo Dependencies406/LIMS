@@ -7,7 +7,8 @@
  *   2. Documents         — file uploads (code of conduct, job description, etc.)
  *   3. Performance       — job completion metrics
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../hooks/useToast';
 import { usePermission } from '../hooks/usePermission';
@@ -15,7 +16,8 @@ import { userService } from '../services/userService';
 import { trainingRecordService } from '../services/trainingRecordService';
 import { staffDocumentService } from '../services/staffDocumentService';
 import { staffPerformanceService } from '../services/staffPerformanceService';
-import { jobLoggingService } from '../services/jobLoggingService';
+import { canOpenStaffPage, seesWholeStaffList, staffTabAccess, type StaffTabAccess } from '../services/staffAccess';
+import { exportStaffLogs } from '../services/listExport/exportStaffLogs';
 import { staffPdfService } from '../services/staffPdfService';
 import { TemplateSelectorModal } from '../components/TemplateSelectorModal';
 import type { PdfTemplate } from '../modules/pdf-template-builder/types';
@@ -190,6 +192,8 @@ const TrainingTab: React.FC<{
   useEffect(() => { load(); }, [load]);
 
   const handleSave = async (form: RecordForm) => {
+    // App fix 29 (2026-12-16): a failed save now says so (the window used to stay open silently).
+    try {
     if (editingRecord) {
       await trainingRecordService.updateRecord(editingRecord.id, {
         ...form,
@@ -208,6 +212,11 @@ const TrainingTab: React.FC<{
         remarks: form.remarks || undefined,
       });
       success('Training record added.');
+    }
+    } catch (err) {
+      console.error('[TrainingTab] save failed', err);
+      showError(`Failed to save the training record${err instanceof Error && err.message ? `: ${err.message}` : '.'}`);
+      return;
     }
     setModalOpen(false); setEditingRecord(null); load();
   };
@@ -231,7 +240,7 @@ const TrainingTab: React.FC<{
     <div className="space-y-4">
       {/* Toolbar */}
       <div className="flex items-center justify-between">
-        <p className="text-xs text-gray-500">LAB-FM-QP-03-005 · บันทึกการอบรมบุคลากร</p>
+        <p className="text-xs text-gray-500">บันทึกการอบรมบุคลากร</p>
         {(isAdmin || canManage) && (
           <button type="button" onClick={() => { setEditingRecord(null); setModalOpen(true); }} className="btn btn-primary text-sm">
             + Add Training Record
@@ -567,7 +576,7 @@ const DocumentsTab: React.FC<{
 
 // ──── Performance Tab ───────────────────────────────────────────────────────────
 
-const PerformanceTab: React.FC<{ staff: User; isAdmin: boolean; canExportLogs: boolean }> = ({ staff, isAdmin, canExportLogs }) => {
+const PerformanceTab: React.FC<{ staff: User; currentUser: User; isAdmin: boolean; canExportLogs: boolean }> = ({ staff, currentUser, isAdmin, canExportLogs }) => {
   const { success, error: showError } = useToast();
   const [metrics, setMetrics] = useState<StaffPerformanceMetrics | null>(null);
   const [loading, setLoading] = useState(true);
@@ -588,14 +597,13 @@ const PerformanceTab: React.FC<{ staff: User; isAdmin: boolean; canExportLogs: b
   const handleExport = async () => {
     setExporting(true);
     try {
-      const text = await jobLoggingService.exportStaffLogsToText(staff.uid);
-      const blob = new Blob([text], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url;
-      a.download = `staff-logs-${staff.uid}-${Date.now()}.txt`;
-      document.body.appendChild(a); a.click();
-      document.body.removeChild(a); URL.revokeObjectURL(url);
-      success('Logs exported');
+      // Phase 97B (R2): the same Excel file as /staff-performance "Export".
+      await exportStaffLogs({
+        staffId: staff.uid,
+        staffName: staffDisplayName(staff),
+        exportedBy: staffDisplayName(currentUser),
+      });
+      success('Logs exported to Excel');
     } catch { showError('Export failed.'); }
     finally { setExporting(false); }
   };
@@ -624,7 +632,7 @@ const PerformanceTab: React.FC<{ staff: User; isAdmin: boolean; canExportLogs: b
         <p className="text-xs text-gray-500">Job completion performance metrics</p>
         {(isAdmin || canExportLogs) && (
           <button type="button" onClick={handleExport} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-50">
-            {exporting ? 'Exporting…' : 'Export Logs'}
+            {exporting ? 'Exporting…' : 'Export Logs (Excel)'}
           </button>
         )}
       </div>
@@ -659,9 +667,12 @@ const StaffDetailView: React.FC<{
   isAdmin: boolean;
   canManageTraining: boolean;
   canExportLogs: boolean;
+  /** App fix 34: which tabs this caller may open for this staff member. */
+  access: StaffTabAccess;
   onBack: () => void;
-}> = ({ staff, currentUser, isAdmin, canManageTraining, canExportLogs, onBack }) => {
-  const [activeTab, setActiveTab] = useState<DetailTab>('training');
+}> = ({ staff, currentUser, isAdmin, canManageTraining, canExportLogs, access, onBack }) => {
+  const firstTab: DetailTab = access.training ? 'training' : access.documents ? 'documents' : 'performance';
+  const [activeTab, setActiveTab] = useState<DetailTab>(firstTab);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [printing, setPrinting] = useState(false);
   const { error: showPrintError } = useToast();
@@ -681,11 +692,13 @@ const StaffDetailView: React.FC<{
     }
   };
 
-  const tabs: { id: DetailTab; label: string; icon: string }[] = [
-    { id: 'training', label: 'Training Records', icon: '📋' },
-    { id: 'documents', label: 'Documents', icon: '📁' },
-    { id: 'performance', label: 'Performance', icon: '📊' },
-  ];
+  const tabs: { id: DetailTab; label: string; icon: string }[] = (
+    [
+      { id: 'training', label: 'Training Records', icon: '📋' },
+      { id: 'documents', label: 'Documents', icon: '📁' },
+      { id: 'performance', label: 'Performance', icon: '📊' },
+    ] as { id: DetailTab; label: string; icon: string }[]
+  ).filter((t) => access[t.id]);
 
   return (
     <div className="space-y-6">
@@ -698,6 +711,7 @@ const StaffDetailView: React.FC<{
           </svg>
           Back to Staff List
         </button>
+        {access.training && (
         <button
           type="button"
           onClick={() => setShowPrintModal(true)}
@@ -712,6 +726,7 @@ const StaffDetailView: React.FC<{
           </svg>
           {printing ? 'Generating…' : 'Print PDF'}
         </button>
+        )}
       </div>
 
       <TemplateSelectorModal
@@ -753,14 +768,14 @@ const StaffDetailView: React.FC<{
       </div>
 
       {/* Tab content */}
-      {activeTab === 'training' && (
+      {activeTab === 'training' && access.training && (
         <TrainingTab staff={staff} isAdmin={isAdmin} canManage={canManageTraining} />
       )}
-      {activeTab === 'documents' && (
+      {activeTab === 'documents' && access.documents && (
         <DocumentsTab staff={staff} currentUser={currentUser} isAdmin={isAdmin} canManage={canManageTraining} />
       )}
-      {activeTab === 'performance' && (
-        <PerformanceTab staff={staff} isAdmin={isAdmin} canExportLogs={canExportLogs} />
+      {activeTab === 'performance' && access.performance && (
+        <PerformanceTab staff={staff} currentUser={currentUser} isAdmin={isAdmin} canExportLogs={canExportLogs} />
       )}
     </div>
   );
@@ -854,12 +869,38 @@ export const StaffPage: React.FC = () => {
   const { hasPermission: canExportLogs } = usePermission('staffPerformance.exportLogs');
   const { hasPermission: canViewTraining } = usePermission('staffTraining.view');
   const { hasPermission: canManageTraining } = usePermission('staffTraining.manage');
+  const { hasPermission: canViewOwn } = usePermission('staffPerformance.viewOwn');
+  // App fix 34 (owner, 2026-12-16): three levels (services/staffAccess.ts).
+  const perms = {
+    isAdmin,
+    viewAll: canViewPerformance,
+    viewOwn: canViewOwn,
+    viewTraining: canViewTraining,
+    manageTraining: canManageTraining,
+  };
 
   const [users, setUsers] = useState<User[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
-  const [selectedStaff, setSelectedStaff] = useState<User | null>(null);
+  // App fix 35 (2026-12-16): the open personnel record is in the URL (?staff=<uid>), so a
+  // reload or a shared link opens the same record instead of the staff list.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedStaffId = searchParams.get('staff');
+  // App fix 34: with viewOwn only, the list holds just oneself.
+  const wholeList = seesWholeStaffList(perms);
+  const visibleUsers = useMemo(
+    () => (wholeList ? users : users.filter((u) => u.uid === currentUser?.uid)),
+    [users, wholeList, currentUser?.uid]
+  );
+  const selectedStaff = useMemo(
+    () => (selectedStaffId ? visibleUsers.find((u) => u.uid === selectedStaffId) ?? null : null),
+    [visibleUsers, selectedStaffId]
+  );
+  const setSelectedStaff = useCallback(
+    (u: User | null) => setSearchParams(u ? { staff: u.uid } : {}),
+    [setSearchParams]
+  );
 
-  const hasAnyAccess = isAdmin || canViewPerformance || canViewTraining || canManageTraining;
+  const hasAnyAccess = canOpenStaffPage(perms);
 
   useEffect(() => {
     userService.getAllUsers().then((all) => {
@@ -888,7 +929,15 @@ export const StaffPage: React.FC = () => {
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* Page header */}
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Staff</h1>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-2xl font-bold text-gray-900">Staff</h1>
+            {/* App fix 33 (2026-12-16): the performance overview had no link anywhere. */}
+            {!selectedStaff && (isAdmin || canViewPerformance) && (
+              <Link to="/staff-performance" className="text-sm text-primary-600 hover:underline">
+                Performance overview (all staff) →
+              </Link>
+            )}
+          </div>
           <p className="text-sm text-gray-500 mt-0.5">
             {selectedStaff ? 'Personnel record' : 'Select a staff member to view their record'}
           </p>
@@ -901,11 +950,12 @@ export const StaffPage: React.FC = () => {
             isAdmin={isAdmin}
             canManageTraining={isAdmin || canManageTraining}
             canExportLogs={canExportLogs}
+            access={staffTabAccess(perms, selectedStaff.uid, currentUser.uid)}
             onBack={() => setSelectedStaff(null)}
           />
         ) : (
           <StaffListView
-            users={users}
+            users={visibleUsers}
             loading={loadingUsers}
             onSelect={setSelectedStaff}
           />

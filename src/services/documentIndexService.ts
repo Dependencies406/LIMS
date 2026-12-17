@@ -87,11 +87,24 @@ const docToItem = (id: string, data: DocumentIndexDoc): DocumentIndexItem => {
   };
 };
 
+/** App fix 47: an entry in the Recycle Bin (isDeleted) is left out of the index. */
+const notDeleted = (data: unknown): boolean => (data as { isDeleted?: unknown })?.isDeleted !== true;
+
+/** App fix 47: an entry in the Recycle Bin, as the Recycle Bin page lists it. */
+export interface DeletedDocumentIndexItem {
+  id: string;
+  documentCode: string;
+  documentName: string;
+  revisionNumber: string;
+  deletedAt?: Date;
+  deletedBy?: string;
+}
+
 export const documentIndexService = {
   async list(): Promise<DocumentIndexItem[]> {
     const q = query(collection(db, COLLECTION), orderBy('documentCode', 'asc'), orderBy('revisionNumber', 'desc'));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => docToItem(d.id, d.data() as DocumentIndexDoc));
+    return snap.docs.filter((d) => notDeleted(d.data())).map((d) => docToItem(d.id, d.data() as DocumentIndexDoc));
   },
 
   subscribe(callback: (items: DocumentIndexItem[]) => void, onError?: (err: Error) => void): () => void {
@@ -99,7 +112,7 @@ export const documentIndexService = {
     return onSnapshot(
       q,
       (snap) => {
-        const items = snap.docs.map((d) => docToItem(d.id, d.data() as DocumentIndexDoc));
+        const items = snap.docs.filter((d) => notDeleted(d.data())).map((d) => docToItem(d.id, d.data() as DocumentIndexDoc));
         callback(items);
       },
       (err) => {
@@ -168,7 +181,51 @@ export const documentIndexService = {
     await updateDoc(ref, cleaned as any);
   },
 
-  async delete(id: string): Promise<void> {
+  /**
+   * App fix 47 (owner, 2026-12-16): Delete moves the entry to the Recycle Bin (Documents type);
+   * Restore or Delete permanently happen there.
+   */
+  async delete(id: string, userId: string): Promise<void> {
+    await updateDoc(doc(db, COLLECTION, id), {
+      isDeleted: true,
+      deletedAt: serverTimestamp(),
+      deletedBy: userId,
+      updatedAt: serverTimestamp(),
+    });
+  },
+
+  /** App fix 47: the entries in the Recycle Bin. */
+  async listDeleted(): Promise<DeletedDocumentIndexItem[]> {
+    const snap = await getDocs(collection(db, COLLECTION));
+    return snap.docs
+      .filter((d) => !notDeleted(d.data()))
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          documentCode: safeString(data.documentCode) ?? '',
+          documentName: safeString(data.documentName) ?? '',
+          revisionNumber: safeString(data.revisionNumber) ?? '',
+          deletedAt: data.deletedAt ? toDate(data.deletedAt) : undefined,
+          deletedBy: safeString(data.deletedBy),
+        };
+      });
+  },
+
+  /** App fix 47: back from the Recycle Bin into the index. */
+  async restore(id: string, userId: string): Promise<void> {
+    await updateDoc(doc(db, COLLECTION, id), {
+      isDeleted: false,
+      deletedAt: null,
+      deletedBy: null,
+      restoredAt: serverTimestamp(),
+      restoredBy: userId,
+      updatedAt: serverTimestamp(),
+    });
+  },
+
+  /** App fix 47: deleted for good, from the Recycle Bin only. */
+  async permanentDelete(id: string): Promise<void> {
     await deleteDoc(doc(db, COLLECTION, id));
   },
 

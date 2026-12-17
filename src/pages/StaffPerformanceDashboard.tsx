@@ -4,11 +4,13 @@ import { useToast } from '../hooks/useToast';
 import { usePermission } from '../hooks/usePermission';
 import type { StaffPerformanceMetrics } from '../types';
 import { staffPerformanceService } from '../services/staffPerformanceService';
-import { jobLoggingService } from '../services/jobLoggingService';
+import { exportStaffLogs } from '../services/listExport/exportStaffLogs';
+import { staffDisplayName } from '../utils/jobDashboardStats';
 
 export const StaffPerformanceDashboard: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, currentUser } = useAuth();
   const { hasPermission: canViewPerformance, loading: permissionLoading } = usePermission('staffPerformance.view');
+  const { hasPermission: canExportLogs } = usePermission('staffPerformance.exportLogs');
   const { success, error: showError } = useToast();
   const [metrics, setMetrics] = useState<StaffPerformanceMetrics[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,27 +35,23 @@ export const StaffPerformanceDashboard: React.FC = () => {
     loadMetrics();
   }, [canViewPerformance, permissionLoading, loadMetrics]);
 
-  const handleExportLogs = useCallback(async (staffId: string) => {
+  const handleExportLogs = useCallback(async (staffId: string, staffName: string) => {
     setExportingStaffId(staffId);
     try {
-      const logText = await jobLoggingService.exportStaffLogsToText(staffId);
-      const blob = new Blob([logText], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `staff-logs-${staffId}-${Date.now()}.txt`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      success('Staff logs exported');
+      // Phase 97B (R2): the same Excel file as the Staff page's "Export Logs (Excel)".
+      await exportStaffLogs({
+        staffId,
+        staffName: staffName || staffId,
+        exportedBy: currentUser ? staffDisplayName(currentUser) : '',
+      });
+      success('Staff logs exported to Excel');
     } catch (err) {
       console.error('Failed to export staff logs:', err);
       showError('Failed to export staff logs');
     } finally {
       setExportingStaffId(null);
     }
-  }, [showError, success]);
+  }, [currentUser, showError, success]);
 
   if (permissionLoading) {
     return (
@@ -91,7 +89,8 @@ export const StaffPerformanceDashboard: React.FC = () => {
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div className="card p-4">
-                <div className="text-sm text-gray-600">Total Staff</div>
+                {/* App fix 33: only people with assigned jobs are counted, so the label says so. */}
+                <div className="text-sm text-gray-600">Staff with assigned jobs</div>
                 <div className="text-2xl font-bold text-gray-900">{metrics.length}</div>
               </div>
               <div className="card p-4">
@@ -187,14 +186,19 @@ export const StaffPerformanceDashboard: React.FC = () => {
                           {item.averageCompletionDays ? `${item.averageCompletionDays.toFixed(1)} days` : 'N/A'}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm">
-                          <button
-                            type="button"
-                            onClick={() => handleExportLogs(item.staffId ?? '')}
-                            disabled={exportingStaffId === item.staffId}
-                            className="text-blue-600 hover:text-blue-800 disabled:opacity-50"
-                          >
-                            {exportingStaffId === item.staffId ? 'Exporting...' : 'Export'}
-                          </button>
+                          {/* App fix 33: Export follows staffPerformance.exportLogs, as on the Staff page. */}
+                          {(isAdmin || canExportLogs) ? (
+                            <button
+                              type="button"
+                              onClick={() => handleExportLogs(item.staffId ?? '', item.staffName ?? '')}
+                              disabled={exportingStaffId === item.staffId}
+                              className="text-blue-600 hover:text-blue-800 disabled:opacity-50"
+                            >
+                              {exportingStaffId === item.staffId ? 'Exporting...' : 'Export'}
+                            </button>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
                         </td>
                       </tr>
                     ))}

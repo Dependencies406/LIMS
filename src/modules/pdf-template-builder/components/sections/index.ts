@@ -33,6 +33,7 @@ import { workAuthorizationSectionComponents, workAuthorizationSectionDataSources
 import { commentsSectionComponents, commentsSectionDataSources } from './CommentsSection';
 import { footerSectionComponents, footerSectionDataSources } from './FooterSection';
 import { staffSectionComponents, staffSectionDataSources } from './StaffSection';
+import { labEquipmentSectionComponents, labEquipmentSectionDataSources } from './LabEquipmentSection';
 
 // â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -130,6 +131,16 @@ registerSection({
   description: 'Training records and staff information',
   components: withUniversalDocumentsTable('staff', staffSectionComponents),
   dataSources: staffSectionDataSources as SectionDefinition['dataSources'],
+});
+
+// Phase 99B: the lab's own equipment (Equipment Control). Not 'equipment' — that id is the job's instruments.
+registerSection({
+  id: 'lab-equipment',
+  name: 'Lab Equipment',
+  icon: '🔧',
+  description: "The lab's own equipment: register, control record and usage log",
+  components: withUniversalDocumentsTable('lab-equipment', labEquipmentSectionComponents),
+  dataSources: labEquipmentSectionDataSources as SectionDefinition['dataSources'],
 });
 
 // ─── Public API ─────────────────────────────────────────────────────────────────────────────────

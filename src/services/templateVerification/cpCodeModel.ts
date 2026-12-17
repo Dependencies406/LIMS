@@ -20,7 +20,7 @@ import { CP_TEXT_MAX_LENGTH } from './cpConfirmationModel';
 /** Every sentence and label of the CP code box. */
 export const CP_CODE_TEXT = {
   label: 'CP code and issue',
-  hint: 'For example: SCS-CP-01 Issue 3',
+  hint: 'For example: LAB-CP-01 Issue 3',
   line: (code: string | null): string => `CP code and issue: ${code ?? 'not saved yet'}`,
   blank: 'Type the CP code and issue.',
   tooLong: (n: number): string => `The CP code is ${n} characters, over the ${CP_TEXT_MAX_LENGTH} allowed.`,

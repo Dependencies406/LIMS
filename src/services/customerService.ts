@@ -50,7 +50,8 @@ export const customerService = {
           ...doc.data(),
           createdAt: firestoreToDate(doc.data().createdAt),
           updatedAt: firestoreToDate(doc.data().updatedAt),
-        })) as Customer[];
+          // App fix 11: a customer in the Recycle Bin is left out.
+        })).filter((c) => !(c as { isDeleted?: boolean }).isDeleted) as Customer[];
         
         callback(customers);
       },
@@ -67,18 +68,20 @@ export const customerService = {
    * Get all customers (one-time fetch)
    * @returns Promise with array of customers
    */
-  async getAllCustomers(): Promise<Customer[]> {
+  async getAllCustomers(includeDeleted = false): Promise<Customer[]> {
     try {
       const q = query(collection(db, 'customers'), orderBy('createdAt', 'desc'));
       const snapshot = await getDocs(q);
       
-      return snapshot.docs.map((doc) => ({
+      const all = snapshot.docs.map((doc) => ({
         id: doc.id,
         customerCode: doc.id,
         ...doc.data(),
         createdAt: firestoreToDate(doc.data().createdAt),
         updatedAt: firestoreToDate(doc.data().updatedAt),
       })) as Customer[];
+      // App fix 11: a customer in the Recycle Bin is left out unless asked for (the Recycle Bin page).
+      return includeDeleted ? all : all.filter((c) => !(c as { isDeleted?: boolean }).isDeleted);
     } catch (error) {
       console.error('Error fetching customers:', error);
       throw new Error('Failed to fetch customers');

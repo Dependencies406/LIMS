@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../hooks/useToast';
 import { JobIdSettingsModal } from '../components/JobIdSettingsModal';
@@ -16,6 +16,8 @@ import { CertificateNumberManagerModal } from '../components/CertificateNumberMa
 import { MasterListsManagementModal } from '../components/MasterListsManagementModal';
 import { DriveBackupModal } from '../components/DriveBackupModal';
 import { UnitConversionRulesManagerModal } from '../components/UnitConversionRulesManagerModal';
+import { EmailSettingsModal } from '../components/EmailSettingsModal';
+import type { EmailSettingsInput, UpdateEmailSettingsResult } from '../services/emailService';
 import {
   HashIcon,
   BuildingIcon,
@@ -127,6 +129,42 @@ export const SettingsPage: React.FC = () => {
   const [showDriveBackup, setShowDriveBackup] = useState(false);
   const [showUnitConversionRules, setShowUnitConversionRules] = useState(false);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [showEmailSettings, setShowEmailSettings] = useState(false);
+  /** Phase 98A2: the sender e-mail and system name, as read from system/emailSettings. */
+  const [emailSettingsLoad, setEmailSettingsLoad] = useState<
+    { state: 'loading' } | { state: 'loaded'; settings: EmailSettingsInput | null } | { state: 'error' }
+  >({ state: 'loading' });
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // Phase 98A2. Dynamic import, for the same reason as handleSendTestEmail below.
+  const loadEmailSettings = useCallback(async () => {
+    setEmailSettingsLoad({ state: 'loading' });
+    try {
+      const { getEmailSettings } = await import('../services/emailService');
+      const settings = await getEmailSettings();
+      if (mountedRef.current) setEmailSettingsLoad({ state: 'loaded', settings });
+    } catch (err) {
+      console.error('Error loading e-mail settings:', err);
+      if (mountedRef.current) setEmailSettingsLoad({ state: 'error' });
+    }
+  }, []);
+
+  useEffect(() => {
+    loadEmailSettings();
+  }, [loadEmailSettings]);
+
+  const emailSettings = emailSettingsLoad.state === 'loaded' ? emailSettingsLoad.settings : null;
+  const emailSettingsBadge =
+    emailSettingsLoad.state === 'loading' ? 'Loading…'
+    : emailSettingsLoad.state === 'error' ? 'Could not load'
+    : emailSettings ? `${emailSettings.senderEmail} · ${emailSettings.systemName}`
+    : 'Not set';
+  const emailSettingsBadgeStyle =
+    emailSettingsLoad.state === 'loaded' && !emailSettings ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-700';
 
   // ── Handlers ─────────────────────────────────────────────────────────────
   const handleSaveJobIdSettings = async (newSettings: typeof jobIdSettings) => {
@@ -179,6 +217,13 @@ export const SettingsPage: React.FC = () => {
     } finally {
       setSendingTestEmail(false);
     }
+  };
+
+  // Phase 98A2: the modal has saved; it shows its own errors, so only success comes here.
+  const handleEmailSettingsSaved = (result: UpdateEmailSettingsResult) => {
+    setShowEmailSettings(false);
+    showSuccess(result.tested && result.to ? `Saved. Test e-mail sent to ${result.to}` : 'Saved');
+    loadEmailSettings();
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -351,8 +396,19 @@ export const SettingsPage: React.FC = () => {
               iconBg="bg-blue-50"
               iconColor="text-blue-600"
               accentHover="hover:border-blue-300"
+              title="Sender E-mail"
+              description="The address e-mails are sent from and the system name shown on them. A new address is saved only after a test e-mail from it goes through."
+              badge={emailSettingsBadge}
+              badgeStyle={emailSettingsBadgeStyle}
+              onClick={() => setShowEmailSettings(true)}
+            />
+            <SettingsCard
+              icon={<MailIcon className="w-5 h-5" />}
+              iconBg="bg-blue-50"
+              iconColor="text-blue-600"
+              accentHover="hover:border-blue-300"
               title="Send Test Email"
-              description="Sends one test email from scs.lims1@gmail.com to your own login email. Proves the email setup works."
+              description="Sends one test email from the sender e-mail above to your own login email. Proves the email setup works."
               badge={sendingTestEmail ? 'Sending…' : undefined}
               badgeStyle="bg-blue-50 text-blue-700"
               onClick={handleSendTestEmail}
@@ -413,6 +469,12 @@ export const SettingsPage: React.FC = () => {
       <UnitConversionRulesManagerModal
         isOpen={showUnitConversionRules}
         onClose={() => setShowUnitConversionRules(false)}
+      />
+      <EmailSettingsModal
+        isOpen={showEmailSettings}
+        onClose={() => setShowEmailSettings(false)}
+        current={emailSettings}
+        onSaved={handleEmailSettingsSaved}
       />
     </div>
   );

@@ -122,6 +122,10 @@ export const VoidedRecordsPage: React.FC = () => {
   });
 
   const handleRestore = async (record: CalibrationRecord) => {
+    // App fix 5 (2026-12-16): ask before restoring.
+    const label = record.recordNumber ? `#${record.recordNumber}` : record.contextSnapshot.job.title;
+    const target = PRIOR_STATUS_LABEL[record.statusBeforeVoid ?? 'draft'] ?? 'Draft';
+    if (!window.confirm(`Restore record ${label} to ${target}?`)) return;
     setRestoring(record.id);
     try {
       await calibrationRecordService.restoreRecord(record.id);
@@ -208,7 +212,8 @@ export const VoidedRecordsPage: React.FC = () => {
                     <tr key={r.id} className="hover:bg-gray-50">
                       <td className="px-4 py-3 text-sm text-gray-900">{r.recordNumber ?? '—'}</td>
                       <td className="px-4 py-3 text-sm text-gray-700">
-                        <Link to={`/jobs/${r.jobId}/items/${r.itemId}/record`} className="text-primary-600 hover:underline">
+                        {/* App fix 7 (2026-12-16): open THIS voided record, never the item's current one (which may create a Draft). */}
+                        <Link to={`/jobs/${r.jobId}/items/${r.itemId}/record?record=${encodeURIComponent(r.id)}`} className="text-primary-600 hover:underline">
                           {r.contextSnapshot.job.title}
                         </Link>
                         <div className="text-xs text-gray-400">{r.contextSnapshot.item.name}</div>

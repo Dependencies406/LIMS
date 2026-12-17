@@ -79,6 +79,7 @@ describe('Add panel catalogue — coverage', () => {
       'Instruments',
       'Signatures & Approval',
       'Staff & Training',
+      'Lab Equipment', // Phase 99B (owner approval 2026-12-15)
       'Documents',
       'Calibration Record',
       'Page & Footer',

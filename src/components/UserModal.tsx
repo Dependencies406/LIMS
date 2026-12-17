@@ -254,7 +254,8 @@ export const UserModal: React.FC<UserModalProps> = ({ user, onClose, onSuccess, 
       }
     } catch (err) {
       console.error('Error deleting user profile:', err);
-      setError('Failed to delete user profile. Please try again.');
+      // App fix 46: say why (e.g. the sign-in account could not be disabled).
+      setError(err instanceof Error && err.message ? err.message : 'Failed to delete user profile. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -613,8 +614,8 @@ export const UserModal: React.FC<UserModalProps> = ({ user, onClose, onSuccess, 
                 They will disappear from User Management.
               </p>
               <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2 text-sm mb-4">
-                Firebase Authentication is separate: remove their login under Firebase Console →
-                Authentication → Users if they should not sign in again.
+                Their sign-in account (Firebase Authentication) is disabled first, so they cannot sign in again.
+                It is not deleted. If it cannot be disabled, nothing is deleted.
               </p>
               <div className="flex justify-end space-x-3">
                 <button
@@ -638,24 +639,8 @@ export const UserModal: React.FC<UserModalProps> = ({ user, onClose, onSuccess, 
           </div>
         )}
 
-        {/* Help Section for Creating Users */}
-        {!user && (
-          <div className="px-6 pb-6">
-            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-              <h4 className="font-medium text-yellow-900 mb-2">ℹ️ How to Create Users</h4>
-              <ol className="text-sm text-yellow-800 space-y-1 ml-4 list-decimal">
-                <li>Go to <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer" className="underline">Firebase Console</a></li>
-                <li>Navigate to Authentication → Users</li>
-                <li>Click "Add User" and create the account</li>
-                <li>Copy the User ID (UID)</li>
-                <li>Return here and create their profile with that UID</li>
-              </ol>
-              <p className="text-xs text-yellow-700 mt-3">
-                Note: User creation through the app requires Firebase Admin SDK (future enhancement)
-              </p>
-            </div>
-          </div>
-        )}
+        {/* App fix 44 (2026-12-16): the old "How to Create Users" box (make the account in
+            the Firebase Console first) was removed — Create User now makes the account itself. */}
       </div>
     </div>
   );

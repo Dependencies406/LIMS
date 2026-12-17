@@ -443,7 +443,7 @@ export const DocumentIndexEditorModal: React.FC<DocumentIndexEditorModalProps> =
                     });
                   }
                 }}
-                placeholder="e.g. SCS-QP-01"
+                placeholder="e.g. LAB-QP-01"
               />
               {formErrors.documentCode && <div className="mt-1 text-xs text-red-600">{formErrors.documentCode}</div>}
             </div>

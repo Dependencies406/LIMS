@@ -5,6 +5,9 @@ import { useToast } from '../../hooks/useToast';
 import { useEquipmentDetail } from '../../hooks/useEquipment';
 import { JobSelector, type SelectedJob } from '../../components/JobSelector';
 import { linkedJobFields } from '../../utils/usageLogJob';
+import { daysUntilDue } from '../../services/equipmentStatus';
+import { notifyEquipmentAdmins } from '../../services/notificationService';
+import { toDateOnlyString } from '../../utils/dateUtils';
 
 interface FormState {
   date: string;
@@ -68,7 +71,8 @@ export const UsageLogNewPage: React.FC = () => {
   const { success, error: showError } = useToast();
   const { equipment, addUsageLog } = useEquipmentDetail(id);
 
-  const today = new Date().toISOString().split('T')[0];
+  // App fix 19: today's LOCAL date (toISOString gave yesterday before 07:00 in Bangkok).
+  const today = toDateOnlyString(new Date());
 
   const [form, setForm] = useState<FormState>({
     date: today,
@@ -94,9 +98,11 @@ export const UsageLogNewPage: React.FC = () => {
     if (!equipment.requiresCalibration) {
       setForm((f) => ({ ...f, documentCheck: 'na' }));
     } else if (equipment.nextCalibrationDate) {
-      const due = new Date(equipment.nextCalibrationDate);
-      const today = new Date();
-      setForm((f) => ({ ...f, documentCheck: due < today ? 'expired' : 'valid' }));
+      // App fix 19 (2026-12-16): compare whole local days, as the equipment status does.
+      // new Date('YYYY-MM-DD') is UTC midnight = 07:00 in Bangkok, so on the due date the
+      // form said Expired from 07:00 while the status still said Due Soon.
+      const days = daysUntilDue(equipment.nextCalibrationDate, new Date());
+      setForm((f) => ({ ...f, documentCheck: days !== null && days < 0 ? 'expired' : 'valid' }));
     }
   }, [equipment]);
 
@@ -141,10 +147,19 @@ export const UsageLogNewPage: React.FC = () => {
         overallResult,
         ...linkedJobFields(selectedJob),
       });
+      // App fix 20 (2026-12-16): the warning promised "Alert the lab manager" but sent nothing.
+      if (overallResult === 'fail') {
+        await notifyEquipmentAdmins(
+          id,
+          `Usage log FAIL: ${id}`,
+          `${equipment.name || id}: a usage log on ${form.date} was recorded as FAIL by ${currentUser.email}. Check the equipment before it is used again.`,
+          currentUser.uid
+        );
+      }
       success(
         overallResult === 'pass'
           ? 'Usage log recorded — PASS'
-          : 'Usage log recorded — FAIL. Equipment status updated to Out of Service.'
+          : 'Usage log recorded — FAIL. Equipment status updated to Out of Service. The lab manager (Admin) has been notified.'
       );
       navigate(`/equipment/${id}`);
     } catch (err: unknown) {
@@ -181,7 +196,7 @@ export const UsageLogNewPage: React.FC = () => {
           <span className="text-gray-300">/</span>
           <div>
             <h1 className="text-xl font-bold text-gray-900">New Usage Log</h1>
-            <p className="text-sm text-gray-500 mt-0.5">LAB-FM-QP-05-005 — Pre-use Check</p>
+            <p className="text-sm text-gray-500 mt-0.5">Pre-use Check</p>
           </div>
         </div>
       </div>

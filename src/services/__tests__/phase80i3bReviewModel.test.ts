@@ -232,14 +232,14 @@ describe('80I3B 1f-1h - reviewSummary', () => {
 });
 
 describe('80I3B 1i - approveBlockers', () => {
-  it('a valid record with a step that disagrees and a formula that does not conform: no reason (V54)', () => {
+  it('a valid record with a step that disagrees and a formula that does not conform: NOT all agree blocks (app fix 42)', () => {
     const step = numberStep();
     const key = inventory.items[0].key;
     const args = validArgs({
       entries: [...agreeingEntries(), entryOf(step, 2, wrongValue(step))],
       confirmations: [...allConfirmed(), confirmationOf(key, 2, { conforms: false })],
     });
-    expect(approveBlockers(args)).toEqual([]);
+    expect(approveBlockers(args)).toEqual([REVIEW_TEXT.notAllAgree]);
     expect(reviewSummary(plan, args.entries!, args.confirmations, inventory).conclusion!.allAgree).toBe(false);
   });
 

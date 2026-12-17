@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { Job, Customer, User } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../hooks/useToast';
+import { usePermissions } from '../contexts/PermissionContext';
 import { jobService } from '../services/jobService';
 import { customerService } from '../services/customerService';
 import { userService } from '../services/userService';
@@ -15,6 +16,7 @@ import {
   permanentDeleteDocument,
   permanentDeleteTemplate
 } from '../services/firestoreDeletionService';
+import { documentIndexService } from '../services/documentIndexService';
 import { StatFilterDropdown } from '../components/common/StatFilterDropdown';
 
 type DeletedItem = {
@@ -26,11 +28,32 @@ type DeletedItem = {
   status?: string;
   jobId?: string; // For documents
   customerId?: string;
+  /** App fix 47: a Document Index entry (type 'document', no jobId). */
+  documentIndex?: boolean;
 };
 
 export const RecycleBinPage: React.FC = () => {
-  const { currentUser } = useAuth();
+  const { currentUser, isAdmin } = useAuth();
   const { success, error: showError } = useToast();
+  const { can } = usePermissions();
+  // App fix 45 (2026-12-16): Restore and Delete permanently need the delete
+  // permission of the item's type (the same right that put it in the bin).
+  const canManageDeleted = (item: DeletedItem): boolean => {
+    if (isAdmin) return true;
+    switch (item.type) {
+      case 'job':
+        return can('jobs.delete');
+      case 'document':
+        // App fix 47: a Document Index entry follows documentIndex.manage (the right to delete it there).
+        return item.documentIndex ? can('documentIndex.manage') : can('jobs.delete');
+      case 'customer':
+        return can('customers.delete');
+      case 'template':
+        return can('pdfTemplates.delete');
+      default:
+        return false;
+    }
+  };
   
   const [items, setItems] = useState<DeletedItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,7 +112,7 @@ export const RecycleBinPage: React.FC = () => {
 
         // Load deleted customers
         try {
-          const customers = await customerService.getAllCustomers();
+          const customers = await customerService.getAllCustomers(true);
           const deletedCustomers = customers.filter((c: any) => c.isDeleted);
           deletedCustomers.forEach(customer => {
             deletedItems.push({
@@ -103,6 +126,23 @@ export const RecycleBinPage: React.FC = () => {
           });
         } catch (err) {
           console.error('Error loading deleted customers:', err);
+        }
+
+        // App fix 47: Document Index entries moved to the bin (type Documents)
+        try {
+          const deletedDocs = await documentIndexService.listDeleted();
+          deletedDocs.forEach((d) => {
+            deletedItems.push({
+              id: d.id,
+              type: 'document',
+              name: `${d.documentCode} Rev.${d.revisionNumber} — ${d.documentName}`.trim(),
+              deletedAt: d.deletedAt,
+              deletedBy: d.deletedBy,
+              documentIndex: true,
+            });
+          });
+        } catch (err) {
+          console.error('Error loading deleted Document Index entries:', err);
         }
 
         // Sort by deletion date (most recent first)
@@ -158,6 +198,10 @@ export const RecycleBinPage: React.FC = () => {
 
   // Handle restore
   const handleRestore = async (item: DeletedItem) => {
+    if (!canManageDeleted(item)) {
+      showError('You do not have permission to restore this item');
+      return;
+    }
     if (!currentUser?.uid) {
       showError('You must be logged in to restore items');
       return;
@@ -175,7 +219,10 @@ export const RecycleBinPage: React.FC = () => {
           success(`Customer "${item.name}" has been restored`);
           break;
         case 'document':
-          if (item.jobId) {
+          if (item.documentIndex) {
+            await documentIndexService.restore(item.id, currentUser.uid);
+            success(`Document "${item.name}" has been restored to the Document Index`);
+          } else if (item.jobId) {
             await restoreDocument(item.jobId, item.id, currentUser.uid);
             success(`Document "${item.name}" has been restored`);
           }
@@ -201,6 +248,10 @@ export const RecycleBinPage: React.FC = () => {
 
   // Handle permanent delete
   const handlePermanentDelete = async (item: DeletedItem) => {
+    if (!canManageDeleted(item)) {
+      showError('You do not have permission to delete this item');
+      return;
+    }
     if (!currentUser?.uid) {
       showError('You must be logged in to permanently delete items');
       return;
@@ -228,7 +279,10 @@ export const RecycleBinPage: React.FC = () => {
           success(`Customer "${item.name}" has been permanently deleted`);
           break;
         case 'document':
-          if (item.jobId) {
+          if (item.documentIndex) {
+            await documentIndexService.permanentDelete(item.id);
+            success(`Document "${item.name}" has been permanently deleted`);
+          } else if (item.jobId) {
             await permanentDeleteDocument(item.jobId, item.id, currentUser.uid);
             success(`Document "${item.name}" has been permanently deleted`);
           }
@@ -395,6 +449,9 @@ export const RecycleBinPage: React.FC = () => {
                         {getUserName(item.deletedBy)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                        {!canManageDeleted(item) ? (
+                          <span className="text-xs text-gray-400" title="You do not have the delete permission for this type">—</span>
+                        ) : (
                         <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => handleRestore(item)}
@@ -419,6 +476,7 @@ export const RecycleBinPage: React.FC = () => {
                             }
                           </button>
                         </div>
+                        )}
                       </td>
                     </tr>
                   ))}

@@ -53,6 +53,8 @@ vi.mock('../../services/customerService', () => ({
   customerService: { createCustomer: mockCreateCustomer },
 }));
 
+// App fix 11 (2026-12-16): CustomerModal reads the signed-in user (Recycle Bin move needs the uid).
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ currentUser: { uid: 'test-user' } }) }));
 vi.mock('../../hooks/usePermission', () => ({
   usePermission: () => ({ hasPermission: true, loading: false }),
 }));

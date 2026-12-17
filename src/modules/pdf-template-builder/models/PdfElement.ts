@@ -18,9 +18,11 @@ import type {
   TrebTableElement,
   RecordTableElement,
   StandardsTableElement,
+  LabEquipmentTableElement,
+  LabEquipmentTableSource,
   PdfElementType,
 } from '../types';
-import { DOCUMENTS_TABLE_DEFAULT_COLUMNS, EQUIPMENT_TABLE_DEFAULT_COLUMNS, TRAINING_TABLE_DEFAULT_COLUMNS, assertNever } from '../types';
+import { DOCUMENTS_TABLE_DEFAULT_COLUMNS, EQUIPMENT_TABLE_DEFAULT_COLUMNS, TRAINING_TABLE_DEFAULT_COLUMNS, LAB_EQUIPMENT_TABLE_DEFAULT_COLUMNS, assertNever } from '../types';
 
 /**
  * Create a new PDF element
@@ -186,6 +188,40 @@ export function createPdfElement(
         cellStyle: trainingOpts?.cellStyle ?? {},
         dataSource: trainingOpts?.dataSource ?? { type: 'trainingRecords', key: 'trainingRecords.list' },
       } as any;
+    }
+
+    case 'lab-equipment-table': {
+      // Phase 99A: columns come from the chosen source's defaults; every other
+      // default as the training table. No dataSource: the rows come from the
+      // equipment print context (see renderLabEquipmentTable.ts).
+      const labOpts = options as Partial<LabEquipmentTableElement> | undefined;
+      const source: LabEquipmentTableSource = labOpts?.source ?? 'register';
+      const defaultLabCols = LAB_EQUIPMENT_TABLE_DEFAULT_COLUMNS[source].map((def, idx) => ({
+        id: def.id,
+        label: def.label,
+        visible: def.visible,
+        width: def.defaultWidth,
+        align: def.align,
+        order: idx,
+      }));
+      return {
+        ...baseElement,
+        type: 'lab-equipment-table',
+        source,
+        paginationMode: labOpts?.paginationMode ?? 'dynamic',
+        repeatOnOverflowPages: labOpts?.repeatOnOverflowPages ?? true,
+        overflowRole: labOpts?.overflowRole ?? 'dynamic',
+        width: labOpts?.width ?? 500,
+        height: labOpts?.height ?? 200,
+        columns: labOpts?.columns && labOpts.columns.length > 0 ? labOpts.columns : defaultLabCols,
+        borderColor: labOpts?.borderColor ?? '#000000',
+        borderWidth: labOpts?.borderWidth ?? 1,
+        fontSize: labOpts?.fontSize ?? 9,
+        headerFontSize: labOpts?.headerFontSize ?? 10,
+        headerStyle: labOpts?.headerStyle ?? { bold: true, backgroundColor: '#f0f0f0' },
+        cellStyle: labOpts?.cellStyle ?? {},
+        ...(labOpts?.dateFormat ? { dateFormat: labOpts.dateFormat } : {}),
+      } as LabEquipmentTableElement;
     }
 
     case 'checkbox': {
@@ -408,6 +444,17 @@ export function getElementLabel(element: PdfElement): string {
       const ttEl = element as any;
       const ttVisible = ttEl.columns?.filter((c: any) => c.visible !== false).length ?? 0;
       return `📋 Training Records Table (${ttVisible} columns)`;
+    }
+
+    case 'lab-equipment-table': {
+      // Phase 99A
+      const labEl = element as LabEquipmentTableElement;
+      const labVisible = labEl.columns?.filter((c) => c.visible !== false).length ?? 0;
+      const labName =
+        labEl.source === 'calibrationHistory' ? 'Calibration History Table'
+        : labEl.source === 'usageLogs' ? 'Usage Log Table'
+        : 'Equipment Register Table';
+      return `🔧 ${labName} (${labVisible} columns)`;
     }
 
     case 'chart':

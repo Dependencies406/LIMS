@@ -18,3 +18,5 @@ export { allocateJobNumber } from './allocateJobNumber';
 export { listEquipmentTypeNames } from './equipmentTypes';
 export { sendTestEmail } from './sendTestEmail';
 export { requestLoginCode, verifyLoginCode } from './loginCode';
+export { updateEmailSettings } from './updateEmailSettings';
+export { disableUserAccount } from './disableUserAccount';

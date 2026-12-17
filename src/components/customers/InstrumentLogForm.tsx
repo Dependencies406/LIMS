@@ -25,7 +25,9 @@ const CAPTION = 'block mt-1 text-xs text-gray-500';
 const PRINTED = 'block min-h-[40px] border-b border-gray-400 px-1 py-2 text-gray-900';
 const TICK_BOX =
   "flex h-6 w-6 shrink-0 items-center justify-center border-2 border-gray-500 bg-white text-sm font-bold text-primary-700 peer-focus-visible:ring-2 peer-focus-visible:ring-primary-400 peer-checked:border-primary-600 peer-checked:after:content-['✓']";
-const TICK_LABEL = 'flex min-h-[40px] cursor-pointer items-center gap-2 pr-3 text-sm text-gray-900';
+// App fix 15 (2026-12-16): `relative` keeps the hidden (sr-only, absolute) input inside its label, so
+// ticking a box near the bottom no longer scrolls the page to the input's far-away spot.
+const TICK_LABEL = 'relative flex min-h-[40px] cursor-pointer items-center gap-2 pr-3 text-sm text-gray-900';
 // Ruled lines drawn with CSS (no image): one line every 32 px, scrolling with the text.
 const RULED_STYLE: React.CSSProperties = {
   backgroundImage:
@@ -356,8 +358,19 @@ export const InstrumentLogForm: React.FC<InstrumentLogFormProps> = ({
           {files.length > 0 && (
             <ul className="mt-1 text-sm text-gray-700">
               {files.map((f, i) => (
-                <li key={`${f.name}-${i}`}>
-                  {f.name} ({formatFileSize(f.size)})
+                <li key={`${f.name}-${i}`} className="flex items-center gap-2">
+                  <span>
+                    {f.name} ({formatFileSize(f.size)})
+                  </span>
+                  {/* App fix 15 (2026-12-16): a chosen file can be taken off before saving. */}
+                  <button
+                    type="button"
+                    className="text-xs text-red-600 hover:underline"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                  >
+                    Remove
+                  </button>
                 </li>
               ))}
             </ul>

@@ -86,16 +86,32 @@ service cloud.firestore {
       // portal code.
       allow read: if request.auth != null;
 
-      // Creating and editing a customer stays open to any authenticated user
-      // — unchanged in effect from the blanket write this replaces — except
-      // for the portal code: never set at creation (codes are issued by an
-      // update), and changed only with customers.edit.
+      // App fix 10 (2026-12-16, manual item 10): creating a customer needs
+      // customers.create and editing one needs customers.edit, as the Roles
+      // screen says (before this, any signed-in user could do both). The
+      // portal code is never set at creation (codes are issued by an update)
+      // and must stay a valid code when changed.
       allow create: if request.auth != null &&
+        callerHasPermission('customers.create') &&
         !('portalCode' in request.resource.data);
+      // App fix 11 (owner, 2026-12-16): moving a customer to the Recycle Bin or restoring it
+      // (isDeleted / deletedAt / deletedBy / restoredAt / restoredBy) needs customers.delete and
+      // changes nothing else; an ordinary edit never touches those fields.
+      function binKeys() {
+        return ['isDeleted', 'deletedAt', 'deletedBy', 'restoredAt', 'restoredBy'];
+      }
+      function touchesBin() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(binKeys());
+      }
+      function isBinMove() {
+        return callerHasPermission('customers.delete') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(binKeys().concat(['updatedAt']));
+      }
       allow update: if request.auth != null && (
-        !touchesPortalCode() ||
-        (callerHasPermission('customers.edit') && portalCodeAbsentOrValid())
-      );
+        (callerHasPermission('customers.edit') &&
+          !touchesBin() &&
+          (!touchesPortalCode() || portalCodeAbsentOrValid())) ||
+        isBinMove());
 
       // Deleting is destructive and now requires the permission the Roles
       // screen already offers (Phase 36).
@@ -104,9 +120,12 @@ service cloud.firestore {
 
     // Customer instrument register (Phase 68) - one document per customer +
     // Serial No. Same level as editing a customer (any signed-in user); the
-    // customer and serial of a saved instrument never change; no delete of an
-    // instrument. Photos are only added; only an Admin can make the stored
-    // photo list shorter (Phase 68D, R24: delete the shown photo).
+    // customer of a saved instrument never changes. Photos are only added; only
+    // an Admin can make the stored photo list shorter (Phase 68D, R24: delete the
+    // shown photo). App fix 13 (owner, 2026-12-16): only an Admin changes the
+    // Serial No., logged in serialChanges (who, old, new) with the old key kept in
+    // previousSerialKeys; only an Admin deletes an instrument (the app refuses one
+    // used on a job or with work entries).
     match /customerInstruments/{instrumentId} {
       function isAdminCaller() {
         return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
@@ -119,11 +138,26 @@ service cloud.firestore {
       allow create: if request.auth != null &&
         request.resource.data.customerCode is string &&
         request.resource.data.customerCode.size() > 0;
+      function keepsSerialLog() {
+        return request.resource.data.get('serialChanges', null) == resource.data.get('serialChanges', null) &&
+          request.resource.data.get('previousSerialKeys', null) == resource.data.get('previousSerialKeys', null);
+      }
+      function isSerialChange() {
+        let before = resource.data.get('serialChanges', []);
+        let after = request.resource.data.get('serialChanges', []);
+        return isAdminCaller() &&
+          after.size() == before.size() + 1 &&
+          after[0:before.size()] == before &&
+          after[before.size()].byUid == request.auth.uid &&
+          after[before.size()].oldSerialKey == resource.data.serialKey &&
+          after[before.size()].newSerialKey == request.resource.data.serialKey &&
+          resource.data.serialKey in request.resource.data.get('previousSerialKeys', []);
+      }
       allow update: if request.auth != null &&
         request.resource.data.customerCode == resource.data.customerCode &&
-        request.resource.data.serialKey == resource.data.serialKey &&
+        ((request.resource.data.serialKey == resource.data.serialKey && keepsSerialLog()) || isSerialChange()) &&
         (storedPhotoCount(request.resource.data) >= storedPhotoCount(resource.data) || isAdminCaller());
-      allow delete: if false;
+      allow delete: if request.auth != null && isAdminCaller();
     }
 
     // Manual work entries on a customer instrument (Phase 68B) - repair, PM,
@@ -169,8 +203,13 @@ service cloud.firestore {
     }
     match /system/{document} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null &&
+      allow write: if request.auth != null && document != 'emailSettings' &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    // Written only by the updateEmailSettings function and the seed script (both use the admin SDK, which rules do not apply to).
+    match /system/emailSettings {
+      allow read: if request.auth != null;
+      allow write: if false;
     }
     
     // Legacy: ISO/IEC 17025 Document Management (old app module; retained for existing data)
@@ -481,6 +520,28 @@ service cloud.firestore {
           request.resource.data.approvedSignature.signedByUid == request.auth.uid &&
           request.auth.uid != resource.data.preparedSignature.signedByUid &&
           request.resource.data.conclusionJson is string &&
+          // App fix 42 (owner, 2026-12-16): only an all-agree conclusion is approved.
+          // (JSON.stringify of the conclusion ends with "allAgree":true and its closing brace: matched as one more character.)
+          request.resource.data.conclusionJson.matches('.*"allAgree":true.') &&
+          request.resource.data.updatedBy == request.auth.uid &&
+          request.resource.data.updatedAt == request.time;
+      }
+      // App fix 42 (owner, 2026-12-16): prepared -> draft with a reason, by a holder of prepare or approve; the
+      // preparer's signature is removed and one entry is added to returnsToDraft (earlier entries unchanged).
+      function isReturnToDraft() {
+        let before = resource.data.get('returnsToDraft', []);
+        let after = request.resource.data.get('returnsToDraft', null);
+        return (canPrepare() || canApprove()) &&
+          resource.data.status == 'prepared' &&
+          request.resource.data.status == 'draft' &&
+          changedKeys().hasOnly(['status', 'preparedSignature', 'returnsToDraft', 'updatedAt', 'updatedBy']) &&
+          request.resource.data.preparedSignature == null &&
+          after is list &&
+          after.size() == before.size() + 1 &&
+          after[0:before.size()] == before &&
+          after[before.size()].byUid == request.auth.uid &&
+          after[before.size()].reason is string &&
+          after[before.size()].reason.size() > 0 &&
           request.resource.data.updatedBy == request.auth.uid &&
           request.resource.data.updatedAt == request.time;
       }
@@ -536,6 +597,7 @@ service cloud.firestore {
           keepsFrozenFields() &&
           (isUnlockedDraftUpdate() || isLockedDraftUpdate())) ||
         isApproval() ||
+        isReturnToDraft() ||
         isCorrectionReasonUpdate() ||
         isCpCodeUpdate();
       // FR6
@@ -962,30 +1024,102 @@ service cloud.firestore {
       allow read, write: if request.auth != null;
     }
 
-    // Equipment Control collection - authenticated users can read/write
-    // Primary equipment module (equipmentControlService) stores records here with
-    // subcollections for usage logs, calibration events, and documents.
+    // Equipment Control collection (equipmentControlService) with subcollections for
+    // usage logs, calibration events, documents, conversion equations and constants.
+    // App fix 16 (2026-12-16, manual item 16): the actions the Equipment screens
+    // offer only to an Admin are now refused to everyone else here too. Before this,
+    // any signed-in user could write anything under equipmentControl.
     match /equipmentControl/{equipmentId} {
-      allow read, write: if request.auth != null;
+      function isAdminCaller() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      }
+      function callerHasPermission(action) {
+        let role = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+        return exists(/databases/$(database)/documents/roles/$(role)) &&
+          action in get(/databases/$(database)/documents/roles/$(role)).data.permissions;
+      }
+      allow read: if request.auth != null;
+      // Registration wizard (any signed-in user): a new record always starts Pending Approval.
+      allow create: if request.auth != null &&
+        (request.resource.data.status == 'pending' || isAdminCaller());
+      // Edit, approve, retire: Admin. A usage log by any user may only move the
+      // status to Out of Service or Overdue, never from Pending Approval or Retired.
+      allow update: if request.auth != null && (
+        isAdminCaller() || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          request.resource.data.status in ['out_of_service', 'overdue'] &&
+          !(resource.data.status in ['pending', 'retired'])
+        )
+      );
+      // Reject a pending registration: Admin.
+      allow delete: if request.auth != null && isAdminCaller();
 
+      // Usage logs: any signed-in user records one; edit and delete are Admin only.
       match /usageLogs/{logId} {
-        allow read, write: if request.auth != null;
+        allow read, create: if request.auth != null;
+        allow update, delete: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
       }
 
+      // Calibration events and receipts: Admin only. App fix 21 (owner, 2026-12-16): an event with a
+      // calibration date or a received date must have a result (pass / fail).
       match /calibrationEvents/{eventId} {
-        allow read, write: if request.auth != null;
+        function hasResultIfDated(d) {
+          return !(d.get('calibrationDate', '') != '' || d.get('receivedDate', '') != '') ||
+            d.get('result', '') in ['pass', 'fail'];
+        }
+        allow read: if request.auth != null;
+        allow create, update: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' &&
+          hasResultIfDated(request.resource.data);
+        allow delete: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
       }
 
+      // Documents: any signed-in user may attach one (registration wizard); rename and
+      // delete need equipmentControl.deleteDocuments (as on screen) or Admin.
       match /documents/{docId} {
-        allow read, write: if request.auth != null;
+        function isAdminCaller() {
+          return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+        }
+        function callerHasPermission(action) {
+          let role = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+          return exists(/databases/$(database)/documents/roles/$(role)) &&
+            action in get(/databases/$(database)/documents/roles/$(role)).data.permissions;
+        }
+        allow read, create: if request.auth != null;
+        allow update, delete: if request.auth != null &&
+          (isAdminCaller() || callerHasPermission('equipmentControl.deleteDocuments'));
       }
 
+      // App fixes 17 / 26 (owner, 2026-12-16): Return to service and Undo retirement, logged by Admin with
+      // who, when and a reason; never changed or deleted.
+      match /statusChanges/{changeId} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' &&
+          request.resource.data.action in ['return_to_service', 'undo_retirement'] &&
+          request.resource.data.reason is string &&
+          request.resource.data.reason.size() > 0 &&
+          request.resource.data.byUid == request.auth.uid &&
+          request.resource.data.at == request.time &&
+          (request.resource.data.action != 'return_to_service' ||
+            (request.resource.data.get('evidenceDocumentId', '') is string &&
+             request.resource.data.get('evidenceDocumentId', '').size() > 0));
+        allow update, delete: if false;
+      }
+
+      // Conversion equations and constants: Admin only.
       match /conversionEquations/{equationId} {
-        allow read, write: if request.auth != null;
+        allow read: if request.auth != null;
+        allow write: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
       }
 
       match /constants/{constantId} {
-        allow read, write: if request.auth != null;
+        allow read: if request.auth != null;
+        allow write: if request.auth != null &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
       }
     }
 
@@ -1180,7 +1314,12 @@ service cloud.firestore {
       allow update: if request.auth != null &&
         (!request.resource.data.diff(resource.data).affectedKeys()
             .hasAny(['assignedStaff', 'expectedFinishDate']) ||
-          callerHasPermission('jobs.assign'));
+          callerHasPermission('jobs.assign')) &&
+        // App fix 45 (2026-12-16): moving a job to the Recycle Bin or restoring it
+        // needs jobs.delete, as the Job and Recycle Bin screens do.
+        (!request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['isDeleted', 'deletedAt', 'deletedBy']) ||
+          callerHasPermission('jobs.delete'));
 
       // Deleting a job is destructive and now requires the permission the
       // Roles screen already offers (Phase 36).
@@ -1385,16 +1524,64 @@ service cloud.firestore {
     }
 
     // Staff Personnel Documents metadata (Firestore side; files live in Storage)
+    // App fix 30 (2026-12-16, manual item 30): the Staff page rules are now enforced
+    // here too. Read: whoever may open the Staff page, or the person it is about.
+    // Write: Admin or staffTraining.manage. Before this, any signed-in user could
+    // read and write every staff document (incl. medical certificates and ID copies).
     match /staffDocuments/{docId} {
-      allow read: if request.auth != null;
-      allow create, update, delete: if request.auth != null;
+      function isAdminCaller() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      }
+      function callerHasPermission(action) {
+        let role = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+        return exists(/databases/$(database)/documents/roles/$(role)) &&
+          action in get(/databases/$(database)/documents/roles/$(role)).data.permissions;
+      }
+      // App fix 34 (owner, 2026-12-16): documents of everyone for staffPerformance.view (and Admin /
+      // staffTraining.manage); one's own with staffPerformance.viewOwn. staffTraining.view sees none.
+      function canReadStaffRecords() {
+        return isAdminCaller() ||
+          callerHasPermission('staffPerformance.view') ||
+          callerHasPermission('staffTraining.manage');
+      }
+      // Who sees Add / Edit / Delete / Upload on the Staff page.
+      function canManageStaffRecords() {
+        return isAdminCaller() || callerHasPermission('staffTraining.manage');
+      }
+      allow read: if request.auth != null &&
+        (canReadStaffRecords() ||
+          (resource.data.staffUid == request.auth.uid && callerHasPermission('staffPerformance.viewOwn')));
+      allow create, update, delete: if request.auth != null && canManageStaffRecords();
     }
 
     // Training Records collection (LAB-FM-QP-03-005)
     // Stores per-staff training history (course, format, status, completion date, etc.)
+    // App fix 30: same access as staffDocuments above.
     match /trainingRecords/{recordId} {
-      allow read: if request.auth != null;
-      allow create, update, delete: if request.auth != null;
+      function isAdminCaller() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      }
+      function callerHasPermission(action) {
+        let role = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+        return exists(/databases/$(database)/documents/roles/$(role)) &&
+          action in get(/databases/$(database)/documents/roles/$(role)).data.permissions;
+      }
+      // App fix 34 (owner, 2026-12-16): training records of everyone for staffPerformance.view,
+      // staffTraining.view (and Admin / staffTraining.manage); one's own with staffPerformance.viewOwn.
+      function canReadStaffRecords() {
+        return isAdminCaller() ||
+          callerHasPermission('staffPerformance.view') ||
+          callerHasPermission('staffTraining.view') ||
+          callerHasPermission('staffTraining.manage');
+      }
+      // Who sees Add / Edit / Delete / Upload on the Staff page.
+      function canManageStaffRecords() {
+        return isAdminCaller() || callerHasPermission('staffTraining.manage');
+      }
+      allow read: if request.auth != null &&
+        (canReadStaffRecords() ||
+          (resource.data.staffUid == request.auth.uid && callerHasPermission('staffPerformance.viewOwn')));
+      allow create, update, delete: if request.auth != null && canManageStaffRecords();
     }
 
     // Certificate Number Allocation Ledger (ADR-019 D6) — one document per

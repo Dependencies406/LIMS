@@ -34,6 +34,7 @@ import type {
   DigitalSignature,
   EnvironmentInstrumentSnapshot,
   EquipmentRecord,
+  ExcelExportInfo,
   Job,
   RecordContextSnapshot,
   RecordDirectionData,
@@ -76,6 +77,14 @@ import { unitConversionRuleService } from './unitConversionRuleService';
 import { findUnresolvedMarkers, normaliseRemark, textBlocksUseRemark, unresolvedMarker } from './reportBlockText';
 import { matchUserFromAssignedStaffValue, userService } from './userService';
 import { draftStartingRows } from './draftStartingRows';
+import {
+  chosenContextValues,
+  contextChoiceIssue,
+  contextDifferences,
+  unchosenDifferences,
+  type ContextChoices,
+  type ContextDifference,
+} from './commitContextDiff';
 
 /**
  * Firestore cannot store `undefined`, and snapshot dates must go in as Timestamps.
@@ -314,7 +323,7 @@ function directionToDocument(direction: RecordDirectionData): any {
   return docData;
 }
 
-function directionsToDocument(directions: Record<string, RecordDirectionData>): any {
+export function directionsToDocument(directions: Record<string, RecordDirectionData>): any {
   return Object.fromEntries(Object.entries(directions).map(([id, direction]) => [id, directionToDocument(direction)]));
 }
 
@@ -626,6 +635,13 @@ function frozenDirectionInputs(
  */
 interface CommitInputs {
   standardSnapshots: Record<string, ReferenceStandardSnapshot>;
+  /**
+   * App fix 8 (owner, 2026-12-16): the customer / item fields whose Draft value differs from the
+   * Job now (commitContextDiff.ts). Empty when none; empty when the pre-read was not a draft.
+   */
+  contextDiffs: ContextDifference[];
+  /** App fix 26 (owner, 2026-12-16): the row standards (keys) whose equipment is Retired. */
+  retiredStandards: { key: string; label: string }[];
   instrumentPreRead: { id: string | undefined; equipment: EquipmentRecord | null } | null;
   /**
    * Phase 67A: each per-record standard the draft names, keyed by its
@@ -669,6 +685,7 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
   // record authoritatively and refuses to commit if any row names a
   // standard this pre-fetch did not capture. It fails closed.
   let standardSnapshots: Record<string, ReferenceStandardSnapshot> = {};
+  const retiredStandards: { key: string; label: string }[] = [];
   if (preRead && preRead.status === 'draft') {
     const preVersion = await recorderTemplateService.getVersion(preRead.templateId, preRead.templateVersion);
     const preStandardColumnKey = preVersion ? findStandardColumnKey(preVersion.snapshot) : null;
@@ -682,6 +699,9 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
       // snapshot freezes the CANONICAL ASCENDING coefficients that
       // toStandardSnapshot produces — never the stored descending form.
       const live = await resolveStandardsByKeys(referencedIds);
+      for (const [key, { equipment, equation }] of Object.entries(live)) {
+        if (equipment.status === 'retired') retiredStandards.push({ key, label: `${equipment.id} — ${equation.name}` });
+      }
       standardSnapshots = Object.fromEntries(
         Object.entries(live).map(([key, { equipment, equation }]) => [
           key,
@@ -755,6 +775,7 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
   // Phase 54A: the Staff, from the same Job read and for the same reason —
   // a Staff chosen after the draft was created must reach the record.
   let currentJobStaff: { assignedStaff: string; assignedStaffName: string } | null = null;
+  let contextDiffs: ContextDifference[] = [];
   if (preRead && preRead.status === 'draft') {
     const job = await getJobOrThrow(preRead.jobId);
     const item = (job.equipment || []).find((eq) => eq.id === preRead.itemId);
@@ -775,12 +796,16 @@ async function readCommitInputs(preRead: CalibrationRecord | null): Promise<Comm
       accessories: item.accessories || '',
     };
     currentJobReceivedDate = jobReceivedDate(job).trim();
+    // App fix 8: what the Draft captured against the Job as it is now.
+    contextDiffs = contextDifferences(preRead.contextSnapshot, job, item);
     const assignedStaff = (job.assignedStaff || '').trim();
     currentJobStaff = { assignedStaff, assignedStaffName: await resolveStaffName(assignedStaff) };
   }
 
   return {
     standardSnapshots,
+    contextDiffs,
+    retiredStandards,
     instrumentPreRead,
     recordStandardPreRead,
     conversionRules,
@@ -862,6 +887,7 @@ function evaluateForCommit(
 ): CommitEvaluation {
   const {
     standardSnapshots,
+    retiredStandards,
     instrumentPreRead,
     recordStandardPreRead,
     conversionRules,
@@ -904,6 +930,10 @@ function evaluateForCommit(
   } else if (instrumentId) {
     if (instrumentPreRead?.equipment) {
       environmentInstrument = toEnvironmentInstrumentSnapshot(instrumentPreRead.equipment);
+      // App fix 26 (owner, 2026-12-16): a Retired instrument cannot be used.
+      if (instrumentPreRead.equipment.status === 'retired') {
+        issues.push(`Environment: Temperature instrument ${instrumentId} is Retired in Equipment Control and cannot be used. Choose another instrument.`);
+      }
     } else {
       issues.push(`Environment: Temperature instrument ${instrumentId} was not found in Equipment Control.`);
     }
@@ -929,6 +959,10 @@ function evaluateForCommit(
         issues.push(`Select the ${entry.label} before committing.`);
       } else if (preReadPick?.equipment) {
         recordStandardSnapshots[entry.id] = toRecordStandardSnapshot(preReadPick.equipment, preReadPick.constants);
+        // App fix 26 (owner, 2026-12-16): a Retired standard cannot be used.
+        if (preReadPick.equipment.status === 'retired') {
+          issues.push(`${entry.label} ${pickedId} is Retired in Equipment Control and cannot be used. Choose another.`);
+        }
       } else {
         issues.push(`${entry.label} ${pickedId} was not found in Equipment Control.`);
       }
@@ -945,6 +979,10 @@ function evaluateForCommit(
         `A row references reference standard '${standardId}', which could not be loaded. Reopen the record and re-select it.`,
       );
     }
+  }
+  // App fix 26 (owner, 2026-12-16): a Retired reference standard cannot be used (overdue ones still only warn).
+  for (const { label } of retiredStandards) {
+    issues.push(`Reference standard ${label} is Retired in Equipment Control and cannot be used. Choose another standard in its rows.`);
   }
 
   // A draft here whose pre-read was not a draft changed underneath us;
@@ -1134,9 +1172,23 @@ export class RecordNotCommittableError extends Error {
   }
 }
 
+/**
+ * App fix 8 (owner, 2026-12-16): thrown by commitRecord while a customer / item field differs
+ * between the Draft and the Job and no value was chosen for it. Nothing was written.
+ */
+export class ContextChoiceRequiredError extends RecordNotCommittableError {
+  readonly differences: ContextDifference[];
+
+  constructor(differences: ContextDifference[]) {
+    super([contextChoiceIssue(differences)]);
+    this.name = 'ContextChoiceRequiredError';
+    this.differences = differences;
+  }
+}
+
 // ── Firestore <-> domain conversion ─────────────────────────────────────────
 
-const documentToRecord = (docData: any, docId: string): CalibrationRecord => {
+export const documentToRecord = (docData: any, docId: string): CalibrationRecord => {
   return {
     id: docId,
     recordNumber: docData.recordNumber ?? undefined,
@@ -1233,6 +1285,18 @@ const documentToRecord = (docData: any, docId: string): CalibrationRecord => {
     voidedBy: docData.voidedBy ?? undefined,
     voidReason: docData.voidReason ?? undefined,
     statusBeforeVoid: docData.statusBeforeVoid ?? undefined,
+    // Phase 95B: absent stays absent (a record never exported to Excel).
+    ...(docData.excelExport ? { excelExport: { ...docData.excelExport } as ExcelExportInfo } : {}),
+    // Phase 95D1: absent stays absent (a Draft never imported). Each entry and
+    // its jobItemChanges are copied, so no array is shared with the document.
+    ...(docData.excelImports
+      ? {
+          excelImports: (docData.excelImports as any[]).map((entry) => ({
+            ...entry,
+            jobItemChanges: ((entry.jobItemChanges ?? []) as any[]).map((change) => ({ ...change })),
+          })),
+        }
+      : {}),
   };
 };
 
@@ -1367,7 +1431,7 @@ function jobReceivedDate(job: Job): string {
  * users/{value} is read first; the whole directory only when there is no such
  * document. A value that matches no user prints as typed.
  */
-async function resolveStaffName(assignedStaff: string): Promise<string> {
+export async function resolveStaffName(assignedStaff: string): Promise<string> {
   if (!assignedStaff) return '';
   let user: { displayName?: string; firstName?: string; lastName?: string; email?: string } | undefined;
   // A typed name can hold characters a document id cannot ('/', '.', '..',
@@ -1388,7 +1452,7 @@ async function resolveStaffName(assignedStaff: string): Promise<string> {
   );
 }
 
-function buildContextSnapshot(job: Job, item: NonNullable<Job['equipment']>[number]): RecordContextSnapshot {
+export function buildContextSnapshot(job: Job, item: NonNullable<Job['equipment']>[number]): RecordContextSnapshot {
   return {
     job: {
       jobId: job.jobId || '',
@@ -1700,6 +1764,35 @@ export const calibrationRecordService = {
   },
 
   /**
+   * Phase 95B (X3/X12): writes the latest Excel Recorder export onto a Draft,
+   * replacing any earlier one. The same transaction shape as
+   * updateDraftRecord: refused for a record that is not found or is no longer
+   * a draft, and writes `excelExport` and nothing else.
+   */
+  async recordExcelExport(id: string, info: ExcelExportInfo): Promise<void> {
+    try {
+      const recordRef = doc(db, RECORDS_COLLECTION, id);
+
+      await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(recordRef);
+        if (!snap.exists()) {
+          throw new Error('Record not found');
+        }
+        const data = snap.data() as any;
+        if (data.status !== 'draft') {
+          throw new Error(`Cannot export a record in status "${data.status}" — it is no longer a draft.`);
+        }
+
+        transaction.update(recordRef, { excelExport: info });
+      });
+    } catch (error: any) {
+      console.error('Error recording the Excel export:', error);
+      if (error.message) throw error;
+      throw new Error('Failed to record the Excel export');
+    }
+  },
+
+  /**
    * Commits a Draft: validates completeness against the PINNED template
    * version (never the live template), evaluates row formulas and summary
    * fields via evaluateMockup, allocates the record number transactionally,
@@ -1707,7 +1800,7 @@ export const calibrationRecordService = {
    * already-committed record returns the existing number without
    * re-allocating (see calibrationRecordService.test.ts for the retry proof).
    */
-  async commitRecord(id: string, userId: string): Promise<{ recordNumber: string }> {
+  async commitRecord(id: string, userId: string, contextChoices?: ContextChoices): Promise<{ recordNumber: string }> {
     try {
       const recordRef = doc(db, RECORDS_COLLECTION, id);
 
@@ -1716,6 +1809,12 @@ export const calibrationRecordService = {
       // readCommitInputs', shared with the draft preview.
       const preRead = await this.getRecordById(id);
       const inputs = await readCommitInputs(preRead);
+
+      // App fix 8 (owner, 2026-12-16): a customer / item field that differs between the Draft and
+      // the Job needs a choice (Draft or Job) before anything is written.
+      const unchosen = unchosenDifferences(inputs.contextDiffs, contextChoices);
+      if (unchosen.length > 0) throw new ContextChoiceRequiredError(inputs.contextDiffs);
+      const chosen = chosenContextValues(inputs.contextDiffs, contextChoices ?? {});
 
       const result = await runTransaction(db, async (transaction) => {
         const recordSnap = await transaction.get(recordRef);
@@ -1824,6 +1923,8 @@ export const calibrationRecordService = {
             // Phase 50H3 (owner decision 4): the Received Date as on the Job at commit.
             job: {
               ...recordSnap.data().contextSnapshot?.job,
+              // App fix 8: the customer values chosen where Draft and Job differed.
+              ...chosen.job,
               receivedDate: evaluation.jobReceivedDate,
               // Phase 54A: the Staff as on the Job at commit, and its printable name.
               assignedStaff: evaluation.jobStaff.assignedStaff,
@@ -1831,6 +1932,8 @@ export const calibrationRecordService = {
             },
             item: {
               ...recordSnap.data().contextSnapshot?.item,
+              // App fix 8: the item values chosen where Draft and Job differed.
+              ...chosen.item,
               resolution: evaluation.itemUuc.uucResolution,
               unit: evaluation.itemUuc.uucUnit,
               // Phase 50C (D1, D2, D4): what the certificate prints, as on the
@@ -2082,6 +2185,24 @@ export const calibrationRecordService = {
   async restoreRecord(id: string): Promise<void> {
     try {
       const recordRef = doc(db, RECORDS_COLLECTION, id);
+      // App fix 5 (2026-12-16): an item has one live record. Restoring to any status
+      // other than Superseded is refused while another live record exists on the item.
+      const before = await getDoc(recordRef);
+      if (before.exists()) {
+        const b = before.data() as any;
+        const validBefore = ['draft', 'committed', 'reviewed', 'approved', 'superseded'];
+        const targetBefore = validBefore.includes(b.statusBeforeVoid) ? b.statusBeforeVoid : 'draft';
+        if (b.status === 'voided' && targetBefore !== 'superseded' && b.jobId && b.itemId) {
+          const others = await this.getRecordsForItem(b.jobId, b.itemId);
+          const live = others.find((r) => r.id !== id && r.status !== 'superseded');
+          if (live) {
+            throw new Error(
+              `This item already has a live record (${live.recordNumber ? `#${live.recordNumber}` : live.status}). ` +
+                'Void or revise that record first, then restore this one.'
+            );
+          }
+        }
+      }
       await runTransaction(db, async (transaction) => {
         const snap = await transaction.get(recordRef);
         if (!snap.exists()) throw new Error('Record not found');

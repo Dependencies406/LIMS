@@ -814,8 +814,8 @@ describe('Task 5c - deleteDraft', () => {
 
 // -- 5d ---------------------------------------------------------------------------------
 
-describe('Task 5d - one step answered wrongly (V54)', () => {
-  it('approve stores the conclusion with that step and allAgree false', async () => {
+describe('Task 5d - one step answered wrongly (V54; app fix 42: NOT all agree is refused)', () => {
+  it('approve refuses a record with a step that disagrees, writing nothing', async () => {
     stage('confirmed');
     const wrongStep = 31;
     expect(plan.steps[wrongStep - 1].appValue).toBe(0);
@@ -825,24 +825,34 @@ describe('Task 5d - one step answered wrongly (V54)', () => {
     await service.setPlatformValidationReport(ID, PVR, A);
     await service.signPrepared(ID, signatureOf(A, 'Preparer A'), A);
     await service.setCpCode(ID, 'SCS-CP-01', B);
-    const approved = await service.approve(ID, signatureOf(B, 'Approver B'), B);
-    expect(approved.status).toBe('approved');
-    expect(JSON.parse(approved.conclusionJson as string)).toEqual({
-      stepsTotal: 103,
-      stepsDisagree: [wrongStep],
-      itemsTotal: 57,
-      itemsNotConforming: [],
-      allAgree: false,
-    });
+    await refusedWritingNothing(
+      () => service.approve(ID, signatureOf(B, 'Approver B'), B),
+      `its conclusion is NOT all agree (steps that do not agree: ${wrongStep})`,
+    );
   }, SLOW);
 
-  it('a formula confirmed as not conforming is listed and allAgree is false', async () => {
+  it('a formula confirmed as not conforming: approve refuses, naming it', async () => {
     stage('prepared');
     const item = inventory.items[0];
     await service.confirmFormula(ID, item.key, { ...conformingInput(item), conforms: false, reason: 'Not as CP clause 7.2 states.' }, B);
     await service.setCpCode(ID, 'SCS-CP-01', B);
-    const approved = await service.approve(ID, signatureOf(B, 'Approver B'), B);
-    expect(JSON.parse(approved.conclusionJson as string)).toMatchObject({ stepsDisagree: [], itemsNotConforming: [item.key], allAgree: false });
+    await refusedWritingNothing(
+      () => service.approve(ID, signatureOf(B, 'Approver B'), B),
+      `formulas that do not conform to the CP: ${item.key}`,
+    );
+  }, SLOW);
+
+  it('returnToDraft: a prepared record becomes a draft with the reason kept, the signature removed, the hand values kept', async () => {
+    stage('prepared');
+    const before = await service.getEntries(ID);
+    await expect(service.returnToDraft(ID, '   ', B)).rejects.toThrow('the reason is blank');
+    const back = await service.returnToDraft(ID, '  Step 31 was typed wrongly.  ', B);
+    expect(back.status).toBe('draft');
+    expect(back.preparedSignature).toBeNull();
+    expect(back.returnsToDraft).toHaveLength(1);
+    expect(back.returnsToDraft![0]).toMatchObject({ reason: 'Step 31 was typed wrongly.', byUid: B, preparerUid: A });
+    expect(await service.getEntries(ID)).toEqual(before);
+    await expect(service.returnToDraft(ID, 'again', B)).rejects.toThrow('it is a draft; the preparer signs it first');
   }, SLOW);
 });
 

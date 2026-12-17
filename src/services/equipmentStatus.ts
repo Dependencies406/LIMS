@@ -74,22 +74,34 @@ export interface CalibrationStatusUpdate {
  *   retired                                  -> nothing
  *   result 'fail'                            -> 'halted', dates unchanged
  *   no calibration/received date, no result  -> 'calibration' (sent out only)
- *   otherwise (pass, or dates without result)-> 'active', last = calibrationDate ||
+ *   dates without a result                   -> nothing (app fix 21, 2026-12-16: "no result",
+ *                                               never counted as Pass; new events are refused)
+ *   pass                                     -> 'active', last = calibrationDate ||
  *                                               receivedDate, next = last + interval
  * Pending equipment gets the date fields but never a status: approval stays the
  * manager's act (so pending + fail, and pending + sent-only, return {}).
  */
 export function statusAfterCalibrationEvent(
-  equipment: Pick<EquipmentRecord, 'status' | 'calibrationInterval'>,
+  equipment: Pick<EquipmentRecord, 'status' | 'calibrationInterval'> &
+    Partial<Pick<EquipmentRecord, 'lastCalibrationDate'>>,
   event: Pick<CalibrationEvent, 'result' | 'calibrationDate' | 'receivedDate'>
 ): CalibrationStatusUpdate {
   if (equipment.status === 'retired') return {};
   const isPending = equipment.status === 'pending';
 
+  const basisDate = event.calibrationDate || event.receivedDate;
+  // App fix 21 (2026-12-16): an event dated BEFORE the equipment's last calibration is
+  // history (entered late): it changes neither the status nor the dates, so it can no
+  // longer move the due date backwards.
+  const last = equipment.lastCalibrationDate || '';
+  if (basisDate && last && basisDate < last) return {};
+
   if (event.result === 'fail') return isPending ? {} : { status: 'halted' };
 
-  const basisDate = event.calibrationDate || event.receivedDate;
   if (!basisDate && !event.result) return isPending ? {} : { status: 'calibration' };
+
+  // App fix 21 (owner, 2026-12-16): dates without a result are "no result", not Pass.
+  if (!event.result) return {};
 
   const update: CalibrationStatusUpdate = {};
   if (!isPending) update.status = 'active';
@@ -103,6 +115,27 @@ export function statusAfterCalibrationEvent(
     }
   }
   return update;
+}
+
+/**
+ * App fix 21 (owner, 2026-12-16): a calibration event that has a calibration date or a received
+ * date must have a result (Pass / Fail). A sent-out-only event (no dates) has none until Record
+ * Receipt. Null when the event may be saved.
+ */
+export const CALIBRATION_RESULT_REQUIRED =
+  'Choose the result (Pass or Fail): a calibration event with a calibration date or a received date must have a result.';
+
+export function calibrationEventIssue(
+  event: Pick<CalibrationEvent, 'result' | 'calibrationDate' | 'receivedDate'>
+): string | null {
+  const dated = !!(event.calibrationDate || event.receivedDate);
+  if (dated && event.result !== 'pass' && event.result !== 'fail') return CALIBRATION_RESULT_REQUIRED;
+  return null;
+}
+
+/** App fix 21: an event that carries dates but no result (saved before the fix) shows as "no result". */
+export function hasNoResult(event: Pick<CalibrationEvent, 'result' | 'calibrationDate' | 'receivedDate'>): boolean {
+  return !!(event.calibrationDate || event.receivedDate) && !event.result;
 }
 
 /**

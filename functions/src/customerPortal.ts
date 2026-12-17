@@ -191,10 +191,11 @@ export const lookupCustomerByPortalCode = onCall(
       const customerDoc = customerSnap.docs[0];
       const c = customerDoc.data();
       // Re-check the match itself rather than trusting the query alone.
-      if (c.portalCode !== code || c.isActive === false) {
+      // App fix 11 (2026-12-16): a customer in the Recycle Bin (isDeleted) is not found either.
+      if (c.portalCode !== code || c.isActive === false || c.isDeleted === true) {
         logger.info('Portal code lookup', {
           outcome: 'not-found',
-          reason: c.isActive === false ? 'inactive' : 'mismatch',
+          reason: c.isActive === false ? 'inactive' : c.isDeleted === true ? 'deleted' : 'mismatch',
         });
         throw notFound();
       }

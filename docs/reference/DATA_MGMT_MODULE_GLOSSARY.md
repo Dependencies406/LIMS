@@ -338,6 +338,82 @@ Steps.
 
 ---
 
+## Excel Recorder (ADR-023)
+
+**Excel Recorder**
+The back-up way of recording a calibration on site when the application cannot be
+reached: an Excel file is exported from the record page of one item, filled in on
+site, and imported back into the record's Draft. Recording directly in the
+application stays the normal method. See ADR-023 and
+`QMS_PROCEDURE_EXCEL_RECORDER.md`.
+
+**Excel Recorder file**
+The .xlsx file produced by Export Excel for one record (one item). Only its input
+cells are unlocked; a hidden sheet carries the export id, the ids of the record,
+Job, item and template, the template version, the Draft fingerprint and the cell
+map. Not a Recorder Template.
+
+**Export (Excel)** / **export record**
+Export Excel saves the Draft, then builds the Excel Recorder file from what was
+saved. The export record (`excelExport`) on the Draft holds the latest export only:
+export id, time, user, template version, Draft fingerprint and format version.
+
+**Export id**
+The unique id of one export, written into the file and into the export record. Only
+the file of the latest export can be imported, and an export can be imported only
+once.
+
+**Draft fingerprint**
+A SHA-256 of the normalised Draft content, stored at export. If the Draft's
+fingerprint at import differs, the Draft was changed in the application after the
+export and the file is refused.
+
+**Import (Excel)** / **import entry**
+Bringing an Excel Recorder file back into the record: the file is checked, and when
+accepted and saved it replaces the whole Draft content. Each saved import adds an
+import entry (`excelImports`) to the record — export id, who and when, file name,
+stored path, SHA-256, size, template version, Performed by, Record Remark and the
+Job item changes. Every import is kept.
+
+**Stored original**
+The Excel file actually imported, kept in file storage at
+`records/{recordId}/excelImports/{SHA-256}` as the laboratory's original
+observations. It can never be overwritten or deleted, by anyone. Downloadable from
+the record page (Excel imports list).
+
+**Check file** / **Save import**
+The two steps of the import screen. Check file reads and checks the file and saves
+nothing. Save import stores the original, writes the Draft, the import entry and
+the confirmed Job item differences in one transaction.
+
+**Refusal**
+The outcome of Check file when the file has any problem: the whole file is refused
+and every problem is listed with its sheet, cell and reason. The two code lists —
+reading the file and checking it against the application — are in ADR-023 D4.
+
+**Job item difference**
+A calibration date, or (template without directions) a UUC resolution or unit,
+typed in the file that differs from the Job item. Every difference must be
+confirmed, or the whole import is cancelled; a confirmed difference updates the
+Job item and is recorded in the Job's log. A blank resolution or unit is "not
+typed", not a difference.
+
+**Spare rows**
+The 20 blank rows added to each grid of a template that allows adding rows. Blank
+rows are dropped at import.
+
+**Performed by**
+The input box in the file for the name(s) of who actually did the work, beside the
+assigned staff printed from the Job. Required; kept on the import entry and shown on
+the record page, not in the Draft content.
+
+**Record Remark**
+The single Remark box of a file whose template has no directions. Kept on the
+import entry and shown on the record page; not printed on the certificate. A
+template with directions uses each direction's own remark instead.
+
+---
+
 ## Terms deliberately avoided
 
 | Do not say | Say instead | Why |
@@ -350,3 +426,5 @@ Steps.
 | "validation" for a syntax check | Static check (`verifyTemplate()`) vs Template Verification (the per-version hand-calculation verification, ADR-022) vs Validation (evidence of correct results) | `verifyTemplate()` proves the template parses; it proves nothing about correctness. A static check is not a Template Verification |
 | "Template Validation Record" for the new record | Template Verification | The Template Validation Record was retired on 2026-11-25 (80K1); see ADR-022 |
 | "the tool passed" | "All steps agree" (or "do not agree"), the stored conclusion of a Template Verification under its Acceptance Criterion | A pass is meaningless without naming what was checked and the criterion |
+| "Excel template" | Excel Recorder file | Bare "template" is ambiguous; the Recorder Template is the LIMS definition the file is exported from |
+| "upload" / "sync" for an import | Import | An import is checked and can be refused; nothing is synchronised |

@@ -353,6 +353,9 @@ const IGNORED: IgnoredRule = { kind: 'ignored' };
 const TOP_RULES: { [K in keyof RecorderTemplate]-?: FieldRule | IgnoredRule } = {
   name: leaf(COSMETIC, 'name'),
   description: leaf(COSMETIC, 'description'),
+  // Phase 95A (X17): printed in the Excel Recorder header only — cosmetic.
+  formCode: leaf(COSMETIC, 'form code'),
+  formRevision: leaf(COSMETIC, 'form revision'),
   recordNumberFormat: leaf(COSMETIC, 'record number format'),
   equipmentTypeId: leaf(STRUCTURAL, 'equipment type'),
   equipmentTypeIds: leaf(STRUCTURAL, 'equipment types'),

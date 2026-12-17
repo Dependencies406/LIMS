@@ -83,6 +83,9 @@ import { buildIssueBadgeMap, type IssueBadgeMap } from '../services/recorderTemp
 import { insertAtCursor } from '../utils/formulaCaretInsert';
 import { FormulaSuggestPopup } from '../components/FormulaSuggestPopup';
 import type { FormulaAuthoringContext } from '../services/formulaSuggestions';
+import { userService } from '../services/userService';
+import { useLeaveGuard } from '../components/LeaveGuard';
+import { staffDisplayName } from '../utils/jobDashboardStats';
 
 /** Which ID the Rename dialog is open on. The new value lives in its own state. */
 type RenameTarget = Omit<TemplateIdRename, 'newId'>;
@@ -100,7 +103,7 @@ type EditableTemplate = Pick<
   | 'name' | 'description' | 'equipmentTypeId' | 'equipmentTypeIds' | 'roundCount' | 'defaultRowCount'
   | 'allowRowAdd' | 'recordNumberFormat' | 'sections' | 'summaryFields' | 'customFunctions'
   | 'reportBlocks' | 'recordInputs' | 'environmentRounds' | 'directions' | 'directionInputs'
-  | 'standardCategories'
+  | 'standardCategories' | 'formCode' | 'formRevision'
 >;
 
 function moveItem<T>(list: T[], index: number, direction: -1 | 1): T[] {
@@ -518,6 +521,10 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
 
   const [original, setOriginal] = useState<RecorderTemplate | null>(null);
   const [draft, setDraft] = useState<EditableTemplate | null>(null);
+  // App fix 38 (2026-12-16): ask before leaving with unsaved changes. The baseline is the
+  // draft as it stood each time the template was (re)loaded from Firestore: on open and
+  // after every Save / Publish / Archive / Reset.
+  const [savedDraftJson, setSavedDraftJson] = useState<string | null>(null);
   const [equipmentTypes, setEquipmentTypes] = useState<CertificateNumberConfig[]>([]);
   // Equipment type id -> the active template holding it. Advisory (greys out
   // taken types); publishTemplate is what actually enforces it.
@@ -581,6 +588,23 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
   // which records are pinning it, not just disable a button"), not just
   // show a number.
   const [versions, setVersions] = useState<RecorderTemplateVersion[]>([]);
+  // App fix 36 (2026-12-16): Published Versions shows the publisher's name, not the user id.
+  const [publisherNames, setPublisherNames] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (versions.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const users = await userService.getAllUsers();
+        if (!cancelled) setPublisherNames(new Map(users.map((u) => [u.uid, staffDisplayName(u)])));
+      } catch {
+        // names are a help only; the id stays shown
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [versions.length]);
   const [versionPins, setVersionPins] = useState<Map<number, CalibrationRecord[]>>(new Map());
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [deletingVersion, setDeletingVersion] = useState<number | null>(null);
@@ -656,6 +680,10 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
           directionInputs: tpl.directionInputs ?? [],
           // Phase 61A: and again.
           standardCategories: tpl.standardCategories ?? [],
+          // Phase 95A: not normalised — undefined stays undefined, so a save
+          // of a template without them adds no key.
+          formCode: tpl.formCode,
+          formRevision: tpl.formRevision,
         });
         setEquipmentTypes(types);
       } catch (e: any) {
@@ -787,6 +815,25 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
     };
     setDraft(nextDraft);
 
+    // App fix 37 (2026-12-16): once a certificate layout has been rewritten to the new ID,
+    // the template is saved at once too. Before, the layout pointed at the new ID while the
+    // template kept the old one until Save, and leaving without Save broke the layout.
+    let templateSaved = false;
+    let templateSaveError = '';
+    if (written > 0 && templateId) {
+      try {
+        await recorderTemplateService.updateTemplate(templateId, {
+          ...nextDraft,
+          updatedBy: currentUser?.uid || '',
+        });
+        const refreshed = await recorderTemplateService.getTemplateById(templateId);
+        if (refreshed) setOriginal(refreshed);
+        templateSaved = true;
+      } catch (e: any) {
+        templateSaveError = e?.message || 'save failed';
+      }
+    }
+
     // Refresh the issue list from the RENAMED template, but only once the
     // author has actually run Verify — otherwise the panel would appear on its
     // own. `draft` has not re-rendered yet, so the template is rebuilt here.
@@ -802,8 +849,15 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
     setRenameTickedLayouts(new Set());
 
     const layoutNote = written > 0 ? `, and ${written} certificate layout${written === 1 ? '' : 's'}` : '';
-    if (failures.length > 0) {
+    if (templateSaveError) {
+      showError(
+        `Renamed${layoutNote}, but the template itself did not save (${templateSaveError}). ` +
+          'Press Save now, or the layout and the template will not match.'
+      );
+    } else if (failures.length > 0) {
       showError(`Renamed in this template${layoutNote}, but these layouts did not save: ${failures.join('; ')}`);
+    } else if (templateSaved) {
+      success(`Renamed to ${renameNewId}${layoutNote}. The template was saved too, so they match.`);
     } else {
       success(`Renamed to ${renameNewId}${layoutNote}. Save to keep the change.`);
     }
@@ -921,6 +975,19 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
     const residual = Math.max(0, total - sectionIssues);
     return { sections: sectionIssues, functions: residual };
   }, [badgeMap, issues]);
+
+  // App fix 38: baseline for "unsaved changes" (see savedDraftJson).
+  useEffect(() => {
+    setSavedDraftJson(draft ? JSON.stringify(draft) : null);
+    // Only when the stored template changes (open, Save, Publish, ...), not on every edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [original]);
+  const isDirty = draft !== null && savedDraftJson !== null && JSON.stringify(draft) !== savedDraftJson;
+  const requestLeave = useLeaveGuard(
+    isDirty,
+    () => navigate('/recorder-templates'),
+    "This template has changes that are not saved. If you leave now, they will be lost."
+  );
 
   const handleSave = async () => {
     if (!templateId || !draft) return;
@@ -1277,7 +1344,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
         {/* ── Header ────────────────────────────────────────────────── */}
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0">
-            <button type="button" onClick={() => navigate('/recorder-templates')} className="text-xs text-gray-400 hover:text-gray-600 mb-2">
+            <button type="button" onClick={() => requestLeave(() => navigate('/recorder-templates'))} className="text-xs text-gray-400 hover:text-gray-600 mb-2">
               ← Back to templates
             </button>
             <div className="flex items-center gap-2 flex-wrap">
@@ -2385,6 +2452,18 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
               <input type="text" value={draft.description || ''} disabled={readOnly}
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })} className="input w-full text-sm" />
             </div>
+            {/* Phase 95A: form code / revision for the Excel Recorder header. */}
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-gray-600">Form code</label>
+              <input type="text" value={draft.formCode || ''} disabled={readOnly}
+                onChange={(e) => setDraft({ ...draft, formCode: e.target.value })} className="input w-full text-sm" />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-gray-600">Revision</label>
+              <input type="text" value={draft.formRevision || ''} disabled={readOnly}
+                onChange={(e) => setDraft({ ...draft, formRevision: e.target.value })} className="input w-full text-sm" />
+              <p className="text-[10px] text-gray-400">Optional. Printed in the Excel Recorder header. Publish to apply it to new records.</p>
+            </div>
             <div className="space-y-1">
               <label className="block text-xs font-medium text-gray-600">Round count</label>
               <input type="number" min={1} value={draft.roundCount} disabled={readOnly}
@@ -2771,7 +2850,7 @@ export const RecorderTemplateBuilderPage: React.FC = () => {
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-medium text-gray-900">v{v.version}</span>
                             <span className="text-xs text-gray-400">
-                              published {v.publishedAt.toLocaleString()} by {v.publishedBy}
+                              published {v.publishedAt.toLocaleString()} by {publisherNames.get(v.publishedBy) ?? v.publishedBy}
                             </span>
                           </div>
                           {pinCount > 0 ? (

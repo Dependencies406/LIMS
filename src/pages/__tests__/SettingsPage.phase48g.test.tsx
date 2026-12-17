@@ -29,6 +29,7 @@ vi.mock('../../contexts/CompanyInfoContext', () => ({
 }));
 vi.mock('../../services/jobIdService', () => ({ previewJobId: () => 'J-1' }));
 vi.mock('../../services/customerIdService', () => ({ previewCustomerId: () => 'C-1' }));
+vi.mock('../../services/emailService', () => ({ getEmailSettings: vi.fn(async () => null) }));
 
 // The modals are closed and not under test.
 vi.mock('../../components/JobIdSettingsModal', () => ({ JobIdSettingsModal: () => null }));

@@ -8,6 +8,8 @@ import { buildEquipmentRegisterCsv, toCsvText } from '../../services/equipmentRe
 import type { EquipmentRecord, EquipmentStatus } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../hooks/useToast';
+import { TemplateSelectorModal } from '../../components/TemplateSelectorModal';
+import type { PdfTemplate } from '../../modules/pdf-template-builder/types';
 
 function StatusBadge({ status }: { status: EquipmentStatus }) {
   return (
@@ -138,7 +140,7 @@ export const EquipmentDashboardPage: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `LAB-FM-QP-05-003_Register_${new Date().toISOString().split('T')[0]}.csv`;
+      a.download = `equipment_register_${new Date().toISOString().split('T')[0]}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -149,11 +151,13 @@ export const EquipmentDashboardPage: React.FC = () => {
     }
   }
 
-  async function printRegister() {
+  const [showRegisterPicker, setShowRegisterPicker] = useState(false);
+
+  async function printRegister(template: PdfTemplate) {
+    setShowRegisterPicker(false);
     try {
-      const { generateEquipmentRegisterBytes } = await import('../../services/equipmentExportService');
-      const bytes = await generateEquipmentRegisterBytes(sorted);
-      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const { generatePdfBlob } = await import('../../services/equipmentTemplatePrintService');
+      const { blob } = await generatePdfBlob(template, { kind: 'register', equipment: sorted });
       const url = URL.createObjectURL(blob);
       window.open(url, '_blank');
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
@@ -178,7 +182,7 @@ export const EquipmentDashboardPage: React.FC = () => {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Equipment Control</h1>
-            <p className="text-sm text-gray-500 mt-0.5">LAB-FM-QP-05-003 — Equipment Registry</p>
+            <p className="text-sm text-gray-500 mt-0.5">Equipment Registry</p>
           </div>
           <div className="flex items-center gap-2">
             <Link
@@ -271,7 +275,7 @@ export const EquipmentDashboardPage: React.FC = () => {
             </button>
             {isAdmin && (
               <button
-                onClick={printRegister}
+                onClick={() => setShowRegisterPicker(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-sm font-medium rounded-lg hover:bg-gray-50 whitespace-nowrap"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -397,6 +401,13 @@ export const EquipmentDashboardPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      <TemplateSelectorModal
+        isOpen={showRegisterPicker}
+        onClose={() => setShowRegisterPicker(false)}
+        onSelect={printRegister}
+        scope="equipmentRegister"
+      />
     </div>
   );
 };

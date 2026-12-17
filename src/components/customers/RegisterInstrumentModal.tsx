@@ -95,7 +95,7 @@ export const RegisterInstrumentModal: React.FC<RegisterInstrumentModalProps> = (
   return (
     <div
       className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60]"
-      onClick={close}
+      // App fix 14 (2026-12-16): a click outside no longer closes the window; use × or Cancel.
       data-testid="register-instrument-backdrop"
     >
       <div

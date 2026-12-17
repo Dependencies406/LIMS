@@ -49,6 +49,16 @@ export interface SetEdit {
   editedAt: Date;
 }
 
+/** App fix 42: one return of a prepared record to draft, with its reason. */
+export interface ReturnToDraftEntry {
+  reason: string;
+  byUid: string;
+  /** ISO time of the return (written by the client). */
+  at: string;
+  /** Who had signed as preparer before the return. */
+  preparerUid: string;
+}
+
 export interface TemplateVerification {
   id: string;
   templateId: string;
@@ -85,6 +95,11 @@ export interface TemplateVerification {
   approvedSignature: VerificationSignature | null;
   /** VerificationConclusion, written at approval. */
   conclusionJson: string | null;
+  /**
+   * App fix 42 (owner, 2026-12-16): each time a prepared record was sent back to draft (its preparer's
+   * signature removed) so that a wrong hand value can be corrected. Absent on records never sent back.
+   */
+  returnsToDraft?: ReturnToDraftEntry[];
   createdAt: Date;
   createdBy: string;
   updatedAt: Date;

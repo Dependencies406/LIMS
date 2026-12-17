@@ -15,7 +15,9 @@ import {
 } from '../services/customerInstrumentList';
 import {
   addInstrumentPhoto,
+  changeInstrumentSerial,
   deleteInstrumentPhoto,
+  deleteUnusedInstrument,
   findInstrumentByDossierKey,
   saveCustomerInstrument,
   subscribeToCustomerInstruments,
@@ -73,7 +75,9 @@ export const CustomerInstrumentPage: React.FC = () => {
 
   // Work entries (Phase 68B): manual History rows with files. Each entry opens on its own
   // page (Phase 68D, R21); adding and editing happen on the work note page (Phase 77).
-  const { isAdmin } = useAuth();
+  const { isAdmin, currentUser } = useAuth();
+  // App fix 13: Admin changes the Serial No. / deletes an instrument never used on a job.
+  const [adminWorking, setAdminWorking] = useState(false);
   const navigate = useNavigate();
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [logMessage, setLogMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -112,7 +116,7 @@ export const CustomerInstrumentPage: React.FC = () => {
 
   // This customer's whole instrument list (Phase 68G keeps it for the Location pop-up, R40).
   const customerItems = useMemo(() => {
-    const rows = buildEquipmentRows(jobs, new Date());
+    const rows = buildEquipmentRows(jobs, new Date(), { completedOnly: true });
     return buildInstrumentList(customerCode, rows, instruments).items;
   }, [jobs, instruments, customerCode]);
   const item = useMemo(
@@ -241,6 +245,49 @@ export const CustomerInstrumentPage: React.FC = () => {
 
   const historyItems = mergeHistory(item.historyRows, logs);
 
+  const adminName = () =>
+    currentUser?.displayName || `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() || currentUser?.email || '';
+
+  // App fix 13 (owner, 2026-12-16): Admin only; logged with who, old value and new value.
+  const handleChangeSerial = async () => {
+    const instrumentId = item.instrument?.id;
+    if (!instrumentId || !currentUser) return;
+    const typed = window.prompt(
+      `Change the Serial No. of this instrument.\nCurrent: ${item.display.serialNumber}\n\n` +
+        'Certificates already issued keep the serial they were issued with. The change is logged (who, old value, new value).\n\nNew Serial No.:',
+      item.display.serialNumber,
+    );
+    if (typed === null) return;
+    setAdminWorking(true);
+    setMessage(null);
+    try {
+      const { serialKey: newKey } = await changeInstrumentSerial(instrumentId, typed, { uid: currentUser.uid, name: adminName() });
+      navigate(`/customers/${encodeURIComponent(customerCode)}/instruments/${encodeURIComponent(newKey)}`, { replace: true });
+      setMessage({ kind: 'ok', text: `Serial No. changed to ${typed.trim()}.` });
+    } catch (err) {
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Could not change the Serial No.' });
+    } finally {
+      setAdminWorking(false);
+    }
+  };
+
+  // App fix 13 (owner, 2026-12-16): Admin only; refused when the instrument is on a job or has work entries.
+  const handleDeleteInstrument = async () => {
+    const instrumentId = item.instrument?.id;
+    if (!instrumentId) return;
+    if (!window.confirm(`Delete instrument ${item.display.serialNumber} from the register permanently? This cannot be undone.`)) return;
+    setAdminWorking(true);
+    setMessage(null);
+    try {
+      await deleteUnusedInstrument(instrumentId);
+      navigate(customerLink);
+    } catch (err) {
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Could not delete the instrument.' });
+    } finally {
+      setAdminWorking(false);
+    }
+  };
+
   const latestRows = [...item.latestRows].sort((a, b) => a.equipmentName.localeCompare(b.equipmentName));
 
   return (
@@ -253,6 +300,15 @@ export const CustomerInstrumentPage: React.FC = () => {
             <div>
               <div className="text-sm text-gray-500">Serial No. {item.display.serialNumber}</div>
               <h1 className="text-2xl font-bold text-gray-900">{item.display.name || '—'}</h1>
+              {(item.instrument?.serialChanges ?? []).length > 0 && (
+                <ul className="mt-1 text-xs text-gray-500" data-testid="serial-changes">
+                  {(item.instrument?.serialChanges ?? []).map((c, i) => (
+                    <li key={`${c.at}-${i}`}>
+                      Serial No. changed from {c.oldSerial} to {c.newSerial} by {c.byName || c.byUid} on {new Date(c.at).toLocaleString()}
+                    </li>
+                  ))}
+                </ul>
+              )}
               {item.missing.length > 0 && (
                 <div className="mt-2">
                   <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
@@ -274,6 +330,26 @@ export const CustomerInstrumentPage: React.FC = () => {
                 >
                   Edit
                 </button>
+                {isAdmin && item.instrument && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary whitespace-nowrap ml-2"
+                      disabled={adminWorking}
+                      onClick={() => void handleChangeSerial()}
+                    >
+                      Change Serial No.
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary whitespace-nowrap ml-2 text-red-600"
+                      disabled={adminWorking}
+                      onClick={() => void handleDeleteInstrument()}
+                    >
+                      Delete instrument
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>

@@ -44,6 +44,25 @@ export interface CustomerInstrument extends InstrumentFields {
   updatedBy?: string;
   /** Instrument + nameplate photos, appended, never removed (Phase 68A). */
   photos?: InstrumentPhotos;
+  /**
+   * App fix 13 (owner, 2026-12-16): the serial keys this instrument had before an Admin changed its
+   * Serial No.; job rows under them stay in its history.
+   */
+  previousSerialKeys?: string[];
+  /** App fix 13: each Serial No. change, oldest first (who, old value, new value). */
+  serialChanges?: SerialChange[];
+}
+
+/** App fix 13: one change of a saved instrument's Serial No. by an Admin. */
+export interface SerialChange {
+  oldSerial: string;
+  newSerial: string;
+  oldSerialKey: string;
+  newSerialKey: string;
+  byUid: string;
+  byName: string;
+  /** ISO time (serverTimestamp() is not allowed inside arrays). */
+  at: string;
 }
 
 /** The fields in display order, with their labels (* = required). */
@@ -157,6 +176,20 @@ export function buildInstrumentList(
     if (customerCode === '' || instrument.customerCode !== customerCode) continue;
     const key = instrument.serialKey || serialKeyOf(instrument.serialNumber);
     if (key && !storedBySerial.has(key)) storedBySerial.set(key, instrument);
+  }
+
+  // App fix 13: job rows under a serial an Admin changed belong to the instrument's new serial.
+  for (const [key, instrument] of storedBySerial) {
+    for (const previous of instrument.previousSerialKeys ?? []) {
+      if (previous === key || storedBySerial.has(previous)) continue;
+      const moved = rowsBySerial.get(previous);
+      if (!moved) continue;
+      rowsBySerial.delete(previous);
+      const list = [...(rowsBySerial.get(key) ?? []), ...moved].sort((a, b) =>
+        b.calibrationDate.localeCompare(a.calibrationDate)
+      );
+      rowsBySerial.set(key, list);
+    }
   }
 
   const keys = new Set([...rowsBySerial.keys(), ...storedBySerial.keys()]);

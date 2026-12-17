@@ -142,7 +142,7 @@ export const RetirementPage: React.FC = () => {
           <h2 className="text-xl font-semibold text-gray-800 mb-2">Equipment Retired</h2>
           <p className="text-sm text-gray-500 mb-6">{id} has been removed from active service.</p>
           <p className="text-sm bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-800 mb-6">
-            Print a "NOT FOR CALIBRATED WORK" label from the Overview tab and attach it to the instrument.
+            Attach a &ldquo;NOT FOR CALIBRATED WORK&rdquo; label to the instrument (the app does not print one).
           </p>
           <div className="flex gap-3 justify-center">
             <button onClick={() => navigate('/equipment')} className="px-4 py-2 border border-gray-300 text-sm rounded-lg hover:bg-gray-50">
@@ -205,7 +205,7 @@ export const RetirementPage: React.FC = () => {
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              LAB-FM-QP-05-008 Retirement Request Form (.xlsx)
+              Retirement Request Form (.xlsx)
             </label>
             <label className="flex items-center gap-2 border border-dashed border-gray-300 rounded-lg px-4 py-3 cursor-pointer hover:bg-gray-50 text-sm text-gray-500">
               <input

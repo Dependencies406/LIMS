@@ -522,7 +522,7 @@ describe('80J2 P3 - while the report is made', () => {
     expect(screen.getByRole('status').textContent).toBe('Building the report...');
     await waitFor(() => expect(DL.downloadVerificationReport).toHaveBeenCalledTimes(1));
     for (const b of screen.getAllByRole('button')) {
-      if (b.textContent === '← Recorder Templates') expect((b as HTMLButtonElement).disabled).toBe(false);
+      if (b.textContent === '← Template Verification') expect((b as HTMLButtonElement).disabled).toBe(false);
       else expect([b.textContent, (b as HTMLButtonElement).disabled]).toEqual([b.textContent, true]);
     }
 

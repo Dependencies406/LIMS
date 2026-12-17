@@ -133,7 +133,10 @@ export function useTemplatePdfWorkflow({ mode, job, selectedEquipmentIndex, docu
 
   const printPreview = useCallback(() => {
     if (!previewUrl) return;
-    const win = window.open('', '_blank', 'noopener,noreferrer');
+    // App fix 4 (2026-12-16): with 'noopener' window.open returns null (the tab still opens
+    // blank), so Print always said "Popup blocked". Open normally, then cut the link back.
+    const win = window.open('', '_blank');
+    if (win) win.opener = null;
     if (!win) {
       setInfoMessage('Popup blocked. You can still Download PDF.');
       return;

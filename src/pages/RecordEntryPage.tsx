@@ -16,18 +16,23 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { usePermission } from '../hooks/usePermission';
 import { jobService } from '../services/jobService';
 import {
   calibrationRecordService,
   RecordNotCommittableError,
+  ContextChoiceRequiredError,
   trimDraftRows,
   reviewBlockedReason,
   approveBlockedReason,
   unresolvedTextReason,
+  buildContextSnapshot,
+  resolveStaffName,
 } from '../services/calibrationRecordService';
+import { getCompanyInfo } from '../services/companyInfoService';
+import { draftFingerprint } from '../services/excelRecorder/draftFingerprint';
 import { findUnresolvedMarkers, unresolvedMarker } from '../services/reportBlockText';
 import { recorderTemplateService } from '../services/recorderTemplateService';
 import { isEnvironmentComplete, keepRequiredRounds, requiredRoundIndexes } from '../services/recordEnvironment';
@@ -48,6 +53,9 @@ import { RecordInputsBlock } from '../modules/recorder/components/RecordInputsBl
 import { RecordSignOffModal } from '../modules/recorder/components/RecordSignOffModal';
 import { CreateRevisionDialog } from '../modules/recorder/components/CreateRevisionDialog';
 import { VoidRecordModal } from '../modules/recorder/components/VoidRecordModal';
+import { ExcelImportModal } from '../modules/recorder/components/ExcelImportModal';
+import { ExcelImportList } from '../modules/recorder/components/ExcelImportList';
+import { clearLocalDraftBackup } from '../services/draftRecovery';
 import { TemplateBasedRecordPdfGenerator } from '../components/TemplateBasedRecordPdfGenerator';
 import {
   checkEquipmentWarnings,
@@ -56,6 +64,7 @@ import {
   findMissingRecordStandardConstants,
   loadStandardOptions,
   optionsToStandardsById,
+  withoutRetiredOptions,
   type StandardOption,
 } from '../services/referenceStandardOptions';
 import { loadEquipmentConstants } from '../services/standardResolutionService';
@@ -92,7 +101,9 @@ import {
   type DirectionPatch,
 } from '../modules/recorder/components/DirectionPanel';
 import type { StandardWarning } from '../services/referenceStandardVariables';
-import type { CalibrationRecord, ConversionRule, DigitalSignature, Equipment, EquipmentRecord, ForceUnit, RecordDirectionData, RecorderTemplate, RoundEnvironment } from '../types';
+import type { ContextChoices, ContextDifference } from '../services/commitContextDiff';
+import { CommitContextChoiceModal } from '../components/CommitContextChoiceModal';
+import type { CalibrationRecord, ConversionRule, DigitalSignature, Equipment, EquipmentRecord, ExcelExportInfo, ExcelImportInfo, ForceUnit, RecordDirectionData, RecorderTemplate, RoundEnvironment } from '../types';
 
 /** Does this template have a `standard` column at all? Most don't — skip the Firestore reads when it doesn't. */
 function templateUsesStandards(template: RecorderTemplate): boolean {
@@ -196,6 +207,10 @@ interface LoadedState {
 export default function RecordEntryPage() {
   const { jobId, itemId } = useParams<{ jobId: string; itemId: string }>();
   const { currentUser, isAdmin } = useAuth();
+  // App fixes 2 and 7 (2026-12-16): ?record=<id> opens that one record of the item
+  // (a Superseded or Voided one too) to view and print. It never creates a Draft.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pinnedRecordId = searchParams.get('record');
 
   const canCommit = usePermission('records.commit').hasPermission;
   const canReview = usePermission('records.review').hasPermission;
@@ -206,6 +221,21 @@ export default function RecordEntryPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string[] | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // App fix 8: the Draft / Job differences awaiting a choice at Commit.
+  const [contextDifferences, setContextDifferences] = useState<ContextDifference[] | null>(null);
+  // Phase 95B: true while Export Excel saves, builds and hands out the file.
+  const [isExporting, setIsExporting] = useState(false);
+  // Phase 95D2: the Import Excel overlay. `importHold` keeps autosave off from
+  // opening it until the reload after a save has put the imported Draft on
+  // screen (Cancel releases it at once); `importReloadKey` remounts the grid,
+  // the direction panels and the environment box with the reloaded content;
+  // `importReload` hands the reloaded record to the effect that runs after
+  // that remount.
+  const [showImport, setShowImport] = useState(false);
+  const [importHold, setImportHold] = useState(false);
+  const [importReloadKey, setImportReloadKey] = useState(0);
+  const [importReload, setImportReload] = useState<{ record: CalibrationRecord; fileName: string } | null>(null);
+  const [importNotice, setImportNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [showReview, setShowReview] = useState(false);
   const [showApprove, setShowApprove] = useState(false);
   const [showRevise, setShowRevise] = useState(false);
@@ -274,16 +304,26 @@ export default function RecordEntryPage() {
     Record<string, { equipmentId: string; constants: EquipmentConstantValues }>
   >({});
 
-  const loadRecord = useCallback(async () => {
-    if (!jobId || !itemId || !currentUser) return;
+  // Phase 95D2: returns the record it put on screen, or null when it did not
+  // load (a failure is caught here and shown as `loadError`; it never throws).
+  const loadRecord = useCallback(async (): Promise<CalibrationRecord | null> => {
+    if (!jobId || !itemId || !currentUser) return null;
     try {
       const job = await jobService.getJobById(jobId);
       const item = job.equipment.find((e) => e.id === itemId);
       if (!item) throw new Error('This item could not be found on the job.');
 
-      const resolution = await calibrationRecordService.resolveRecordForItem(jobId, itemId);
       let record: CalibrationRecord;
-      if (resolution.action === 'create') {
+      const resolution = pinnedRecordId
+        ? null
+        : await calibrationRecordService.resolveRecordForItem(jobId, itemId);
+      if (pinnedRecordId) {
+        const pinned = await calibrationRecordService.getRecordById(pinnedRecordId);
+        if (!pinned || pinned.jobId !== jobId || pinned.itemId !== itemId) {
+          throw new Error('This record was not found for this item.');
+        }
+        record = pinned;
+      } else if (!resolution || resolution.action === 'create') {
         const newId = await calibrationRecordService.createDraftRecord(jobId, itemId, currentUser.uid);
         const created = await calibrationRecordService.getRecordById(newId);
         if (!created) throw new Error('Draft was created but could not be reloaded.');
@@ -351,7 +391,10 @@ export default function RecordEntryPage() {
       // template actually has a `standard` column (most don't).
       if (record.status === 'draft' && templateUsesStandards(version.snapshot)) {
         // Phase 61A: only the pinned version's standard categories (none = all).
-        setStandardOptions(filterStandardOptionsByCategory(await loadStandardOptions(), version.snapshot.standardCategories));
+        // App fix 26: a Retired standard is not offered (one a row already holds stays, marked; commit refuses it).
+        const held = JSON.stringify([record.rows ?? [], record.directions ?? {}]);
+        const options = filterStandardOptionsByCategory(await loadStandardOptions(), version.snapshot.standardCategories);
+        setStandardOptions(withoutRetiredOptions(options, new Set(options.filter((o) => held.includes(`"${o.key}"`)).map((o) => o.key))));
       } else {
         setStandardOptions([]);
       }
@@ -395,10 +438,12 @@ export default function RecordEntryPage() {
 
       setConversionRules(await unitConversionRuleService.getAll());
       setConversionRulesLoaded(true);
+      return record;
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Failed to load this record.');
+      return null;
     }
-  }, [jobId, itemId, currentUser]);
+  }, [jobId, itemId, currentUser, pinnedRecordId]);
 
   useEffect(() => {
     void loadRecord();
@@ -685,8 +730,38 @@ export default function RecordEntryPage() {
     // Phase 49F2: only for a template with directions — left out otherwise,
     // so autosave saves and backs up exactly what it did before.
     directions: hasDirections ? directions : undefined,
-    enabled: Boolean(state) && !isReadOnly,
+    // Phase 95D2: off while an import holds it. Turning it off drops a pending
+    // save (the hook's cleanup clears its timer) and runs none, local or server.
+    enabled: Boolean(state) && !isReadOnly && !importHold,
   });
+
+  /**
+   * Phase 95D2: the last step after a saved import, run after the render that
+   * remounted the grid, the direction panels and the environment box with the
+   * reloaded record (`importReloadKey`). Puts the reloaded rows, environment
+   * and directions into every copy the page keeps (state, live-recalc rows,
+   * directions ref) — as Restore does — then releases the autosave hold, so
+   * the first autosave after an import can only send the imported content.
+   */
+  useEffect(() => {
+    if (!importReload) return;
+    const { record: reloaded, fileName } = importReload;
+    const reloadedDirections = reloaded.directions ?? {};
+    setRows(reloaded.rows);
+    setEnvironment(reloaded.environment);
+    liveRecalc.handleRowsChange(reloaded.rows);
+    liveRecalc.handleEnvironmentChange(reloaded.environment);
+    directionsRef.current = reloadedDirections;
+    setDirections(reloadedDirections);
+    setImportReload(null);
+    setShowImport(false);
+    setImportHold(false);
+    setImportNotice({
+      kind: 'ok',
+      text: `Imported ${fileName}: the Draft now holds the Excel values. Check the results, then commit as usual.`,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [importReload]);
   // A separate, immediate save the technician can trigger by hand — same
   // updateDraftRecord call autosave itself uses (no second write path), just
   // not waiting for the debounce. Tracked separately from `autosave`'s own
@@ -964,6 +1039,12 @@ export default function RecordEntryPage() {
   if (loadError) {
     return (
       <div className="p-6">
+        {/* Phase 95D2: an import was saved but the reload after it failed. */}
+        {importNotice?.kind === 'error' && (
+          <div className="mb-3 p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800 font-medium" data-testid="excel-import-notice">
+            {importNotice.text}
+          </div>
+        )}
         <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800">{loadError}</div>
         <Link to={jobId ? `/jobs/${jobId}` : '/jobs'} className="inline-block mt-4 text-primary-600 hover:underline">
           Back to job
@@ -1095,13 +1176,14 @@ export default function RecordEntryPage() {
     ...(record.recordStandardIds !== undefined ? { recordStandardIds: record.recordStandardIds } : {}),
   });
 
-  const handleCommit = async () => {
+  const handleCommit = async (contextChoices?: ContextChoices) => {
     if (!currentUser) return;
     setActionError(null);
     setIsSubmitting(true);
     try {
       await calibrationRecordService.updateDraftRecord(record.id, onScreenDraftFields());
-      await calibrationRecordService.commitRecord(record.id, currentUser.uid);
+      await calibrationRecordService.commitRecord(record.id, currentUser.uid, contextChoices);
+      setContextDifferences(null);
       const refreshed = await calibrationRecordService.getRecordById(record.id);
       if (refreshed) {
         setState({ ...state, record: refreshed });
@@ -1110,14 +1192,130 @@ export default function RecordEntryPage() {
       }
       setActionError(null);
     } catch (error) {
-      if (error instanceof RecordNotCommittableError) {
+      if (error instanceof ContextChoiceRequiredError) {
+        // App fix 8: the user chooses Draft or Job for each changed field, then Commit runs again.
+        setContextDifferences(error.differences);
+      } else if (error instanceof RecordNotCommittableError) {
+        setContextDifferences(null);
         setActionError(error.issues);
       } else {
+        setContextDifferences(null);
         setActionError([error instanceof Error ? error.message : 'Failed to commit record.']);
       }
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  /**
+   * Phase 95B (B2, X1-X3): Export Excel. Saves the Draft first (the same save
+   * Commit does), builds the file from what was SAVED, writes the export
+   * record on the Draft, and only then hands the file out — so a file is
+   * never given out without its export record. Any failure stops the rest.
+   */
+  const handleExportExcel = async () => {
+    if (!currentUser) return;
+    setActionError(null);
+    setIsExporting(true);
+    try {
+      await calibrationRecordService.updateDraftRecord(record.id, onScreenDraftFields());
+      const saved = await calibrationRecordService.getRecordById(record.id);
+      if (!saved) throw new Error('The saved Draft could not be read back. Nothing was exported.');
+      if (saved.status !== 'draft') {
+        throw new Error(`This record is now "${saved.status}", not a Draft. Only a Draft can be exported.`);
+      }
+      const job = await jobService.getJobById(record.jobId);
+      const jobItem = job.equipment.find((e) => e.id === record.itemId);
+      if (!jobItem) throw new Error('This item could not be found on the job. Nothing was exported.');
+      const snapshot = buildContextSnapshot(job, jobItem);
+      const context = { job: snapshot.job, item: snapshot.item };
+      const assignedStaffName = await resolveStaffName(job.assignedStaff || '');
+      const company = await getCompanyInfo();
+      const now = new Date();
+      const info: ExcelExportInfo = {
+        exportId: crypto.randomUUID(),
+        exportedAt: now.toISOString(),
+        exportedBy: currentUser.uid,
+        exportedByName: currentUser.displayName || currentUser.email || '',
+        templateVersion: saved.templateVersion,
+        draftFingerprint: await draftFingerprint(template, saved),
+        formatVersion: 1,
+      };
+      // Loaded on click, so exceljs is not part of the record page's own load.
+      const { buildExcelRecorderWorkbook, excelRecorderFileName } = await import(
+        '../services/excelRecorder/excelRecorderWorkbook'
+      );
+      const workbook = buildExcelRecorderWorkbook({
+        template,
+        record: saved,
+        context,
+        assignedStaffName,
+        company,
+        standardOptions,
+        temperatureInstruments,
+        recordStandardEquipment,
+        info,
+      });
+      const buffer = await workbook.xlsx.writeBuffer();
+      await calibrationRecordService.recordExcelExport(record.id, info);
+      setState((prev) => (prev ? { ...prev, record: { ...prev.record, excelExport: info } } : prev));
+
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = excelRecorderFileName(
+        context.job.jobId || record.jobId,
+        context.item.serialNumber || context.item.name,
+        now,
+      );
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setActionError([error instanceof Error ? error.message : 'Failed to export the Excel file.']);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  /**
+   * Phase 95D2: Import Excel. Opening it holds autosave (a pending save is
+   * dropped) — the Draft is NOT saved first, which would make the check refuse
+   * DRAFT_CHANGED. Cancel releases the hold, so what is on screen is saved as
+   * before.
+   */
+  const handleOpenImport = () => {
+    setImportNotice(null);
+    setImportHold(true);
+    setShowImport(true);
+  };
+
+  const handleCancelImport = () => {
+    setShowImport(false);
+    setImportHold(false);
+  };
+
+  /**
+   * Phase 95D2: the import is saved. In this order: drop the local backup
+   * (the pre-import rows), reload the record and Job, then remount the grid,
+   * the direction panels and the environment box with what was reloaded; the
+   * effect after that remount fills the live-recalc rows and releases the
+   * hold. If the reload fails the hold stays: autosave never runs on the old
+   * screen.
+   */
+  const handleExcelImported = async (info: ExcelImportInfo) => {
+    if (typeof window !== 'undefined' && window.localStorage) clearLocalDraftBackup(window.localStorage, record.id);
+    const reloaded = await loadRecord();
+    if (!reloaded) {
+      setShowImport(false);
+      setImportNotice({
+        kind: 'error',
+        text: 'The import was saved, but this page could not reload it. Reload the page (F5) before doing anything else.',
+      });
+      return;
+    }
+    setImportReloadKey((n) => n + 1);
+    setImportReload({ record: reloaded, fileName: info.fileName });
   };
 
   const handleReview = async (signature: DigitalSignature) => {
@@ -1158,7 +1356,11 @@ export default function RecordEntryPage() {
       setShowRevise(false);
       // Re-resolve for this item: resolveRecordForItem now finds the new
       // Draft revision that just superseded the record we had open.
-      await loadRecord();
+      if (pinnedRecordId) {
+        setSearchParams({}, { replace: true }); // the effect reloads the item's current record
+      } else {
+        await loadRecord();
+      }
     } catch (error) {
       setActionError([error instanceof Error ? error.message : 'Failed to create revision.']);
     } finally {
@@ -1208,6 +1410,26 @@ export default function RecordEntryPage() {
             {item.serialNumber ? `S/N ${item.serialNumber}` : null}
             {record.recordNumber ? ` · Record #${record.recordNumber}` : ''}
           </p>
+          {/* App fix 2 (2026-12-16): move between a record and the one it replaced. */}
+          {(record.supersedes || record.supersededBy || pinnedRecordId) && (
+            <p className="text-sm text-gray-500 flex flex-wrap gap-x-3" data-testid="record-lineage-links">
+              {record.supersedes && (
+                <Link to={`?record=${encodeURIComponent(record.supersedes)}`} className="text-primary-600 hover:underline">
+                  Open the record this one replaced
+                </Link>
+              )}
+              {record.supersededBy && (
+                <Link to={`?record=${encodeURIComponent(record.supersededBy)}`} className="text-primary-600 hover:underline">
+                  Open the record that replaced this one
+                </Link>
+              )}
+              {pinnedRecordId && (
+                <Link to={`/jobs/${jobId}/items/${itemId}/record`} className="text-primary-600 hover:underline">
+                  Back to the item's current record
+                </Link>
+              )}
+            </p>
+          )}
         </div>
         <span className={`text-sm font-medium px-3 py-1 rounded-full border ${STATUS_BADGE_CLASS[record.status]}`}>
           {STATUS_LABEL[record.status]}
@@ -1216,6 +1438,27 @@ export default function RecordEntryPage() {
 
       {recoverable && (
         <DraftRecoveryBanner savedAt={recoverable.savedAt} onRestore={handleRestoreBackup} onDiscard={() => setRecoverable(null)} />
+      )}
+
+      {/* Phase 95D2: the result of an Excel import (saved and reloaded, or saved but not reloaded). */}
+      {importNotice && (
+        <div
+          className={`p-3 rounded-lg flex items-center justify-between gap-3 text-sm border ${
+            importNotice.kind === 'ok' ? 'bg-green-50 border-green-200 text-green-800' : 'bg-red-50 border-red-200 text-red-800 font-medium'
+          }`}
+          data-testid="excel-import-notice"
+        >
+          <p>{importNotice.text}</p>
+          {importNotice.kind === 'ok' && (
+            <button
+              type="button"
+              onClick={() => setImportNotice(null)}
+              className="px-2 py-1 text-xs font-medium text-gray-600 hover:text-gray-800 shrink-0"
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
       )}
 
       {/*
@@ -1317,14 +1560,17 @@ export default function RecordEntryPage() {
                 className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
               >
                 <option value="">— select —</option>
-                {temperatureInstruments.map((eq) => (
+                {/* App fix 26: a Retired instrument is not offered. */}
+                {temperatureInstruments.filter((eq) => eq.status !== 'retired').map((eq) => (
                   <option key={eq.id} value={eq.id}>{`${eq.id} — ${eq.name}`}</option>
                 ))}
                 {/* A saved pick that is no longer a TMP item still shows, so the screen never claims "none". */}
                 {record.environmentInstrumentId &&
-                  !temperatureInstruments.some((eq) => eq.id === record.environmentInstrumentId) && (
+                  !temperatureInstruments.some((eq) => eq.id === record.environmentInstrumentId && eq.status !== 'retired') && (
                     <option value={record.environmentInstrumentId}>
-                      {`${record.environmentInstrumentId} — not in the temperature instrument list`}
+                      {temperatureInstruments.some((eq) => eq.id === record.environmentInstrumentId)
+                        ? `${record.environmentInstrumentId} — Retired, cannot be used`
+                        : `${record.environmentInstrumentId} — not in the temperature instrument list`}
                     </option>
                   )}
               </select>
@@ -1358,7 +1604,9 @@ export default function RecordEntryPage() {
         const selectId = `record-standard-select-${entry.id}`;
         const pickedId = record.recordStandardIds?.[entry.id] ?? '';
         const allowed = new Set(entry.categories);
-        const choices = recordStandardEquipment.filter((eq) => allowed.has(eq.category));
+        // App fix 26: a Retired standard is not offered.
+        const choices = recordStandardEquipment.filter((eq) => allowed.has(eq.category) && eq.status !== 'retired');
+        const pickedRetired = recordStandardEquipment.some((eq) => eq.id === pickedId && eq.status === 'retired');
         const frozen = record.recordStandardSnapshots?.[entry.id];
         return (
           <div key={entry.id} className="flex items-start gap-4" data-testid={`record-standard-${entry.id}`}>
@@ -1389,7 +1637,9 @@ export default function RecordEntryPage() {
                   ))}
                   {/* A saved pick that is no longer in these categories still shows, so the screen never claims "none". */}
                   {pickedId && !choices.some((eq) => eq.id === pickedId) && (
-                    <option value={pickedId}>{`${pickedId} — not in the ${entry.label} list`}</option>
+                    <option value={pickedId}>
+                      {pickedRetired ? `${pickedId} — Retired, cannot be used` : `${pickedId} — not in the ${entry.label} list`}
+                    </option>
                   )}
                 </select>
                 {recordStandardEquipmentError && (
@@ -1429,7 +1679,8 @@ export default function RecordEntryPage() {
       })}
 
       <EnvironmentBlock
-        key={`env-${requiredRoundsKey}`}
+        // Phase 95D2: importReloadKey re-seeds its drafts from the imported environment.
+        key={`env-${requiredRoundsKey}-${importReloadKey}`}
         roundCount={template.roundCount}
         requiredRounds={requiredRounds}
         roundSettings={template.environmentRounds}
@@ -1536,7 +1787,9 @@ export default function RecordEntryPage() {
           )}
           {shownDirections.map((direction) => (
             <DirectionPanel
-              key={direction.id}
+              // Phase 95D2: importReloadKey remounts the whole panel (its grid and
+              // its live-recalc rows) with the imported direction rows.
+              key={`${direction.id}_${importReloadKey}`}
               ref={(panel) => {
                 if (panel) directionPanelRefs.current.set(direction.id, panel);
                 else directionPanelRefs.current.delete(direction.id);
@@ -1621,7 +1874,8 @@ export default function RecordEntryPage() {
             // rebuild the whole TREB instance, which was wiping whatever the
             // technician had just typed). Re-adding columnUnits here would
             // silently revert to remounting on every unit change again.
-            key={`${record.id}_${template.version}_${record.status}_${standardOptions.length}_${conversionRules.length}`}
+            // Phase 95D2: importReloadKey remounts it with the rows an Excel import saved.
+            key={`${record.id}_${template.version}_${record.status}_${standardOptions.length}_${conversionRules.length}_${importReloadKey}`}
             ref={gridRef}
             template={template}
             rows={record.rows}
@@ -1790,17 +2044,62 @@ export default function RecordEntryPage() {
         </div>
       )}
 
+      {/* Phase 95D2 Task 3 (D5, X4): every Excel import, oldest first, at every status; nothing when none. */}
+      <ExcelImportList imports={record.excelImports} />
+
       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
         {record.status === 'draft' && (
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={autosave.isSaving || manualSave.saving}
+              disabled={autosave.isSaving || manualSave.saving || importHold}
               onClick={handleSaveDraft}
               title="Saves your current progress. This does not commit the record or change its status."
               className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {autosave.isSaving || manualSave.saving ? 'Saving…' : 'Save Draft'}
+            </button>
+            {/* Phase 95B (X1, X19): Draft only; no permission of its own — whoever sees Save Draft sees it. */}
+            <div className="flex flex-col items-start gap-0.5">
+              <button
+                type="button"
+                disabled={autosave.isSaving || manualSave.saving || isExporting || isSubmitting || importHold}
+                onClick={() => void handleExportExcel()}
+                title="Saves the Draft, then downloads it as a protected Excel file for recording when LIMS cannot be reached."
+                className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isExporting ? 'Exporting…' : 'Export Excel'}
+              </button>
+              {record.excelExport && (
+                <span className="text-xs text-gray-400" data-testid="last-excel-export">
+                  Last Excel export:{' '}
+                  {new Date(record.excelExport.exportedAt).toLocaleString('en-GB', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}{' '}
+                  by {record.excelExport.exportedByName}
+                </span>
+              )}
+            </div>
+            {/*
+              Phase 95D2: Draft only, beside Export Excel, same visibility as Save
+              Draft (X19). Only a file exported from this record can be imported.
+            */}
+            <button
+              type="button"
+              disabled={autosave.isSaving || manualSave.saving || isExporting || isSubmitting || importHold || !record.excelExport}
+              onClick={handleOpenImport}
+              title={
+                !record.excelExport
+                  ? 'Export first: only a file exported from this record can be imported.'
+                  : 'Reads a filled Excel file exported from this record and replaces the whole Draft with its values.'
+              }
+              className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed self-start"
+            >
+              Import Excel
             </button>
             {/*
               Phase 23 Task 4: whichever save — automatic or explicit —
@@ -1820,7 +2119,7 @@ export default function RecordEntryPage() {
         {record.status === 'draft' && (
           <button
             type="button"
-            disabled={!canCommit || noDirectionTicked || !environmentReady || isSubmitting}
+            disabled={!canCommit || noDirectionTicked || !environmentReady || isSubmitting || importHold}
             title={
               !canCommit
                 ? "You don't have permission to commit records"
@@ -1830,11 +2129,19 @@ export default function RecordEntryPage() {
                     ? 'Environmental conditions are not complete yet'
                     : undefined
             }
-            onClick={handleCommit}
+            onClick={() => void handleCommit()}
             className="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Commit
           </button>
+        )}
+        {contextDifferences && contextDifferences.length > 0 && (
+          <CommitContextChoiceModal
+            differences={contextDifferences}
+            busy={isSubmitting}
+            onCancel={() => setContextDifferences(null)}
+            onConfirm={(choices) => void handleCommit(choices)}
+          />
         )}
         {record.status === 'committed' && (
           <div className="flex flex-col items-start gap-1">
@@ -1876,7 +2183,8 @@ export default function RecordEntryPage() {
             )}
           </div>
         )}
-        {isReadOnly && record.status !== 'superseded' && (
+        {/* App fix 6 (2026-12-16): not on a Voided record (firestore.rules refuse voided -> superseded). */}
+        {isReadOnly && record.status !== 'superseded' && record.status !== 'voided' && (
           <button
             type="button"
             disabled={!canRevise}
@@ -1965,6 +2273,15 @@ export default function RecordEntryPage() {
       )}
       {showVoid && (
         <VoidRecordModal record={record} isSubmitting={isSubmitting} onCancel={() => setShowVoid(false)} onConfirm={handleVoid} />
+      )}
+      {showImport && currentUser && record.status === 'draft' && (
+        <ExcelImportModal
+          recordId={record.id}
+          lists={{ template, standardOptions, temperatureInstruments, recordStandardEquipment }}
+          user={{ uid: currentUser.uid, name: currentUser.displayName || currentUser.email || '' }}
+          onCancel={handleCancelImport}
+          onImported={(info) => void handleExcelImported(info)}
+        />
       )}
     </div>
   );

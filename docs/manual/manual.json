@@ -1,0 +1,21 @@
+{
+  "title": "คู่มือการใช้งาน LIMS",
+  "subtitle": "ระบบบริหารงานห้องปฏิบัติการสอบเทียบ (Laboratory Information Management System)",
+  "docNo": "MANUAL-LIMS",
+  "version": "ฉบับร่างสมบูรณ์ (M10)",
+  "date": "15 ธันวาคม 2569",
+  "headerText": "คู่มือการใช้งาน LIMS",
+  "output": "LIMS_User_Manual.docx",
+  "chapters": [
+    "chapters/01_GETTING_STARTED.md",
+    "chapters/02_REQUESTS_JOBS.md",
+    "chapters/03_RECORDING.md",
+    "chapters/04_REVIEW_CERTIFICATE.md",
+    "chapters/05_CUSTOMERS.md",
+    "chapters/06_EQUIPMENT.md",
+    "chapters/07_STAFF.md",
+    "chapters/08_TEMPLATES.md",
+    "chapters/09_ADMINISTRATION.md",
+    "chapters/10_QUICKSTART_FAQ.md"
+  ]
+}

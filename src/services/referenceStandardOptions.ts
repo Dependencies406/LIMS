@@ -155,6 +155,22 @@ export function filterStandardOptionsByCategory(
 }
 
 /**
+ * App fix 26 (owner, 2026-12-16): a Retired reference standard can no longer be picked in a record
+ * (changes Phase 45B "warn, never block" for Retired only; overdue standards still only warn). Its
+ * options are dropped, except one a row already holds (`keepKeys`), which stays so the row still
+ * shows it, labelled as not usable; commit refuses it.
+ */
+export const RETIRED_OPTION_SUFFIX = ' — Retired, cannot be used';
+
+export function withoutRetiredOptions(options: StandardOption[], keepKeys: ReadonlySet<string>): StandardOption[] {
+  return options
+    .filter((option) => option.equipment.status !== 'retired' || keepKeys.has(option.key))
+    .map((option) =>
+      option.equipment.status === 'retired' ? { ...option, label: `${option.label}${RETIRED_OPTION_SUFFIX}` } : option,
+    );
+}
+
+/**
  * The `StandardsById` map the evaluator needs, built from loaded options.
  *
  * Used while DRAFTING, against live equations. A committed record replays from
@@ -176,7 +192,8 @@ export function optionsToStandardsById(
  * time, not buried on a settings page.
  *
  * First comes a status warning when the equipment is Retired, Out of Service,
- * Halted, Pending Approval or In Calibration (Phase 45B: warn, never block).
+ * Halted, Pending Approval or In Calibration (Phase 45B: warn, never block;
+ * app fix 26: a Retired one is no longer offered, see withoutRetiredOptions).
  *
  * `forceValues` are the row's own currently-computed force readings — every
  * value from that row's formula column(s) that actually consume `STD_*`

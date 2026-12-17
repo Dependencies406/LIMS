@@ -4,8 +4,9 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import type { PdfElement, TextElement, LineElement, RectangleElement, ImageElement, CheckboxElement, ChartElement, RecordChartSeries, EquipmentTableElement, EquipmentTableColumnDef, DocumentsTableElement, DocumentsTableColumnDef, TrebTableElement, TrainingTableElement, TrainingTableColumnDef, RecordTableElement, RecordTableOverflowMode, RecordTableColumnWidthMode, RecordTableColumnNumberFormat, StandardsTableElement, PdfPage } from '../types';
-import { EQUIPMENT_TABLE_DEFAULT_COLUMNS, DOCUMENTS_TABLE_DEFAULT_COLUMNS, TRAINING_TABLE_DEFAULT_COLUMNS } from '../types';
+import type { PdfElement, TextElement, LineElement, RectangleElement, ImageElement, CheckboxElement, ChartElement, RecordChartSeries, EquipmentTableElement, EquipmentTableColumnDef, DocumentsTableElement, DocumentsTableColumnDef, TrebTableElement, TrainingTableElement, TrainingTableColumnDef, LabEquipmentTableElement, LabEquipmentTableColumnDef, LabEquipmentTableSource, RecordTableElement, RecordTableOverflowMode, RecordTableColumnWidthMode, RecordTableColumnNumberFormat, StandardsTableElement, PdfPage } from '../types';
+import { EQUIPMENT_TABLE_DEFAULT_COLUMNS, DOCUMENTS_TABLE_DEFAULT_COLUMNS, TRAINING_TABLE_DEFAULT_COLUMNS, LAB_EQUIPMENT_TABLE_DEFAULT_COLUMNS } from '../types';
+import { scopeLabel, type TemplateModuleScope } from '../templateModules';
 import { DataSourceBrowser } from './DataSourceBrowser';
 import { getDataSourceDiscovery } from '../../../services/dataSourceDiscoveryService';
 import { getAvailableTemplates } from '../../../services/spreadsheetTemplateService';
@@ -57,6 +58,24 @@ const DATE_FORMAT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'DD MMMM YYYY', label: 'DD MMMM YYYY (e.g., 25 December 2024)' },
   { value: 'MMMM DD, YYYY', label: 'MMMM DD, YYYY (e.g., December 25, 2024)' },
 ];
+
+// Phase 99B: a lab-equipment-table's name, the "Used for" module its source prints in,
+// and where its rows come from.
+const LAB_EQUIPMENT_TABLE_NAMES: Record<LabEquipmentTableSource, string> = {
+  register: 'Equipment Register Table',
+  calibrationHistory: 'Calibration History Table',
+  usageLogs: 'Usage Log Table',
+};
+const LAB_EQUIPMENT_SOURCE_SCOPE: Record<LabEquipmentTableSource, TemplateModuleScope> = {
+  register: 'equipmentRegister',
+  calibrationHistory: 'equipmentControlRecord',
+  usageLogs: 'equipmentUsageLog',
+};
+const LAB_EQUIPMENT_SOURCE_ROWS: Record<LabEquipmentTableSource, string> = {
+  register: 'Rows: every piece of lab equipment.',
+  calibrationHistory: "Rows: the chosen equipment's calibration events.",
+  usageLogs: "Rows: the chosen equipment's usage logs.",
+};
 
 // Stable wrapper to keep input focus during rapid re-renders.
 // Defining this at module scope avoids React remounting children due to changing component identity.
@@ -3398,6 +3417,219 @@ export const ElementPropertiesPanel: React.FC<ElementPropertiesPanelProps> = ({
 
         {/* Block 4: Overflow & Pagination */}
         {renderPaginationControls(tableEl)}
+      </div>
+    );
+  }
+
+  if (element.type === 'lab-equipment-table') {
+    // Phase 99B: modelled on the training-table panel above. The source is fixed (a table
+    // of another source is added from the Add panel); the defaults shown are the ones
+    // renderLabEquipmentTable really uses when a value is not set.
+    const labEl = element as LabEquipmentTableElement;
+    const source: LabEquipmentTableSource = labEl.source ?? 'register';
+    const sourceDefaults = LAB_EQUIPMENT_TABLE_DEFAULT_COLUMNS[source] ?? LAB_EQUIPMENT_TABLE_DEFAULT_COLUMNS.register;
+    const columns: LabEquipmentTableColumnDef[] = (labEl.columns && labEl.columns.length > 0)
+      ? [...labEl.columns].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      : sourceDefaults.map((def, idx) => ({
+          id: def.id,
+          label: def.label,
+          visible: def.visible,
+          width: def.defaultWidth,
+          align: def.align,
+          order: idx,
+        }));
+    const updateColumns = (next: LabEquipmentTableColumnDef[]) => {
+      const withOrder = next.map((c, i) => ({ ...c, order: i }));
+      onUpdate({ columns: withOrder } as Partial<PdfElement>);
+    };
+    const moveColumn = (index: number, dir: 'up' | 'down') => {
+      const newCols = [...columns];
+      const swap = dir === 'up' ? index - 1 : index + 1;
+      if (swap < 0 || swap >= newCols.length) return;
+      [newCols[index], newCols[swap]] = [newCols[swap], newCols[index]];
+      updateColumns(newCols);
+    };
+    const setColumn = (index: number, patch: Partial<LabEquipmentTableColumnDef>) => {
+      const newCols = columns.map((c, i) => (i === index ? { ...c, ...patch } : c));
+      updateColumns(newCols);
+    };
+    const setHeaderStyle = (patch: Partial<NonNullable<LabEquipmentTableElement['headerStyle']>>) =>
+      handleUpdate({ headerStyle: { ...labEl.headerStyle, ...patch } } as Partial<PdfElement>);
+    return (
+      <div className="p-6 space-y-4" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Roboto", sans-serif' }}>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="font-semibold text-sm text-gray-900">{LAB_EQUIPMENT_TABLE_NAMES[source]}</h3>
+          {renderDeleteButton()}
+        </div>
+        <p className="text-xs text-gray-600">
+          Used for: <strong>{scopeLabel(LAB_EQUIPMENT_SOURCE_SCOPE[source])}</strong>. {LAB_EQUIPMENT_SOURCE_ROWS[source]}{' '}
+          The source cannot be changed here: add another table from the Add panel (Lab Equipment).
+          Enable <strong>Dynamic</strong> pagination below so rows continue onto additional pages when the table overflows.
+        </p>
+
+        {/* Block 1: Position & Size */}
+        <PropertySection title="Position & Size">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">X Position</label>
+              <input
+                type="number"
+                value={labEl.x ?? 0}
+                onChange={(e) => handleUpdate({ x: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Y Position</label>
+              <input
+                type="number"
+                value={labEl.y ?? 0}
+                onChange={(e) => handleUpdate({ y: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4 mt-3">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Width (pt)</label>
+              <input
+                type="number"
+                min={100}
+                value={labEl.width ?? 500}
+                onChange={(e) => handleUpdate({ width: parseFloat(e.target.value) || 500 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+              <p className="text-xs text-gray-500 mt-1">Columns are scaled to this width.</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Height (pt)</label>
+              <input
+                type="number"
+                min={40}
+                value={labEl.height ?? 200}
+                onChange={(e) => handleUpdate({ height: parseFloat(e.target.value) || 200 })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md"
+              />
+              <p className="text-xs text-gray-500 mt-1">Viewport — overflow splits onto next pages.</p>
+            </div>
+          </div>
+        </PropertySection>
+
+        {/* Block 2: Columns */}
+        <PropertySection title="Columns">
+          <label className="block text-sm font-medium text-gray-700 mb-2">Columns (check to show, use ↑↓ to reorder)</label>
+          <div className="space-y-2 max-h-64 overflow-y-auto border border-gray-200 rounded-md p-2">
+            {columns.map((col, index) => (
+              <div key={col.id} className="flex items-center gap-2 flex-wrap border-b border-gray-100 pb-2 last:border-0">
+                <input
+                  type="checkbox"
+                  aria-label={`Show ${col.label}`}
+                  checked={col.visible !== false}
+                  onChange={(e) => setColumn(index, { visible: e.target.checked })}
+                  className="w-4 h-4"
+                />
+                <span className="text-sm font-medium text-gray-700 min-w-[120px]">{col.label}</span>
+                <div className="flex flex-col gap-0.5">
+                  <button type="button" aria-label={`Move ${col.label} up`} onClick={() => moveColumn(index, 'up')} disabled={index === 0} className="w-6 h-5 flex items-center justify-center rounded border text-xs disabled:opacity-40">↑</button>
+                  <button type="button" aria-label={`Move ${col.label} down`} onClick={() => moveColumn(index, 'down')} disabled={index === columns.length - 1} className="w-6 h-5 flex items-center justify-center rounded border text-xs disabled:opacity-40">↓</button>
+                </div>
+                <select
+                  aria-label={`${col.label} alignment`}
+                  value={col.align || 'left'}
+                  onChange={(e) => setColumn(index, { align: e.target.value as 'left' | 'center' | 'right' })}
+                  className="px-2 py-1 text-xs border border-gray-300 rounded"
+                >
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                </select>
+                <label className="flex items-center gap-1 text-xs">
+                  <span>Width:</span>
+                  <input
+                    type="number"
+                    aria-label={`${col.label} width`}
+                    min={20}
+                    value={col.width ?? 60}
+                    onChange={(e) => setColumn(index, { width: parseFloat(e.target.value) || 60 })}
+                    className="w-14 px-1 py-0.5 border border-gray-300 rounded text-xs"
+                  />
+                </label>
+              </div>
+            ))}
+          </div>
+        </PropertySection>
+
+        {/* Block 3: Style (the renderer's defaults when a value is not set) */}
+        <PropertySection title="Style">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Border Color</label>
+              <input type="color" aria-label="Border Color" value={labEl.borderColor || '#000000'} onChange={(e) => handleUpdate({ borderColor: e.target.value } as Partial<PdfElement>)} className="w-full h-9 border border-gray-300 rounded-md" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Border Width</label>
+              <input type="number" aria-label="Border Width" min={0} max={5} step={0.5} value={labEl.borderWidth ?? 0.5} onChange={(e) => handleUpdate({ borderWidth: parseFloat(e.target.value) || 0.5 } as Partial<PdfElement>)} className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4 mt-3">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Cell Font Size</label>
+              <input type="number" aria-label="Cell Font Size" min={6} max={14} value={labEl.fontSize ?? labEl.cellStyle?.fontSize ?? 9} onChange={(e) => handleUpdate({ fontSize: parseInt(e.target.value, 10) || 9 } as Partial<PdfElement>)} className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Header Font Size</label>
+              <input type="number" aria-label="Header Font Size" min={6} max={14} value={labEl.headerFontSize ?? labEl.headerStyle?.fontSize ?? 9} onChange={(e) => handleUpdate({ headerFontSize: parseInt(e.target.value, 10) || 9 } as Partial<PdfElement>)} className="w-full px-3 py-2 border border-gray-300 rounded-md" />
+            </div>
+          </div>
+          <div className="flex items-center gap-2 mt-3">
+            <input
+              type="checkbox"
+              aria-label="Header bold"
+              checked={labEl.headerStyle?.bold !== false}
+              onChange={(e) => setHeaderStyle({ bold: e.target.checked })}
+              className="w-4 h-4"
+            />
+            <label className="text-sm text-gray-700">Header bold</label>
+          </div>
+          <div className="mt-3">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Header Background</label>
+            <input type="color" aria-label="Header Background" value={labEl.headerStyle?.backgroundColor || '#e5e7eb'} onChange={(e) => setHeaderStyle({ backgroundColor: e.target.value })} className="w-full h-9 border border-gray-300 rounded-md" />
+          </div>
+          <div className="mt-3">
+            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor={`lab-header-align-${labEl.id}`}>Header alignment</label>
+            <select
+              id={`lab-header-align-${labEl.id}`}
+              value={labEl.headerStyle?.align ?? 'left'}
+              onChange={(e) => setHeaderStyle({ align: e.target.value as 'left' | 'center' | 'right' })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+            >
+              <option value="left">Left</option>
+              <option value="center">Center</option>
+              <option value="right">Right</option>
+            </select>
+          </div>
+          <div className="mt-3">
+            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor={`lab-date-format-${labEl.id}`}>Date format</label>
+            <select
+              id={`lab-date-format-${labEl.id}`}
+              value={labEl.dateFormat || 'DD/MM/YYYY'}
+              onChange={(e) => handleUpdate({ dateFormat: e.target.value } as Partial<PdfElement>)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+            >
+              {DATE_FORMAT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <p className="text-xs text-gray-500 mt-2">
+            When not set the table prints: header #e5e7eb with text #111827, body text #111827 on white with
+            #f9fafb stripes, border #000000 0.5 pt, 9 pt cells and heads. Pass / Valid / Normal print green and
+            Fail / Expired / Abnormal red.
+          </p>
+        </PropertySection>
+
+        {/* Block 4: Overflow & Pagination */}
+        {renderPaginationControls(labEl)}
       </div>
     );
   }

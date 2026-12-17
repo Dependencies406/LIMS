@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
+import { toDateOnlyString } from '../../utils/dateUtils';
+import { notifyEquipmentAdmins } from '../../services/notificationService';
 import { useToast } from '../../hooks/useToast';
 import { equipmentControlService as equipmentService, EQUIPMENT_CATEGORIES } from '../../services/equipmentControlService';
 import { useEquipment } from '../../hooks/useEquipment';
@@ -176,7 +178,7 @@ function Step2Verification({
       <div className="space-y-4">
         <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
           <label className="block text-sm font-medium text-gray-700 mb-2">
-            LAB-FM-QP-05-001 Verification Form <span className="text-red-500">*</span>
+            Verification Form <span className="text-red-500">*</span>
           </label>
           <FileInput
             accept=".xlsx,.xls"
@@ -266,6 +268,8 @@ interface RegState {
   requiresCalibration: boolean;
   calibrationInterval: string;
   calibrationProcedure: string;
+  /** App fix 22: required when calibration is required ('' otherwise). */
+  nextCalibrationDate: string;
   externalProvider: boolean;
   usagePeriodStart: string;
   usagePeriodEnd: string;
@@ -289,7 +293,7 @@ function Step3Registration({
   submitting: boolean;
 }) {
   const { currentUser } = useAuth();
-  const today = new Date().toISOString().split('T')[0];
+  const today = toDateOnlyString(new Date()); // local date (toISOString was UTC)
 
   const [state, setState] = useState<RegState>({
     id: '',
@@ -305,6 +309,7 @@ function Step3Registration({
     requiresCalibration,
     calibrationInterval: '12',
     calibrationProcedure: '',
+    nextCalibrationDate: '',
     externalProvider: isExternal,
     usagePeriodStart: '',
     usagePeriodEnd: '',
@@ -351,13 +356,14 @@ function Step3Registration({
     state.location &&
     state.custodian &&
     state.authorizedUsers &&
-    state.registrationDate;
+    state.registrationDate &&
+    (!state.requiresCalibration || state.nextCalibrationDate);
 
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-lg font-semibold text-gray-900">Step 3 / 3 — Registration Detail</h2>
-        <p className="text-sm text-gray-500 mt-1">This form creates the LAB-FM-QP-05-003 equipment registry record.</p>
+        <p className="text-sm text-gray-500 mt-1">This form creates the equipment registry record.</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -484,10 +490,10 @@ function Step3Registration({
               type="text"
               value={state.authorizedUsers}
               onChange={(e) => set('authorizedUsers', e.target.value)}
-              placeholder="user1@scs.co.th, user2@scs.co.th"
+              placeholder="user1@example.com, user2@example.com"
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
             />
-            <p className="text-xs text-gray-400 mt-1">Min. 1 user. These names appear on the status label (LAB-FM-QP-05-004).</p>
+            <p className="text-xs text-gray-400 mt-1">Min. 1 user. These names appear on the status label.</p>
           </Field>
         </div>
 
@@ -517,6 +523,15 @@ function Step3Registration({
                 max={120}
                 value={state.calibrationInterval}
                 onChange={(e) => set('calibrationInterval', e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </Field>
+            {/* App fix 22 (2026-12-16): without a due date the equipment stayed Active for ever. */}
+            <Field label="Next Calibration Due" required>
+              <input
+                type="date"
+                value={state.nextCalibrationDate}
+                onChange={(e) => set('nextCalibrationDate', e.target.value)}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
               />
             </Field>
@@ -592,7 +607,7 @@ function Step3Registration({
 
         {/* LAB-FM-QP-05-002 */}
         <div className="md:col-span-2">
-          <Field label="LAB-FM-QP-05-002 Registration Request Form (.xlsx)">
+          <Field label="Registration Request Form (.xlsx)">
             <FileInput
               accept=".xlsx,.xls"
               value={state.requestFile}
@@ -706,6 +721,7 @@ export const RegistrationWizardPage: React.FC = () => {
         requiresCalibration: reg.requiresCalibration,
         calibrationInterval: reg.calibrationInterval ? parseInt(reg.calibrationInterval) : undefined,
         calibrationProcedure: reg.calibrationProcedure,
+        nextCalibrationDate: reg.requiresCalibration ? reg.nextCalibrationDate || undefined : undefined,
         externalProvider: reg.externalProvider,
         usagePeriodStart: reg.usagePeriodStart || undefined,
         usagePeriodEnd: reg.usagePeriodEnd || undefined,
@@ -721,14 +737,30 @@ export const RegistrationWizardPage: React.FC = () => {
       if (reg.specFile) uploadQueue.push({ file: reg.specFile, docType: 'spec_sheet' });
       if (reg.requestFile) uploadQueue.push({ file: reg.requestFile, docType: 'registration' });
 
+      // App fix 23 (2026-12-16): a file that fails to upload is now reported, not only logged.
+      const failedUploads: string[] = [];
       for (const item of uploadQueue) {
         try {
           await equipmentService.uploadDocument(equipmentId, item.docType, item.file, currentUser.email);
         } catch (e) {
           console.error('File upload failed (non-critical):', e);
+          failedUploads.push(item.file.name);
         }
       }
+      if (failedUploads.length > 0) {
+        showError(
+          `Equipment ${equipmentId} was saved, but these files did not upload: ${failedUploads.join(', ')}. ` +
+            'An Admin can attach them from the equipment page.'
+        );
+      }
 
+      // App fix 20 (2026-12-16): tell the Admins a registration is waiting for approval.
+      await notifyEquipmentAdmins(
+        equipmentId,
+        `Equipment waiting for approval: ${equipmentId}`,
+        `${reg.name || equipmentId} was registered by ${currentUser.email} and is Pending Approval.`,
+        currentUser.uid
+      );
       success(`Equipment ${equipmentId} submitted. Awaiting manager approval.`);
       navigate('/equipment');
     } catch (err: unknown) {

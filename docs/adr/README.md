@@ -33,6 +33,7 @@ Supporting documents:
 | [020](ADR-020-template-id-rename.md) | Renaming a template ID is an explicit, previewed action | Accepted |
 | [021](ADR-021-equipment-constants-in-formulas.md) | Equipment constants are reachable from formulas as `STD_K{n}` | Accepted |
 | [022](ADR-022-template-verification.md) | Template Verification: blind hand calculation on mock-up inputs, two people, formula confirmed against the CP | Accepted |
+| [023](ADR-023-excel-recorder.md) | Excel Recorder: offline recording in an exported Excel file, checked and imported back into the Draft | Accepted |
 
 **Note:** ADR-004 was **revised** after deeper reading of `pdfTemplateRenderer.ts`
 — its original premises about the PDF type system, pagination, and element

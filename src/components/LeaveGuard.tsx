@@ -22,6 +22,8 @@ const GUARD_KEY = '__leaveGuard';
 interface Question {
   onLeave: () => void;
   onStay: () => void;
+  /** App fix 38: the page's own sentence; the work note's sentence when absent. */
+  message?: string;
 }
 
 /** What a dirty page registers so the app menu can ask before leaving. */
@@ -39,7 +41,7 @@ interface LeaveGuardContextValue {
 
 const LeaveGuardContext = createContext<LeaveGuardContextValue | null>(null);
 
-const LeaveDialog: React.FC<{ onStay: () => void; onLeave: () => void }> = ({ onStay, onLeave }) => {
+const LeaveDialog: React.FC<{ onStay: () => void; onLeave: () => void; message?: string }> = ({ onStay, onLeave, message }) => {
   const stayRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     stayRef.current?.focus();
@@ -62,7 +64,7 @@ const LeaveDialog: React.FC<{ onStay: () => void; onLeave: () => void }> = ({ on
           Leave without saving?
         </h2>
         <p id="leave-guard-text" className="mt-2 text-sm text-gray-600">
-          {"You've written in this work note. If you leave now, it won't be saved."}
+          {message ?? "You've written in this work note. If you leave now, it won't be saved."}
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" ref={stayRef} className="btn btn-secondary min-h-[40px]" onClick={onStay}>
@@ -101,6 +103,7 @@ export const LeaveGuardProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       {children}
       {question && (
         <LeaveDialog
+          message={question.message}
           onStay={() => {
             setQuestion(null);
             question.onStay();
@@ -141,8 +144,10 @@ export type RequestLeave = (go: () => void, options?: RequestLeaveOptions) => vo
  * `fallback` is used for "Leave" after browser Back when the page was the first
  * app page in this tab (nothing to go back to).
  */
-export function useLeaveGuard(dirty: boolean, fallback?: () => void): RequestLeave {
+export function useLeaveGuard(dirty: boolean, fallback?: () => void, message?: string): RequestLeave {
   const ctx = useContext(LeaveGuardContext);
+  const messageRef = useRef(message);
+  messageRef.current = message;
 
   const dirtyRef = useRef(dirty);
   const fallbackRef = useRef(fallback);
@@ -197,6 +202,7 @@ export function useLeaveGuard(dirty: boolean, fallback?: () => void): RequestLea
       if (dialogOpen.current) return;
       dialogOpen.current = true;
       ctx.ask({
+        message: messageRef.current,
         onStay: () => {
           dialogOpen.current = false;
         },
@@ -243,6 +249,7 @@ export function useLeaveGuard(dirty: boolean, fallback?: () => void): RequestLea
       if (dialogOpen.current) return;
       dialogOpen.current = true;
       ctx.ask({
+        message: messageRef.current,
         onStay: () => {
           dialogOpen.current = false;
         },

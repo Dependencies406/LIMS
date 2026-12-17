@@ -399,7 +399,7 @@ export const CertificateNumberManagerModal: React.FC<CertificateNumberManagerMod
                       value={formData.prefix}
                       onChange={e => setFormData({ ...formData, prefix: e.target.value })}
                       className="input w-full font-mono text-sm"
-                      placeholder="SCS-UTM"
+                      placeholder="LAB-UTM"
                     />
                   </div>
                   <div className="space-y-1">

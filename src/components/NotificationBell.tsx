@@ -148,6 +148,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenChange
     if (!notification.read) {
       handleMarkAsRead(notification.id);
     }
+    // App fix 20: an equipment notification opens its equipment page.
+    if (notification.type === 'equipment_alert' && notification.equipmentId) {
+      setShowDropdown(false);
+      notifyOpenChange(false);
+      navigate(`/equipment/${encodeURIComponent(notification.equipmentId)}`);
+      return;
+    }
     if (!opensJob(notification)) return;
 
     try {

@@ -70,3 +70,7 @@ export const useCompanyInfo = (): CompanyInfoContextType => {
   }
   return context;
 };
+
+/** Phase 98A2 — the same context, or undefined outside a provider (never throws). */
+export const useOptionalCompanyInfo = (): CompanyInfoContextType | undefined =>
+  useContext(CompanyInfoContext);

@@ -100,7 +100,7 @@ export async function lookupCustomerByPortalCode(input: string): Promise<PortalL
   const lookup = httpsCallable<{ code: string }, LookupResponse>(functions, 'lookupCustomerByPortalCode');
   const { data } = await lookup({ code: input });
   const { customer } = data;
-  const rows = buildEquipmentRows(data.jobs.map(toJob), new Date()).filter(
+  const rows = buildEquipmentRows(data.jobs.map(toJob), new Date(), { completedOnly: true }).filter(
     (r) => r.isLatest && r.customerCode === customer.customerCode
   );
   return { customer, rows };

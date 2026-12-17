@@ -17,8 +17,8 @@
  *     the order of approve's refusals (V43: the approver entered no hand value;
  *     every formula has a confirmation, by any holder of approve (2026-11-27:
  *     the approver no longer has to hold the latest one); V49: the approver is
- *     not the preparer). A step that disagrees and a formula that does not
- *     conform are NOT blockers (V54: the conclusion says so).
+ *     not the preparer). App fix 42 (owner, 2026-12-16): a conclusion that is
+ *     NOT all agree is now a blocker too (V54 no longer lets it be approved).
  *   - `approvedSignatureRoom`: the largest drawing the record can take, measured
  *     exactly as approve measures it (refuseOverSize of { ...record, status
  *     'approved', approvedSignature, conclusionJson, updatedAt, updatedBy }); the
@@ -62,6 +62,10 @@ export const REVIEW_TEXT = {
   tooLarge: 'This verification record is too large to hold the approval.',
   noCpCode: 'The CP code is not saved yet (Formula confirmation against the CP).',
   busy: 'Wait for the current work to finish.',
+  /** App fix 42 (owner, 2026-12-16). */
+  notAllAgree:
+    'The conclusion is NOT all agree, so this record cannot be approved. Send it back to draft and correct the hand value, ' +
+    'or fix the template and verify its new version.',
   noStoredConclusion: 'This record holds no stored conclusion.',
   storedConclusionUnreadable: (message: string): string => `The stored conclusion cannot be read: ${message}`,
   storedConclusionInvalid: 'The stored conclusion is not a verification conclusion.',
@@ -245,8 +249,10 @@ export function approveBlockers(args: ApproveBlockerArgs): string[] {
   }
   // conclusionOf's sentence, when none of the above already says why.
   if (!others && plan !== null && entries !== null && confirmations !== null) {
-    const { problem } = reviewSummary(plan, entries, confirmations, inventory);
+    const { problem, conclusion } = reviewSummary(plan, entries, confirmations, inventory);
     if (problem !== null) reasons.push(problem);
+    // App fix 42 (owner, 2026-12-16): NOT all agree blocks Approve (it no longer only shows in the conclusion).
+    else if (conclusion !== null && !conclusion.allAgree) reasons.push(REVIEW_TEXT.notAllAgree);
   }
   if (room <= 0) reasons.push(REVIEW_TEXT.tooLarge);
   if ((record.cpCode ?? '').trim() === '') reasons.push(REVIEW_TEXT.noCpCode);

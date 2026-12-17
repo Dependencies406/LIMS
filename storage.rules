@@ -58,14 +58,41 @@ service firebase.storage {
       allow read, write: if request.auth != null;
     }
 
-    // Lab equipment control documents
+    // Lab equipment control documents. App fix 16 (2026-12-16): any signed-in user may
+    // add a file (registration wizard); replacing or deleting one needs Admin or
+    // equipmentControl.deleteDocuments, as the Equipment screen does (users + roles:
+    // two Firestore documents, within the Storage Rules limit).
     match /equipmentControl/{equipmentId}/{allPaths=**} {
-      allow read, write: if request.auth != null;
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update, delete: if request.auth != null && (
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+        (firestore.exists(/databases/(default)/documents/roles/$(firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role)) &&
+          'equipmentControl.deleteDocuments' in firestore.get(/databases/(default)/documents/roles/$(firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role)).data.permissions));
     }
 
-    // Staff personnel documents
+    // Staff personnel documents. App fix 30 (2026-12-16): read by the person it is
+    // about, an Admin, or a holder of a Staff permission; written by an Admin or a
+    // holder of staffTraining.manage (as on the Staff page). users + roles: two
+    // Firestore documents, within the Storage Rules limit.
     match /staff/{staffUid}/documents/{allPaths=**} {
-      allow read, write: if request.auth != null;
+      function callerRole() {
+        return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role;
+      }
+      function callerHasPermission(action) {
+        return firestore.exists(/databases/(default)/documents/roles/$(callerRole())) &&
+          action in firestore.get(/databases/(default)/documents/roles/$(callerRole())).data.permissions;
+      }
+      // App fix 34 (owner, 2026-12-16): staffTraining.view sees no documents; one's own need
+      // staffPerformance.viewOwn.
+      allow read: if request.auth != null && (
+        (request.auth.uid == staffUid && callerHasPermission('staffPerformance.viewOwn')) ||
+        callerRole() == 'admin' ||
+        callerHasPermission('staffPerformance.view') ||
+        callerHasPermission('staffTraining.manage'));
+      allow write: if request.auth != null && (
+        callerRole() == 'admin' ||
+        callerHasPermission('staffTraining.manage'));
     }
 
     // Customer instrument photos (Phase 68A) - added, never replaced; deleted only by an Admin
@@ -148,6 +175,25 @@ service firebase.storage {
     // is allowed by the read rule above. List only: no get and no write is allowed here.
     match /templateVerifications/{verificationId}/evidence/{entryId} {
       allow list: if request.auth != null;
+    }
+
+    // Excel Recorder import originals (Phase 95D1; owner rulings X4, D4) - the original .xlsx of each import,
+    // the lab's original observations, stored as given with its SHA-256 as custom metadata at
+    // records/{recordId}/excelImports/{sha256}. Created only while the record is a Draft; never overwritten
+    // or deleted, by anyone (Admin included, D4). firestore.exists before firestore.get: the same document
+    // (within the two-document limit), so a missing record denies.
+    match /records/{recordId}/excelImports/{sha256} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null &&
+        firestore.exists(/databases/(default)/documents/records/$(recordId)) &&
+        firestore.get(/databases/(default)/documents/records/$(recordId)).data.status == 'draft' &&
+        request.resource.size >= 1 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' &&
+        sha256.matches('^[0-9A-F]{64}$') &&
+        request.resource.metadata.sha256 is string &&
+        request.resource.metadata.sha256 == sha256;
+      allow update, delete: if false;
     }
 
     // Default: deny everything else

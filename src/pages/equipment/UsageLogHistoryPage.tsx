@@ -4,6 +4,8 @@ import { useEquipmentDetail } from '../../hooks/useEquipment';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { UsageLogEditModal } from '../../components/UsageLogEditModal';
+import { TemplateSelectorModal } from '../../components/TemplateSelectorModal';
+import type { PdfTemplate } from '../../modules/pdf-template-builder/types';
 import type { UsageLog } from '../../types';
 import { linkedJobLines } from '../../utils/usageLogJob';
 
@@ -73,18 +75,20 @@ export const UsageLogHistoryPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `LAB-FM-QP-05-006_${id}_${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `usage_log_${id}_${new Date().toISOString().split('T')[0]}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  async function previewPdf() {
+  const [showUsagePicker, setShowUsagePicker] = useState(false);
+
+  async function previewPdf(template: PdfTemplate) {
+    setShowUsagePicker(false);
     if (!equipment) return;
     setExportingPdf(true);
     try {
-      const { generateUsageLogReportBytes } = await import('../../services/equipmentExportService');
-      const bytes = await generateUsageLogReportBytes(equipment, filtered, dateFrom, dateTo);
-      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const { generatePdfBlob } = await import('../../services/equipmentTemplatePrintService');
+      const { blob } = await generatePdfBlob(template, { kind: 'usageLog', equipment, logs: filtered, dateFrom, dateTo });
       const url = URL.createObjectURL(blob);
       window.open(url, '_blank');
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
@@ -146,7 +150,7 @@ export const UsageLogHistoryPage: React.FC = () => {
             <span className="text-gray-300">/</span>
             <div>
               <h1 className="text-xl font-bold text-gray-900">Usage Log History</h1>
-              <p className="text-sm text-gray-500 mt-0.5">{equipment?.name} — LAB-FM-QP-05-006 monitoring view</p>
+              <p className="text-sm text-gray-500 mt-0.5">{equipment?.name} — monitoring view</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -157,7 +161,7 @@ export const UsageLogHistoryPage: React.FC = () => {
               Export CSV
             </button>
             <button
-              onClick={previewPdf}
+              onClick={() => setShowUsagePicker(true)}
               disabled={exportingPdf}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-gray-300 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-60"
             >
@@ -350,6 +354,13 @@ export const UsageLogHistoryPage: React.FC = () => {
           onSave={handleLogEdit}
         />
       )}
+
+      <TemplateSelectorModal
+        isOpen={showUsagePicker}
+        onClose={() => setShowUsagePicker(false)}
+        onSelect={previewPdf}
+        scope="equipmentUsageLog"
+      />
     </div>
   );
 };

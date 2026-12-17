@@ -467,7 +467,7 @@ describe('80I3C a-c - Start a correction', () => {
     for (const b of within(rowOf(`${TID}_v1`)).getAllByRole('button')) expect((b as HTMLButtonElement).disabled).toBe(true);
     const enabled = screen
       .getAllByRole('button')
-      .filter((b) => b.textContent !== '← Recorder Templates' && !(b as HTMLButtonElement).disabled)
+      .filter((b) => b.textContent !== '← Template Verification' && !(b as HTMLButtonElement).disabled)
       .map((b) => b.textContent);
     for (const label of enabled) expect(['View photo', 'Reload hand values']).toContain(label);
     expect(SVC.listForTemplate).toHaveBeenCalledTimes(1);

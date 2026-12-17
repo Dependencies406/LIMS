@@ -7,6 +7,7 @@ import { db, doc, setDoc, updateDoc, getDoc, serverTimestamp, deleteField, runTr
 import { withServerAttachments, withUniqueItemIds, hasItemId } from '../utils/jobItemAttachments';
 import { deleteJobAttachment } from '../services/jobAttachmentService';
 import { useAuth } from '../contexts/AuthContext';
+import { useOptionalCompanyInfo } from '../contexts/CompanyInfoContext';
 import { useUsers } from '../hooks/useUsers';
 import { usePermission } from '../hooks/usePermission';
 import { getNextJobId } from '../services/jobIdService';
@@ -142,12 +143,34 @@ function isoDateToDmy(value?: string): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
 }
 
-const WORK_AUTH_TERMS_AND_CONDITIONS = [
-  'Traceability: All calibration results are traceable to SI units via NIMT or equivalent NMI. Calibration certificates will reference the traceability chain.',
-  'Confidentiality: SCS treats all customer data and technical information as strictly confidential and will not disclose it to third parties without prior written consent.',
-  'Subcontracting: SCS does not normally subcontract calibration work. If subcontracting is required, prior written customer approval will be obtained.',
-  'No Urgent Service: Express or urgent service is not available. Standard turnaround time will be confirmed at contract review. This policy is in line with current operational capacity.',
-].join('\n\n');
+/**
+ * Phase 98A2 — the Work Authorization terms, naming the lab from Company Info:
+ * the name trimmed, or "The laboratory" when it is empty or absent (ruling E3).
+ * Only the Confidentiality and Subcontracting lines name the lab.
+ */
+export function buildWorkAuthTerms(companyName: string | null | undefined): string {
+  const name = (typeof companyName === 'string' ? companyName.trim() : '') || 'The laboratory';
+  return [
+    'Traceability: All calibration results are traceable to SI units via NIMT or equivalent NMI. Calibration certificates will reference the traceability chain.',
+    `Confidentiality: ${name} treats all customer data and technical information as strictly confidential and will not disclose it to third parties without prior written consent.`,
+    `Subcontracting: ${name} does not normally subcontract calibration work. If subcontracting is required, prior written customer approval will be obtained.`,
+    'No Urgent Service: Express or urgent service is not available. Standard turnaround time will be confirmed at contract review. This policy is in line with current operational capacity.',
+  ].join('\n\n');
+}
+
+/**
+ * Phase 98A2 — the terms a job's form shows and saves (owner ruling T1): the
+ * job's own stored statement, unchanged, when it has one; otherwise (a new job,
+ * or a stored statement that is empty or missing) the current terms.
+ */
+export function workAuthStatementFor(
+  storedStatement: string | null | undefined,
+  companyName: string | null | undefined
+): string {
+  return typeof storedStatement === 'string' && storedStatement.trim() !== ''
+    ? storedStatement
+    : buildWorkAuthTerms(companyName);
+}
 
 /** A value as stable JSON: keys sorted, undefined left out, toJSON applied (Dates, Timestamps). */
 function stableFormJson(value: unknown): string {
@@ -197,9 +220,19 @@ export const JobModal: React.FC<JobModalProps> = ({
   const { hasPermission: hasGenerateTemplatePdfPermission } = usePermission('jobs.generatePdf');
   const { hasPermission: hasDeleteJobPermission } = usePermission('jobs.delete');
   const { hasPermission: hasAssignJobPermission } = usePermission('jobs.assign');
+  // App fix 10: saving a new customer from the job form needs customers.create.
+  const { hasPermission: hasCreateCustomerPermission } = usePermission('customers.create');
   const permLoading = loadingEditPerm || loadingCreatePerm;
   const [loading, setLoading] = useState(false);
   const [currentJob, setCurrentJob] = useState<Job | null>(job);
+  // Phase 98A2: never useCompanyInfo() here — it throws outside a provider, and
+  // JobModal's tests render it without one.
+  const companyName = useOptionalCompanyInfo()?.companyInfo?.companyName;
+  /** The terms this form shows and saves: the job's stored text, or the current terms (T1). */
+  const workAuthStatement = workAuthStatementFor(
+    currentJob?.workAuthorization?.workAuthorizationStatement,
+    companyName
+  );
   const [showSuccess, setShowSuccess] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
   const [error, setError] = useState('');
@@ -673,6 +706,13 @@ export const JobModal: React.FC<JobModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [users]);
 
+  // Phase 98A2: a Company Info name that arrives after the form was filled
+  // changes a new job's terms. That is not an edit either.
+  useEffect(() => {
+    if (formWasClean()) requestFormSnapshot();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyName]);
+
   // Auto-update customer signer name when contact name changes
   useEffect(() => {
     if (form.customerContact && customerSignature) {
@@ -727,7 +767,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     };
 
     const workAuthorization = {
-      workAuthorizationStatement: WORK_AUTH_TERMS_AND_CONDITIONS,
+      workAuthorizationStatement: workAuthStatement,
       itemsConditionOnReceipt: form.itemsConditionOnReceipt,
       ...(form.itemsConditionOnReceipt !== 'Acceptable' && form.itemsConditionSpecification ? { itemsConditionSpecification: form.itemsConditionSpecification } : {}),
       laboratoryCapabilityAssessment: form.laboratoryCapabilityAssessment,
@@ -1717,8 +1757,9 @@ export const JobModal: React.FC<JobModalProps> = ({
       };
 
       const workAuthorization = {
-        // Always persist the statement so the customer sign page and PDF renderers have it
-        workAuthorizationStatement: WORK_AUTH_TERMS_AND_CONDITIONS,
+        // Always persist the statement so the customer sign page and PDF renderers have it.
+        // An existing job's stored text is written back unchanged (Phase 98A2, T1).
+        workAuthorizationStatement: workAuthStatement,
         itemsConditionOnReceipt,
         ...(itemsConditionOnReceipt !== 'Acceptable' && itemsConditionSpecification ? { itemsConditionSpecification } : {}),
         laboratoryCapabilityAssessment,
@@ -2972,7 +3013,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                       </div>
                       <button
                         type="button"
-                        disabled={savingCustomerToDb || formDisabled}
+                        disabled={savingCustomerToDb || formDisabled || !hasCreateCustomerPermission}
+                        title={hasCreateCustomerPermission ? undefined : 'You do not have permission to create customers (customers.create).'}
                         onClick={() => void handleSaveCustomerToDb()}
                         className="flex shrink-0 items-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                       >
@@ -3914,7 +3956,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                     </label>
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                       <div className="space-y-2 text-sm text-gray-700 leading-relaxed">
-                        {WORK_AUTH_TERMS_AND_CONDITIONS.split('\n\n').map((line) => (
+                        {workAuthStatement.split('\n\n').map((line) => (
                           <p key={line}>{line}</p>
                         ))}
                       </div>
@@ -4059,7 +4101,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                         },
                         {
                           key: 'methodAppropriateValidatedUpToDate',
-                          label: 'Calibration method is appropriate, validated, and up-to-date per current scope of accreditation',
+                          // App fix 39 (owner, 2026-12-16): no accreditation claim for a service that is not accredited.
+                          label: 'Calibration method is appropriate, validated, and up-to-date (per scope of accreditation, if accredited)',
                         },
                         {
                           key: 'equipmentConditionChecked',

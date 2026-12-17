@@ -337,11 +337,13 @@ describe('Phase 68E — RegisterInstrumentModal', () => {
     expect(saveButton().disabled).toBe(false);
   });
 
-  it('Cancel and the overlay close the modal when not saving', () => {
+  // App fix 14 (2026-12-16): a click on the overlay no longer closes the window.
+  it('Cancel closes the modal when not saving; the overlay does not', () => {
     const onClose = renderModal();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(screen.getByTestId('register-instrument-backdrop'));
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

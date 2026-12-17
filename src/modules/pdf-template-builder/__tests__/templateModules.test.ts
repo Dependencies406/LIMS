@@ -6,7 +6,8 @@ import { TEMPLATE_MODULES, isAssigned, moduleLabel } from '../templateModules';
 import type { PdfTemplateScope } from '../types';
 
 describe('templateModules', () => {
-  it('lists the four modules in order with their labels', () => {
+  // Phase 99B (owner approval 2026-12-15): name "four" -> "eight".
+  it('lists the eight modules in order with their labels', () => {
     expect(TEMPLATE_MODULES).toEqual([
       { value: 'jobs', label: 'Job (Request)' },
       { value: 'staff', label: 'Staff' },
@@ -14,6 +15,10 @@ describe('templateModules', () => {
       { value: 'calibrationRecords', label: 'Calibration certificate (Record)' },
       // Phase 54B (owner pre-approval 2026-10-20)
       { value: 'calibrationDataRecords', label: 'Calibration data record (Record)' },
+      // Phase 99B (owner approval 2026-12-15)
+      { value: 'equipmentRegister', label: 'Equipment register' },
+      { value: 'equipmentControlRecord', label: 'Equipment control record' },
+      { value: 'equipmentUsageLog', label: 'Equipment usage log' },
     ]);
   });
 
@@ -24,6 +29,10 @@ describe('templateModules', () => {
     ['calibrationRecords', 'Calibration certificate (Record)'],
     // Phase 54B (owner pre-approval 2026-10-20)
     ['calibrationDataRecords', 'Calibration data record (Record)'],
+    // Phase 99B (owner approval 2026-12-15)
+    ['equipmentRegister', 'Equipment register'],
+    ['equipmentControlRecord', 'Equipment control record'],
+    ['equipmentUsageLog', 'Equipment usage log'],
   ] as [PdfTemplateScope, string][])('%s is assigned, labelled "%s"', (scope, label) => {
     expect(isAssigned({ scope })).toBe(true);
     expect(moduleLabel({ scope })).toBe(label);

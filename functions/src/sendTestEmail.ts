@@ -2,8 +2,9 @@
  * sendTestEmail Cloud Function (Phase 74)
  *
  * Proves the email setup works: an admin presses "Send Test Email" in Settings
- * and receives one email from the system Gmail account, sent through the shared
- * `sendEmail()` (./sendEmail).
+ * and receives one email from the sender set in `system/emailSettings`
+ * (Phase 98A1), sent through the shared `sendEmail()` (./sendEmail). If that
+ * setting is missing or invalid, nothing is sent (failed-precondition).
  *
  * - Admin only: `users/{uid}.role`, compared case-insensitively — the same test
  *   as `isAdmin` in src/contexts/AuthContext.tsx, so whoever can open Settings
@@ -20,7 +21,9 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { gmailAppPassword, sendEmail } from './sendEmail';
+import { gmailAppPassword, loadEmailSettings, sendEmail } from './sendEmail';
+import { EMAIL_SETTINGS_MISSING_MESSAGE } from './emailSettingsRules';
+import type { EmailSettings } from './emailSettingsRules';
 
 export interface SendTestEmailResult {
   ok: true;
@@ -59,14 +62,28 @@ export const sendTestEmail = onCall(
       throw new HttpsError('failed-precondition', 'Your account has no email address.');
     }
 
+    // ── 4. Sender settings (system/emailSettings) ────────────────
+    let settings: EmailSettings;
+    try {
+      settings = await loadEmailSettings(db);
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === 'email-settings-missing' || code === 'email-settings-invalid') {
+        logger.error('Test email not sent: email settings', { uid, code });
+        throw new HttpsError('failed-precondition', EMAIL_SETTINGS_MISSING_MESSAGE);
+      }
+      throw e;
+    }
+    const { systemName } = settings;
+
     // ── Send ─────────────────────────────────────────────────────
     const now = new Date();
     const serverTime = now.toISOString();
     const bangkokTime = now.toLocaleString('en-GB', { timeZone: 'Asia/Bangkok' });
     const text = [
-      'This is a test email from SCS LIMS.',
+      `This is a test email from ${systemName}.`,
       'If you can read this, the email setup works.',
-      'นี่คืออีเมลทดสอบจากระบบ SCS LIMS',
+      `นี่คืออีเมลทดสอบจากระบบ ${systemName}`,
       '',
       `Sent to: ${to}`,
       `Server time (UTC): ${serverTime}`,
@@ -75,7 +92,7 @@ export const sendTestEmail = onCall(
 
     let messageId: string;
     try {
-      ({ messageId } = await sendEmail({ to, subject: 'LIMS test email', text }));
+      ({ messageId } = await sendEmail({ to, subject: `${systemName} test email`, text }, settings));
     } catch (e) {
       const err = e as { code?: string; responseCode?: number; command?: string };
       // No message body, no password, no raw error message.

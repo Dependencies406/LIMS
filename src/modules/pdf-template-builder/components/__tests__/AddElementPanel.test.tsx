@@ -43,7 +43,8 @@ describe('AddElementPanel', () => {
     fireEvent.change(screen.getByLabelText('Search elements'), { target: { value: 'serial' } });
     expect(screen.getByText('Serial Number (one instrument)')).toBeTruthy();
     const shown = Array.from(container.querySelectorAll('[data-category-id]')).map((b) => b.getAttribute('data-category-id'));
-    expect(shown).toEqual(['instruments']);
+    // Phase 99B (owner approval 2026-12-15): "Serial Number (lab equipment)" matches too.
+    expect(shown).toEqual(['instruments', 'lab-equipment']);
     expect(screen.queryByText('Basic')).toBeNull();
     expect(screen.queryByText('Company / Lab')).toBeNull();
     expect(screen.queryByText('Equipment Name (one instrument)')).toBeNull();
@@ -87,7 +88,8 @@ describe('AddElementPanel', () => {
         checked++;
       }
     }
-    expect(checked).toBe(65);
+    // Phase 99B (owner approval 2026-12-15): 65 -> 97 (+32 Lab Equipment items).
+    expect(checked).toBe(97);
   });
 
   it('basic items pass the toolbar type string', () => {

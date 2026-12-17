@@ -85,6 +85,7 @@ import type { RecorderTemplate, RecorderTemplateVersion } from '../types';
 import type {
   CpConfirmation,
   HandEntry,
+  ReturnToDraftEntry,
   SetEdit,
   TemplateVerification,
   TemplateVerificationStatus,
@@ -302,11 +303,30 @@ function documentToVerification(data: StoredData, id: string): TemplateVerificat
     preparedSignature: documentToSignature(data.preparedSignature, 'preparedSignature', subject),
     approvedSignature: documentToSignature(data.approvedSignature, 'approvedSignature', subject),
     conclusionJson: data.conclusionJson,
+    ...(data.returnsToDraft !== undefined ? { returnsToDraft: documentToReturns(data.returnsToDraft, subject) } : {}),
     createdAt: toDate(data.createdAt, 'createdAt', subject),
     createdBy: data.createdBy,
     updatedAt: toDate(data.updatedAt, 'updatedAt', subject),
     updatedBy: data.updatedBy,
   };
+}
+
+/** App fix 42: the record's returns to draft, each entry checked. */
+function documentToReturns(value: unknown, subject: string): ReturnToDraftEntry[] {
+  if (!Array.isArray(value)) throw unreadable(subject, 'returnsToDraft');
+  return value.map((entry: StoredData, i: number): ReturnToDraftEntry => {
+    if (
+      entry === null ||
+      typeof entry !== 'object' ||
+      !isText(entry.reason) ||
+      !isText(entry.byUid) ||
+      !isText(entry.at) ||
+      !isText(entry.preparerUid)
+    ) {
+      throw unreadable(subject, `returnsToDraft[${i}]`);
+    }
+    return { reason: entry.reason, byUid: entry.byUid, at: entry.at, preparerUid: entry.preparerUid };
+  });
 }
 
 function documentToEntry(data: StoredData, entryId: string, recordId: string): HandEntry {
@@ -1366,6 +1386,10 @@ async function approve(id: string, signature: VerificationSignature, uid: string
     } catch (error) {
       throw refusal(recordName(id), action, reasonOf(error));
     }
+    // App fix 42 (owner, 2026-12-16): a record whose conclusion is NOT all agree is never approved.
+    if (!conclusion.allAgree) {
+      throw refusal(recordName(id), action, notAllAgreeReason(conclusion));
+    }
     const conclusionJson = JSON.stringify(conclusion);
     refuseOverSize(
       { ...record, status: 'approved', approvedSignature: signed, conclusionJson, updatedAt: new Date(), updatedBy: uid },
@@ -1378,6 +1402,45 @@ async function approve(id: string, signature: VerificationSignature, uid: string
       status: 'approved',
       approvedSignature: signatureToDocument(signed),
       conclusionJson,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid,
+    });
+  });
+  return readBack(id);
+}
+
+/** App fix 42: why a NOT all agree record is not approved, naming the steps and formulas. */
+export function notAllAgreeReason(conclusion: VerificationConclusion): string {
+  const parts: string[] = [];
+  if (conclusion.stepsDisagree.length > 0) parts.push(`steps that do not agree: ${conclusion.stepsDisagree.join(', ')}`);
+  if (conclusion.itemsNotConforming.length > 0) parts.push(`formulas that do not conform to the CP: ${conclusion.itemsNotConforming.join(', ')}`);
+  return (
+    `its conclusion is NOT all agree (${parts.join('; ')}); send it back to draft and correct the hand value, ` +
+    'or fix the template and verify its new version (app fix 42)'
+  );
+}
+
+/**
+ * App fix 42 (owner, 2026-12-16): a prepared record goes back to draft with a reason, by a holder of
+ * templateVerification.prepare or .approve. The preparer's signature is removed; the hand values, the formula
+ * confirmations, the sets, the plan and the CP code stay. The return is kept in returnsToDraft.
+ */
+async function returnToDraft(id: string, reason: string, uid: string): Promise<TemplateVerification> {
+  const action = 'cannot be sent back to draft';
+  requireDocumentId(id, 'the record id', recordName(String(id)), action);
+  requireUid(uid, recordName(id), action);
+  const text = trimmedText(reason, 'the reason', recordName(id), action);
+  await runTransaction(db, async (transaction) => {
+    const record = existingRecord(await transaction.get(recordRef(id)), id, action);
+    refuseUnlessStatus(record, ['prepared'], action);
+    const preparerUid = record.preparedSignature?.signedByUid ?? '';
+    const entry: ReturnToDraftEntry = { reason: text, byUid: uid, at: new Date().toISOString(), preparerUid };
+    const returnsToDraft = [...(record.returnsToDraft ?? []), entry];
+    refuseOverSize({ ...record, status: 'draft', preparedSignature: null, returnsToDraft, updatedAt: new Date(), updatedBy: uid }, action);
+    transaction.update(recordRef(id), {
+      status: 'draft',
+      preparedSignature: null,
+      returnsToDraft,
       updatedAt: serverTimestamp(),
       updatedBy: uid,
     });
@@ -1607,6 +1670,7 @@ export const templateVerificationService = {
   confirmFormula,
   signPrepared,
   approve,
+  returnToDraft,
   deleteDraft,
   deleteLeftoverEvidence,
   deleteUnnamedEvidence,

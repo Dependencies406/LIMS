@@ -452,7 +452,7 @@ describe('80I3B 3a-3c - the review of a prepared record', () => {
     expect(PHOTO.verificationPhotoUrl).toHaveBeenCalledWith(evidenceOf(`s${step.stepNo}_2`));
   });
 
-  it('c: a step that disagrees and a formula "not per CP": both listed, NOT all agree; Approve still enabled (V54)', async () => {
+  it('c: a step that disagrees and a formula "not per CP": both listed, NOT all agree; Approve disabled (app fix 42)', async () => {
     const step = numberSteps()[0];
     const item = inventory.items[5];
     store.entries = [...agreeingEntries(), entryOf(step, 2, wrongValue(step))];
@@ -465,8 +465,8 @@ describe('80I3B 3a-3c - the review of a prepared record', () => {
     expect(summary).toContain(`1 not per CP: ${item.label}`);
     expect(summary).toContain('Conclusion that will be stored: NOT all agree');
     expect(within(stepBlock(step.stepNo)).getByTestId('review-result-text').textContent).toMatch(/^Does not agree/);
-    await waitFor(() => expect(approveButton().disabled).toBe(false));
-    expect(blockers()).toEqual([]);
+    await waitFor(() => expect(approveButton().disabled).toBe(true));
+    expect(blockers()).toEqual([REVIEW_TEXT.notAllAgree]);
   });
 });
 

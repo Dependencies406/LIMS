@@ -3,7 +3,7 @@
 **Draft procedure for the quality manual — plain language**
 
 Date drafted: 2026-08-25
-Supporting technical decisions: `docs/adr/ADR-018-recorder-template-validation.md` (Tier 1 and the Calculation Trace) and `docs/adr/ADR-022-template-verification.md` (Template Verification)
+Supporting technical decisions: `docs/adr/ADR-018-recorder-template-validation.md` (Tier 1 and the Calculation Trace) and `docs/adr/ADR-022-template-verification.md` (Template Verification) Recording on site in an exported Excel file has its own procedure: `QMS_PROCEDURE_EXCEL_RECORDER.md` (ADR-023).
 
 > This is a draft for the Quality Manager to adapt to the laboratory's own document
 > numbering, revision control and approval format. The clause mapping and the method
@@ -36,7 +36,7 @@ themselves, which are validated under the laboratory's method validation procedu
 | Clause | Requirement | How this procedure addresses it |
 |---|---|---|
 | 7.11.2 | The system shall be validated for functionality before introduction; changes shall be authorized, documented and validated before implementation | Sections 5 and 6 |
-| 7.11.6 | Calculations and data transfers shall be checked in an appropriate and systematic manner | Sections 5.2 to 5.5 — Template Verification; the transfer to the printed certificate: section 8 |
+| 7.11.6 | Calculations and data transfers shall be checked in an appropriate and systematic manner | Sections 5.2 to 5.5 — Template Verification; the transfer to the printed certificate: section 8; the import of an Excel Recorder file: `QMS_PROCEDURE_EXCEL_RECORDER.md` |
 | 7.5 | Technical records shall contain sufficient information to enable the calibration to be repeated | Records pin the exact template version used; the trace shows every input and its origin |
 | 8.4 | Control of records | Section 7 |
 | 8.5 | Risk and opportunity | Section 8 — accepted risks are stated, not hidden |
@@ -269,6 +269,7 @@ Stated openly so they can be answered if raised, rather than discovered.
 | 9 | The class of a template change is worked out each time the Template Verification list is opened; it is not stored as a separate record. A Structural change only recommends a new Template Verification; the decision is the Quality Manager's and is recorded outside the application (section 6). The application does not prevent use of a version for which a new verification is required (see item 2). | Accepted |
 | 10 | Calculator photos of an approved Template Verification can be deleted by an Admin. | Accepted |
 | 11 | Templates, calibration records and Template Verifications are not in the application's in-app backup (ZIP file). | Open — not built yet |
+| 12 | The Excel Recorder import (a data transfer into calibration records, `QMS_PROCEDURE_EXCEL_RECORDER.md`) is checked by the application's automated tests, and was exercised on the live site only up to Check file. The first real Save import is its first live use. | Open — watch the first real import |
 
 ## 9. Revision
 

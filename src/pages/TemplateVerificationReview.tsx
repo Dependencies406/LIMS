@@ -19,8 +19,11 @@
  *   - ApproveSection (V43, V49, V54): only for a prepared record. Approve is
  *     disabled while approveBlockers gives a reason, every reason written under
  *     it; the signature is drawn in RecordSignOffModal and measured against
- *     approvedSignatureRoom before the service is called. There is no "return
- *     to preparer" (V97). The owner does not approve in this phase (V93, V94).
+ *     approvedSignatureRoom before the service is called. The owner does not
+ *     approve in this phase (V93, V94).
+ *   - ReturnToDraftSection (app fix 42, owner 2026-12-16; replaces V97's "no
+ *     return to preparer"): a prepared record goes back to draft with a reason,
+ *     so a wrong hand value can be corrected; ReturnsToDraftHistory lists them.
  *
  * BLIND (V52): this file is rendered only for a prepared or approved record,
  * whose every step has been entered by the preparer, so it may show app values;
@@ -417,6 +420,96 @@ export const ReviewSection: React.FC<{
         </ol>
       )}
     </section>
+  );
+};
+
+/** App fix 42: send a prepared record back to draft with a reason (holders of prepare or approve). */
+export const ReturnToDraftSection: React.FC<{
+  record: TemplateVerification;
+  allowed: boolean;
+  uid: string;
+  onChanged: () => Promise<void>;
+}> = ({ record, allowed, uid, onChanged }) => {
+  const { success, error: showError } = useToast();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [working, setWorking] = useState(false);
+  if (!allowed || record.status !== 'prepared') return null;
+
+  const send = async () => {
+    if (!uid || working || reason.trim() === '') return;
+    if (!window.confirm('Send this record back to draft? The preparer\'s signature is removed; the hand values and formula confirmations stay.')) return;
+    setWorking(true);
+    try {
+      await templateVerificationService.returnToDraft(record.id, reason, uid);
+      success(`${record.id} is a draft again. Correct the hand value, then the preparer signs again.`);
+      setOpen(false);
+      setReason('');
+    } catch (e: any) {
+      showError(messageOf(e), 10000);
+    }
+    try {
+      await onChanged();
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <section className="space-y-2 border-t border-gray-100 pt-4" aria-label="Return to draft">
+      <h3 className="text-sm font-semibold text-gray-900">Return to draft</h3>
+      <p className="text-xs text-gray-600">
+        Use this when a hand value is wrong (for example the conclusion is NOT all agree because of a typing or calculator error).
+        The record becomes a draft, the preparer's signature is removed, and the hand value can be corrected.
+      </p>
+      {!open ? (
+        <button type="button" className={SECONDARY} onClick={() => setOpen(true)} disabled={working}>
+          Return to draft…
+        </button>
+      ) : (
+        <div className="space-y-2">
+          <label className="block text-xs font-medium text-gray-700">
+            Reason (required)
+            <textarea
+              className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+              rows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              data-testid="return-to-draft-reason"
+            />
+          </label>
+          <div className="flex gap-2">
+            <button type="button" className={PRIMARY} onClick={send} disabled={working || reason.trim() === ''}>
+              Send back to draft
+            </button>
+            <button type="button" className={SECONDARY} onClick={() => setOpen(false)} disabled={working}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
+/** App fix 42: every return to draft of the record, oldest first. */
+export const ReturnsToDraftHistory: React.FC<{ record: TemplateVerification; userName: (uid: string) => string }> = ({
+  record,
+  userName,
+}) => {
+  const returns = record.returnsToDraft ?? [];
+  if (returns.length === 0) return null;
+  return (
+    <div className="text-xs text-gray-600 space-y-1" data-testid="returns-to-draft">
+      <p className="font-semibold text-gray-700">Sent back to draft ({returns.length})</p>
+      <ul className="list-disc pl-5">
+        {returns.map((r, i) => (
+          <li key={`${r.at}-${i}`}>
+            {new Date(r.at).toLocaleString()} by {userName(r.byUid) || r.byUid}: {r.reason}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 };
 

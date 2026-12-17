@@ -32,7 +32,7 @@ export const VoidRecordModal: React.FC<VoidRecordModalProps> = ({ record, onCanc
         <h2 className="text-lg font-semibold text-gray-900">Void Record</h2>
         <p className="text-sm text-gray-600">
           This is a soft delete — the record is never removed, only hidden from normal listings and marked voided
-          with your reason. It can be restored later from the recycle bin.
+          with your reason. It can be restored later from the Voided Records page.
         </p>
         {hasRecordNumber && (
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">

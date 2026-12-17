@@ -1,4 +1,4 @@
-import type { Job } from '../types';
+import type { Job, JobStatus } from '../types';
 import { parseDateStringAsLocal, toDateOnlyString } from '../utils/dateUtils';
 
 /**
@@ -140,12 +140,51 @@ export function serialKeyOf(value: unknown): string {
 }
 
 /**
+ * The owner part of an instrument's identity. A job saved without a customer
+ * link has an empty code; key on the typed customer name instead so different
+ * unlinked customers never merge.
+ */
+function ownerKeyOf(customerCode: unknown, customerName: unknown): string {
+  return str(customerCode).trim() || `NAME:${str(customerName).trim().toUpperCase()}`;
+}
+
+/**
+ * The identity one instrument is grouped on (Phase 96): owner + Serial No. +
+ * calibration type. One physical unit can be calibrated as several equipment
+ * types (e.g. a UTM's Force and Extensometer), each with its own certificate
+ * series, so the type is part of the identity. Keyed on the item `name`, not
+ * `equipmentTypeId`, because the id is missing on older items. Returns null
+ * when the Serial No. is empty: such an item is never matched to another.
+ */
+export function instrumentKeyOf(
+  customerCode: unknown,
+  customerName: unknown,
+  serialNumber: unknown,
+  itemName: unknown
+): string | null {
+  const serialKey = serialKeyOf(serialNumber);
+  if (!serialKey) return null;
+  const typeKey = str(itemName).trim().toUpperCase().replace(/\s+/g, ' ');
+  return `${ownerKeyOf(customerCode, customerName)}\u0000${serialKey}\u0000${typeKey}`;
+}
+
+export interface BuildEquipmentRowsOptions {
+  /** Phase 96 (O3): keep only items of Completed jobs (certificate issued). */
+  completedOnly?: boolean;
+}
+
+/**
  * One row per job item that has a valid calibration date, or that sits in a
  * Completed job (then status 'no-date'). Void, Superseded and deleted jobs are
- * skipped. Rows for the same instrument (customer + serial number) are grouped:
- * only the newest is `isLatest`; the rest become 'recalibrated'.
+ * skipped; with `completedOnly`, every job that is not Completed is skipped.
+ * Rows for the same instrument (instrumentKeyOf) are grouped: only the newest
+ * is `isLatest`; the rest become 'recalibrated'.
  */
-export function buildEquipmentRows(jobs: Job[], today: Date): CustomerEquipmentRow[] {
+export function buildEquipmentRows(
+  jobs: Job[],
+  today: Date,
+  options?: BuildEquipmentRowsOptions
+): CustomerEquipmentRow[] {
   interface Draft {
     row: CustomerEquipmentRow;
     createdAt: number;
@@ -156,6 +195,7 @@ export function buildEquipmentRows(jobs: Job[], today: Date): CustomerEquipmentR
 
   for (const job of jobs) {
     if (job.isDeleted || job.status === 'Void' || job.status === 'Superseded') continue;
+    if (options?.completedOnly && job.status !== 'Completed') continue;
 
     const customerCode = str(job.customerCode).trim();
     const customerName = job.customerName ?? '';
@@ -168,18 +208,9 @@ export function buildEquipmentRows(jobs: Job[], today: Date): CustomerEquipmentR
       const dueDate = validDate ? addMonthsClamped(calibrationDate, CALIBRATION_INTERVAL_MONTHS) : '';
       const daysUntilDue = validDate ? daysBetweenLocalMidnights(today, dueDate) : null;
 
-      const serialKey = serialKeyOf(item.serialNumber);
-      // A job saved without a customer link has an empty code; key on the typed
-      // customer name instead so different unlinked customers never merge.
-      const ownerKey = customerCode || `NAME:${customerName.trim().toUpperCase()}`;
-      // One physical unit can be calibrated as several equipment types (e.g. a UTM's
-      // Force and Extensometer), each with its own certificate series, so the type
-      // is part of the instrument identity. Keyed on `name`, not `equipmentTypeId`,
-      // because the id is missing on older items.
-      const typeKey = str(item.name).trim().toUpperCase().replace(/\s+/g, ' ');
-      const groupKey = serialKey
-        ? `${ownerKey}\u0000${serialKey}\u0000${typeKey}`
-        : `${ownerKey}\u0000\u0001${drafts.length}`; // empty serial: its own instrument
+      const groupKey =
+        instrumentKeyOf(customerCode, customerName, item.serialNumber, item.name) ??
+        `${ownerKeyOf(customerCode, customerName)}\u0000\u0001${drafts.length}`; // empty serial: its own instrument
 
       drafts.push({
         createdAt: createdAtMs(job),
@@ -224,7 +255,14 @@ export function buildEquipmentRows(jobs: Job[], today: Date): CustomerEquipmentR
       if (isNewer(candidate, latest)) latest = candidate;
     }
     for (const member of members) {
-      if (member !== latest) {
+      // App fix 9 (2026-12-16): several certificates of one type for one machine in the
+      // SAME job on the SAME date are one calibration with several certificates — all
+      // of them stay current. Only rows from an earlier date or another job are
+      // 'recalibrated'.
+      const sameCalibration =
+        member.row.jobDocId === latest.row.jobDocId &&
+        member.row.calibrationDate === latest.row.calibrationDate;
+      if (member !== latest && !sameCalibration) {
         member.row.isLatest = false;
         member.row.status = 'recalibrated';
       }
@@ -241,6 +279,37 @@ function isNewer(a: { row: CustomerEquipmentRow; createdAt: number }, b: { row: 
     return a.row.calibrationDate > b.row.calibrationDate;
   }
   return a.createdAt > b.createdAt;
+}
+
+export interface OpenJobRef {
+  jobDocId: string;
+  jobId: string;
+  status: JobStatus;
+}
+
+/** A job that is still open: the instrument is in the lab being recalibrated (O9). */
+const OPEN_JOB_STATUSES: ReadonlySet<string> = new Set<JobStatus>(['Pending', 'Proceeding', 'In Progress', 'Halt']);
+
+/**
+ * Phase 96 (O9): every instrument (instrumentKeyOf) that sits in an open job —
+ * Pending, Proceeding, In Progress or Halt, not deleted. Items with no Serial
+ * No. are skipped. When several open jobs hold the same instrument, the one
+ * with the latest createdAt is kept (on a tie, the first one met).
+ */
+export function openJobsByInstrument(jobs: Job[]): Map<string, OpenJobRef> {
+  const found = new Map<string, { ref: OpenJobRef; createdAt: number }>();
+  for (const job of jobs) {
+    if (job.isDeleted || !OPEN_JOB_STATUSES.has(job.status)) continue;
+    const createdAt = createdAtMs(job);
+    for (const item of job.equipment ?? []) {
+      const key = instrumentKeyOf(job.customerCode, job.customerName, item.serialNumber, item.name);
+      if (key === null) continue;
+      const existing = found.get(key);
+      if (existing && existing.createdAt >= createdAt) continue;
+      found.set(key, { ref: { jobDocId: job.id, jobId: job.jobId, status: job.status }, createdAt });
+    }
+  }
+  return new Map([...found].map(([key, v]) => [key, v.ref]));
 }
 
 function isCounted(row: CustomerEquipmentRow): boolean {

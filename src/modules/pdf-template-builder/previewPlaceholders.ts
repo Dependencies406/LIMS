@@ -12,6 +12,9 @@
  * bracket without a renderer change is left to the renderer's own empty behaviour and
  * named in `notShown` — nothing is papered over.
  *
+ * Phase 99B: a lab-equipment table gets 3 rows at the path its renderer reads; date columns
+ * stay empty ("—") and fixed-word columns get a good value, never a bracket (it would print red).
+ *
  * Read only: the only reads are the company document, its logo and one recorder
  * template (getTemplateById). Nothing is written anywhere.
  */
@@ -29,6 +32,8 @@ import type {
   StandardsTableElement,
   TextElement,
   TrainingTableElement,
+  LabEquipmentTableElement,
+  LabEquipmentTableSource,
 } from './types';
 import type { CalibrationRecord, RecorderTemplate, RecordRow } from '../../types';
 import type { PdfRenderJobData } from '../../services/pdfTemplateRenderer';
@@ -54,6 +59,7 @@ import {
   standardsTableManufacturerCells,
 } from '../../services/pdf-renderers/renderStandardsTable';
 import { certificateTextFor } from '../../services/pdf-renderers/certificateTextSource';
+import { labEquipmentCellText, labEquipmentRows } from '../../services/pdf-renderers/renderLabEquipmentTable';
 
 /** Every table gets this many sample rows (owner ruling B4). */
 export const SAMPLE_ROW_COUNT = 3;
@@ -110,6 +116,53 @@ const DOCUMENT_SOURCE_COLUMNS = new Set(['source', 'darSource']);
  * per column. Any other column id prints "—" there.
  */
 const TRAINING_TEXT_COLUMNS = new Set(['courseName', 'trainingFormat', 'duration', 'organizer', 'status', 'remarks', 'staffName']);
+
+/**
+ * Lab-equipment-table cells (Phase 99B), as labEquipmentCellText prints them. Per source:
+ *  - text: column id → the row field it prints, which gets `[column label]`;
+ *  - date: left empty, so the cell prints "—" (a bracket is not a date);
+ *  - fixed: a column that prints one of a few fixed words gets a GOOD value — a bracket would
+ *    print "Fail" / "Abnormal" in red.
+ * Any other column id prints "—" there; 'no' prints the row number.
+ */
+const LAB_EQUIPMENT_SAMPLE: Record<LabEquipmentTableSource, {
+  path: string;
+  text: Record<string, string>;
+  date: ReadonlySet<string>;
+  fixed: Record<string, Record<string, unknown>>;
+}> = {
+  register: {
+    path: 'equipmentRegister.list',
+    text: {
+      id: 'id', name: 'name', capacity: 'capacity', category: 'category', serialNumber: 'serialNumber',
+      status: 'status', custodian: 'custodianName', manufacturer: 'manufacturer', model: 'model', location: 'location',
+    },
+    date: new Set(['lastCalibrationDate', 'nextCalibrationDate']),
+    fixed: {},
+  },
+  calibrationHistory: {
+    path: 'labEquipment.calibrationEvents',
+    text: {
+      calibrationLab: 'calibrationLab', certificateNumber: 'certificateNumber', notes: 'notes',
+      conditionBeforeSend: 'conditionBeforeSend', conditionAfterReceive: 'conditionAfterReceive',
+    },
+    date: new Set(['sentDate', 'receivedDate', 'calibrationDate']),
+    fixed: { result: { result: 'pass' } },
+  },
+  usageLogs: {
+    path: 'usageLogs.list',
+    text: { operator: 'operatorName', linkedJob: 'linkedJobRef', abnormal: 'abnormalDetails', notes: 'notes' },
+    date: new Set(['date']),
+    fixed: {
+      visual: { visualInspection: 'pass' },
+      functional: { functionalCheck: 'pass' },
+      calDocs: { documentCheck: 'valid' },
+      condition: { equipmentCondition: 'normal' },
+      refValues: { refValuesVerified: true },
+      overall: { overallResult: 'pass' },
+    },
+  },
+};
 
 type AnyRecord = Record<string, unknown>;
 
@@ -188,6 +241,7 @@ export async function buildPlaceholderContext(template: PdfTemplate): Promise<Pl
   const equipmentTables = ofType<EquipmentTableElement>('equipment-table');
   const documentsTables = ofType<DocumentsTableElement>('documents-table');
   const trainingTables = ofType<TrainingTableElement>('training-table');
+  const labEquipmentTables = ofType<LabEquipmentTableElement>('lab-equipment-table');
   const recordTables = ofType<RecordTableElement>('record-table');
   const standardsTables = ofType<StandardsTableElement>('standards-table');
   const charts = ofType<ChartElement>('chart');
@@ -337,6 +391,27 @@ export async function buildPlaceholderContext(template: PdfTemplate): Promise<Pl
     setAtPath(context, 'training.records', records);
   }
 
+  // ── Lab equipment tables (Phase 99B): 3 rows per source used, at the path the renderer reads ──
+  for (const source of Object.keys(LAB_EQUIPMENT_SAMPLE) as LabEquipmentTableSource[]) {
+    const tables = labEquipmentTables.filter((el) => (el.source ?? 'register') === source);
+    if (tables.length === 0) continue;
+    const sample = LAB_EQUIPMENT_SAMPLE[source];
+    const columns = tables.flatMap((el) => el.columns ?? []);
+    const rows = sampleRows((row) => {
+      columns.forEach((col) => {
+        const textField = sample.text[col.id];
+        if (textField) {
+          if (row[textField] === undefined) row[textField] = `[${col.label || col.id}]`;
+        } else if (sample.fixed[col.id]) {
+          Object.entries(sample.fixed[col.id]).forEach(([k, v]) => {
+            if (row[k] === undefined) row[k] = v;
+          });
+        }
+      });
+    });
+    setAtPath(context, sample.path, rows);
+  }
+
   // Spreadsheet tables: no sample data (owner decision) — an empty registry gives their usual
   // "N/A - Data Not Found" box instead of "Not available in this template scope".
   if (trebTables.length > 0) context.trebDataRegistry = {};
@@ -463,6 +538,26 @@ export async function buildPlaceholderContext(template: PdfTemplate): Promise<Pl
       if (col.id === 'completionDate') note(`training-table column "completionDate" [${col.label || col.id}]: a bracket would print "Invalid Date"; prints "—"`);
       else if (col.id === 'certificateUrl') note(`training-table column "certificateUrl" [${col.label || col.id}]: prints "Yes" for any value; prints "—"`);
       else if (!TRAINING_TEXT_COLUMNS.has(col.id)) note(`training-table column "${col.id}" [${col.label || col.id}]: the table prints "—" for a column it does not know`);
+    });
+  }
+
+  for (const el of labEquipmentTables) {
+    const source: LabEquipmentTableSource = el.source ?? 'register';
+    const sample = LAB_EQUIPMENT_SAMPLE[source];
+    if (!sample) continue;
+    const rows = labEquipmentRows(el, context);
+    const format = (date: Date) => date.toISOString();
+    (el.columns ?? []).filter((col) => col.visible !== false).forEach((col) => {
+      const expected = `[${col.label || col.id}]`;
+      const printed = rows.map((row, i) => labEquipmentCellText(source, row, col.id, i, format));
+      if (printed.some((text) => text !== expected)) {
+        const why = sample.date.has(col.id) ? 'a date column (a bracket is not a date)'
+          : sample.fixed[col.id] ? 'prints fixed words (a bracket would print red)'
+          : col.id === 'no' ? 'the row number'
+          : sample.text[col.id] ? 'prints its own text'
+          : 'the table prints "—" for a column it does not know';
+        note(`lab-equipment-table ${source} column "${col.id}" ${expected}: ${why}; prints ${[...new Set(printed)].map(quote).join(', ')}`);
+      }
     });
   }
 

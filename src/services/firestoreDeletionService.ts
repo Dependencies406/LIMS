@@ -746,9 +746,12 @@ export async function deleteCustomer(
     // Resolve paths
     const collectionPaths = resolveCollectionPaths('customer', { customerId });
     const storagePaths = resolveStoragePaths('customer', { customerId });
+    // App fix 11 (2026-12-16): a move to the Recycle Bin keeps everything under the customer, so a
+    // restore brings it back whole; only a permanent delete removes it.
+    const hard = !options.softDelete || !!options.forceHardDelete;
     
     // Delete subcollections
-    for (const collectionPath of collectionPaths) {
+    for (const collectionPath of hard ? collectionPaths : []) {
       if (collectionPath !== `customers/${customerId}`) {
         try {
           const deleted = await deleteCollectionRecursively(collectionPath);
@@ -760,7 +763,7 @@ export async function deleteCustomer(
     }
     
     // Delete Storage files
-    if (options.deleteStorage !== false) {
+    if (hard && options.deleteStorage !== false) {
       for (const storagePath of storagePaths) {
         try {
           const deleted = await deleteStoragePath(storagePath);

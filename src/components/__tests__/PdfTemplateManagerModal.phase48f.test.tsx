@@ -79,6 +79,10 @@ describe('PdfTemplateManagerModal — Phase 48F', () => {
       'Calibration certificate (Record)',
       // Phase 54B (owner pre-approval 2026-10-20)
       'Calibration data record (Record)',
+      // Phase 99B (owner approval 2026-12-15)
+      'Equipment register',
+      'Equipment control record',
+      'Equipment usage log',
       'Not assigned',
     ]);
     expect(visibleNames()).toEqual(['Job form', 'Staff card', 'Global form', 'Legacy form']);

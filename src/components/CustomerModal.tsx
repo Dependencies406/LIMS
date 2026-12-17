@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import type { Customer } from '../types';
-import { db, doc, updateDoc, serverTimestamp, deleteDoc } from '../services/firebase';
+import { db, doc, updateDoc, serverTimestamp } from '../services/firebase';
 import { customerService } from '../services/customerService';
 import { getNextCustomerId, incrementCustomerIdSequence } from '../services/customerIdService';
 import { usePermission } from '../hooks/usePermission';
+import { useAuth } from '../contexts/AuthContext';
+import { deleteCustomer } from '../services/firestoreDeletionService';
 
 /**
  * Shown on the Delete control when the signed-in user's role does not carry
@@ -27,6 +29,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
   const [successMessage, setSuccessMessage] = useState('');
   const [error, setError] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const { currentUser } = useAuth();
   // Phase 36: deleting a customer is destructive, and firestore.rules now
   // refuses it without this permission. Gate the control so the app never
   // offers an action the database will reject.
@@ -89,6 +92,23 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
       return;
     }
 
+    // App fix 12 (2026-12-16): warn before creating a second customer with the same name
+    // (case, and repeated spaces, ignored).
+    if (!customer) {
+      const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+      try {
+        const all = await customerService.getAllCustomers();
+        const same = all.find((c) => norm(c.name || '') === norm(form.name));
+        if (same && !window.confirm(
+          `A customer named "${same.name}" already exists (${same.customerCode}).\n\nCreate another customer with the same name?`
+        )) {
+          return;
+        }
+      } catch {
+        // The check is a help only; if the list cannot be read, carry on.
+      }
+    }
+
     setLoading(true);
 
     try {
@@ -142,13 +162,19 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
 
   const handleDelete = async () => {
     if (!customer) return;
+    if (!currentUser) {
+      setError('You must be signed in to delete a customer.');
+      return;
+    }
     
     setLoading(true);
     try {
-      await deleteDoc(doc(db, 'customers', customer.customerCode));
+      // App fix 11 (owner, 2026-12-16): the customer moves to the Recycle Bin (restore or delete
+      // permanently there), like a Job; it is no longer deleted for good here.
+      await deleteCustomer(customer.customerCode, { userId: currentUser.uid, softDelete: true });
       
       // Show success message
-      setSuccessMessage('Customer deleted successfully!');
+      setSuccessMessage('Customer moved to the Recycle Bin.');
       setShowSuccess(true);
       
       // Close modal after showing success for 1 second
@@ -163,7 +189,8 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
   };
 
   return (
-    <div className="modal" onClick={onClose}>
+    // App fix 14 (2026-12-16): a click outside no longer closes the window (typed data was lost); use × or Cancel.
+    <div className="modal">
       <div className="modal-content max-w-2xl" onClick={e => e.stopPropagation()}>
         {/* Loading/Success Overlay */}
         {(loading || showSuccess) && (
@@ -357,7 +384,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({ customer, onClose,
             <div className="bg-white rounded-lg p-6 max-w-sm">
               <h3 className="text-lg font-bold text-gray-900 mb-2">Confirm Delete</h3>
               <p className="text-gray-600 mb-4">
-                Are you sure you want to delete this customer? This action cannot be undone.
+                Move this customer to the Recycle Bin? It can be restored from the Recycle Bin, or deleted permanently there.
               </p>
               <div className="flex justify-end space-x-3">
                 <button

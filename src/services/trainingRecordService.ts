@@ -18,6 +18,7 @@ import {
   orderBy,
   serverTimestamp,
   Timestamp,
+  deleteField,
 } from './firebase';
 
 const COLLECTION = 'trainingRecords';
@@ -72,8 +73,11 @@ export const trainingRecordService = {
   async addRecord(
     data: Omit<TrainingRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ): Promise<string> {
+    // App fix 29 (2026-12-16): Firestore refuses `undefined`. A blank Completion Date,
+    // Certificate URL or Remarks was sent as undefined, so Add failed with no message.
+    const clean = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined));
     const ref = await addDoc(collection(db, COLLECTION), {
-      ...data,
+      ...clean,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -85,8 +89,12 @@ export const trainingRecordService = {
     id: string,
     data: Partial<Omit<TrainingRecord, 'id' | 'createdAt' | 'staffUid'>>,
   ): Promise<void> {
+    // App fix 29: a field left blank (undefined) is cleared instead of failing the save.
+    const clean = Object.fromEntries(
+      Object.entries(data).map(([k, v]) => [k, v === undefined ? deleteField() : v])
+    );
     await updateDoc(doc(db, COLLECTION, id), {
-      ...data,
+      ...clean,
       updatedAt: serverTimestamp(),
     });
   },

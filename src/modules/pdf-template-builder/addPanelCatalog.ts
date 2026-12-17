@@ -21,6 +21,7 @@
  */
 
 import { getSectionById } from './components/sections';
+import { LAB_EQUIPMENT_FIELDS, LAB_EQUIPMENT_FORM_FIELDS, LAB_EQUIPMENT_TABLES } from './components/sections/LabEquipmentSection';
 import type { ComponentDefinition } from './components/sections/types';
 import { createPdfElement } from './models/PdfElement';
 import type { PdfElement, PdfElementType } from './types';
@@ -51,6 +52,10 @@ const component = (sectionId: string, componentName: string, name = componentNam
 
 const oneInstrument = (componentName: string): AddPanelItem =>
   component('equipment', componentName, `${componentName} (one instrument)`);
+
+/** Phase 99B: a field of one piece of lab equipment, named so it is not taken for a customer's instrument. */
+const labEquipmentField = (componentName: string): AddPanelItem =>
+  component('lab-equipment', componentName, `${componentName} (lab equipment)`);
 
 const customerField = (dataSourceKey: string, name: string): AddPanelItem => ({
   kind: 'customerField', id: `customerField:${dataSourceKey}`, name, dataSourceKey,
@@ -196,6 +201,16 @@ export const ADD_PANEL_CATEGORIES: AddPanelCategory[] = [
       component('staff', 'Print Date'),
       component('staff', 'Training Record Count'),
       component('staff', 'Training Records Table'),
+    ],
+  },
+  {
+    // Phase 99B: the lab's own equipment (Equipment Control), never a job's instruments.
+    id: 'lab-equipment',
+    name: 'Lab Equipment',
+    items: [
+      ...LAB_EQUIPMENT_TABLES.map((t) => component('lab-equipment', t.name)),
+      ...LAB_EQUIPMENT_FIELDS.map((f) => labEquipmentField(f.label)),
+      ...LAB_EQUIPMENT_FORM_FIELDS.map((f) => component('lab-equipment', f.label)),
     ],
   },
   {

@@ -23,7 +23,7 @@ import { getAuth } from 'firebase-admin/auth';
 import type { UserRecord } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import type { CollectionReference, DocumentData, DocumentReference, Firestore } from 'firebase-admin/firestore';
-import { gmailAppPassword, sendEmail } from './sendEmail';
+import { gmailAppPassword, loadEmailSettings, sendEmail } from './sendEmail';
 import {
   CODE_TTL_MS,
   MAX_WRONG_TRIES,
@@ -99,11 +99,11 @@ async function accountStillUsable(db: Firestore, uid: string, email: string): Pr
   }
 }
 
-function loginCodeEmailText(code: string, nowMs: number): string {
+function loginCodeEmailText(code: string, nowMs: number, systemName: string): string {
   const minutes = CODE_TTL_MS / 60000;
   const bangkokTime = new Date(nowMs).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok' });
   return [
-    `Your LIMS sign-in code is: ${code}`,
+    `Your ${systemName} sign-in code is: ${code}`,
     '',
     `It is valid for ${minutes} minutes.`,
     'If you did not ask for this, ignore this email.',
@@ -191,11 +191,16 @@ export const requestLoginCode = onCall(
     // ── 3. Email the code, only to an account that exists ─────────
     if (pending) {
       try {
-        await sendEmail({
-          to: email,
-          subject: 'LIMS sign-in code',
-          text: loginCodeEmailText(pending.code, nowMs),
-        });
+        // A missing/invalid setting throws here and takes the same failure path as a failed send.
+        const settings = await loadEmailSettings(db);
+        await sendEmail(
+          {
+            to: email,
+            subject: `${settings.systemName} sign-in code`,
+            text: loginCodeEmailText(pending.code, nowMs, settings.systemName),
+          },
+          settings
+        );
       } catch (e) {
         const err = e as { code?: string; responseCode?: number; command?: string };
         // No email body, no login code, no password, no raw error message.

@@ -4,12 +4,14 @@
  * ISO/IEC 17025:2017 - Notify staff when new documents are published
  */
 
-import { db, collection, doc, setDoc, serverTimestamp } from './firebase';
+import { db, collection, doc, setDoc, serverTimestamp, getDocs, query, where } from './firebase';
 import type { Document } from '../types';
 
 export interface Notification {
   id: string;
-  type: 'document_published' | 'document_review_required' | 'document_approval_required' | 'job_assigned' | 'job_message' | 'job_unassigned';
+  type: 'document_published' | 'document_review_required' | 'document_approval_required' | 'job_assigned' | 'job_message' | 'job_unassigned' | 'equipment_alert';
+  /** App fix 20: equipment notifications open /equipment/{equipmentId}. */
+  equipmentId?: string;
   title: string;
   message: string;
   documentId?: string;
@@ -237,6 +239,42 @@ export const notifyJobUnassigned = async (
   }
 };
 
+/**
+ * App fix 20 (2026-12-16): tell every active Admin (the lab manager role) about an
+ * equipment event — a FAIL usage log, or a registration waiting for approval.
+ * Never throws: a failed notification must not undo the saved work.
+ */
+export const notifyEquipmentAdmins = async (
+  equipmentId: string,
+  title: string,
+  message: string,
+  fromUserId: string
+): Promise<number> => {
+  try {
+    const admins = await getDocs(query(collection(db, 'users'), where('role', '==', 'admin')));
+    let sent = 0;
+    for (const a of admins.docs) {
+      const data = a.data() as { isActive?: boolean };
+      if (data.isActive === false || a.id === fromUserId) continue;
+      await setDoc(doc(collection(db, 'notifications')), {
+        type: 'equipment_alert' as const,
+        title,
+        message,
+        equipmentId,
+        userId: a.id,
+        fromUserId,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      sent += 1;
+    }
+    return sent;
+  } catch (error) {
+    console.error('Error creating equipment notification:', error);
+    return 0;
+  }
+};
+
 /** Notification types that point at a job: clicking one opens that job (Phase 46E). */
 export const JOB_NOTIFICATION_TYPES: ReadonlyArray<Notification['type']> = [
   'job_assigned',
@@ -255,5 +293,6 @@ export const notificationService = {
   notifyJobAssigned,
   notifyJobMessage,
   notifyJobUnassigned,
+  notifyEquipmentAdmins,
 };
 

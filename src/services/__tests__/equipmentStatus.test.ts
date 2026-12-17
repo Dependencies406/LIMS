@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import type { EquipmentStatus } from '../../types';
 import {
+  CALIBRATION_RESULT_REQUIRED,
+  calibrationEventIssue,
   canRecordReceipt,
   daysUntilDue,
+  hasNoResult,
   deriveEquipmentStatus,
   statusAfterCalibrationEvent,
 } from '../equipmentStatus';
@@ -115,12 +118,19 @@ describe('statusAfterCalibrationEvent', () => {
     ).toEqual({ status: 'active', lastCalibrationDate: '2026-09-25', nextCalibrationDate: '2027-09-25' });
   });
 
-  it('dates without a result (today\'s behaviour) -> active with dates', () => {
-    expect(statusAfterCalibrationEvent(eq('active', 6), { receivedDate: '2026-09-30' })).toEqual({
-      status: 'active',
-      lastCalibrationDate: '2026-09-30',
-      nextCalibrationDate: '2027-03-30',
-    });
+  it('dates without a result -> nothing changes ("no result", app fix 21)', () => {
+    expect(statusAfterCalibrationEvent(eq('active', 6), { receivedDate: '2026-09-30' })).toEqual({});
+    expect(statusAfterCalibrationEvent(eq('calibration', 6), { calibrationDate: '2026-09-30' })).toEqual({});
+  });
+
+  it('calibrationEventIssue: a dated event needs pass / fail; a sent-out-only event needs none (app fix 21)', () => {
+    expect(calibrationEventIssue({ receivedDate: '2026-09-30' })).toBe(CALIBRATION_RESULT_REQUIRED);
+    expect(calibrationEventIssue({ calibrationDate: '2026-09-30' })).toBe(CALIBRATION_RESULT_REQUIRED);
+    expect(calibrationEventIssue({ calibrationDate: '2026-09-30', result: 'fail' })).toBeNull();
+    expect(calibrationEventIssue({})).toBeNull();
+    expect(hasNoResult({ receivedDate: '2026-09-30' })).toBe(true);
+    expect(hasNoResult({ receivedDate: '2026-09-30', result: 'pass' })).toBe(false);
+    expect(hasNoResult({})).toBe(false);
   });
 
   it('pass without an interval -> active, last set, no next', () => {

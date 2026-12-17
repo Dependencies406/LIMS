@@ -53,13 +53,23 @@ import {
 import type { MockInputSet } from '../services/templateVerification/mockupInputSet';
 import type { SamplePlan } from '../services/templateVerification/samplePlan';
 import { useAuth } from '../contexts/AuthContext';
+
+/** App fix 40: which default range set fits a template name (-1 = none fits, the user chooses). */
+function guessDefaultRangeSet(templateName: string): number {
+  const n = templateName.toUpperCase();
+  const pick = (needle: string) => DEFAULT_TEMPLATE_RANGES.findIndex((d) => d.label.toUpperCase().includes(needle));
+  if (n.includes('E2309') || (n.includes('CROSSHEAD') && n.includes('DISPLACEMENT'))) return pick('E2309');
+  if (n.includes('E2658') || (n.includes('CROSSHEAD') && n.includes('SPEED'))) return pick('E2658');
+  if (n.includes('7500') || n.includes('FORCE')) return pick('7500');
+  return -1;
+}
 import { useToast } from '../hooks/useToast';
 import { useUsers } from '../hooks/useUsers';
 import { usePermission } from '../hooks/usePermission';
 import { HandEntrySection } from './TemplateVerificationHandEntry';
 import { PreparerSection } from './TemplateVerificationPreparer';
 import { CpConfirmationSection } from './TemplateVerificationCpConfirmation';
-import { ApproveSection, ReviewSection } from './TemplateVerificationReview';
+import { ApproveSection, ReturnsToDraftHistory, ReturnToDraftSection, ReviewSection } from './TemplateVerificationReview';
 import type { RecorderTemplate, RecorderTemplateVersion } from '../types';
 import type { CpConfirmation, HandEntry, SetEdit, TemplateVerification, VerificationSignature } from '../types/templateVerification';
 
@@ -286,6 +296,10 @@ export const TemplateVerificationPage: React.FC = () => {
           (d) => JSON.stringify({ ...d.ranges, templateId }) === JSON.stringify(ranges!.ranges),
         );
         if (match >= 0) setRangeChoice(match);
+      } else {
+        // App fix 40 (2026-12-16): no stored ranges — preselect the default set that matches
+        // the template's name, or none (the user must choose). It always started on Force.
+        setRangeChoice(guessDefaultRangeSet(template?.name ?? ''));
       }
       return { template, latest, records, ranges, rangesError };
     } catch (e: any) {
@@ -388,6 +402,10 @@ export const TemplateVerificationPage: React.FC = () => {
   const saveRanges = () => {
     if (!loaded) return;
     const chosen = DEFAULT_TEMPLATE_RANGES[rangeChoice];
+    if (!chosen) {
+      showError('Choose the default range set for this template first.');
+      return;
+    }
     if (loaded.ranges && !window.confirm(`Ranges are stored for this template. Replace them with "${chosen.label}"?`)) return;
     run(TEXT.working, () => templateVerificationService.saveRanges(templateId, { ...chosen.ranges, templateId }, uid), 'Ranges saved.');
   };
@@ -512,8 +530,10 @@ export const TemplateVerificationPage: React.FC = () => {
     <div className="flex-1 overflow-auto">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         <div>
-          <button type="button" className="text-xs text-gray-500 hover:text-gray-700" onClick={() => navigate('/recorder-templates')}>
-            ← Recorder Templates
+          {/* App fix 41 (2026-12-16): back to the Template Verification list (open to preparers);
+              Recorder Templates is Admin-only and sent non-admins to /jobs. */}
+          <button type="button" className="text-xs text-gray-500 hover:text-gray-700" onClick={() => navigate('/template-verification')}>
+            ← Template Verification
           </button>
           <h1 className="text-2xl font-bold text-gray-900 mt-1">Template Verification</h1>
           {loaded && (
@@ -758,6 +778,17 @@ export const TemplateVerificationPage: React.FC = () => {
                     }}
                   />
                 )}
+
+                <ReturnToDraftSection
+                  key={`return-${record.id}`}
+                  record={record}
+                  allowed={canPrepare || canApprove}
+                  uid={uid}
+                  onChanged={async () => {
+                    await load();
+                  }}
+                />
+                <ReturnsToDraftHistory record={record} userName={userName} />
               </section>
             )}
 
@@ -937,6 +968,7 @@ const RangesSection: React.FC<{
             onChange={(e) => setRangeChoice(Number(e.target.value))}
             disabled={busy}
           >
+            {rangeChoice < 0 && <option value={-1}>— Choose a range set —</option>}
             {DEFAULT_TEMPLATE_RANGES.map((d, i) => (
               <option key={d.label} value={i}>
                 {d.label}

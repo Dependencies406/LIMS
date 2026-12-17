@@ -11,13 +11,20 @@ import { CustomerListView } from '../components/customers/CustomerListView';
 import { CustomerCardView } from '../components/customers/CustomerCardView';
 import { CustomerGridView } from '../components/customers/CustomerGridView';
 import { CustomerCalibrationDashboard } from '../components/customers/CustomerCalibrationDashboard';
-import { exportService } from '../services/exportService';
 import { useJobs } from '../hooks/useJobs';
 import {
   buildEquipmentRows,
+  DUE_SOON_DAYS,
   summarizeMachinesByCustomer,
   type CustomerEquipmentSummary,
 } from '../services/customerEquipmentHistory';
+import { useAuth } from '../contexts/AuthContext';
+import { usePermission } from '../hooks/usePermission';
+import { getCompanyInfo } from '../services/companyInfoService';
+import { staffDisplayName } from '../utils/jobDashboardStats';
+import { buildTitleLines, exportFileName } from '../services/listExport/listWorkbook';
+import { buildCustomersWorkbook } from '../services/listExport/customersWorkbook';
+import { downloadWorkbook } from '../services/listExport/downloadWorkbook';
 import { summarizeInstrumentsByCustomer, type CustomerInstrument } from '../services/customerInstrumentList';
 import { subscribeToAllCustomerInstruments } from '../services/customerInstrumentService';
 
@@ -26,8 +33,14 @@ const NO_INSTRUMENTS: CustomerInstrument[] = [];
 export const CustomersPage: React.FC = () => {
   const { success, error: showError } = useToast();
   const navigate = useNavigate();
+  const { currentUser } = useAuth();
+  // App fix 10: the Create / Edit / Export buttons follow the Roles screen.
+  const { hasPermission: canCreateCustomer } = usePermission('customers.create');
+  const { hasPermission: canEditCustomer } = usePermission('customers.edit');
+  const { hasPermission: canExportCustomers } = usePermission('customers.export');
+  const [exporting, setExporting] = useState(false);
   const { jobs, loading: jobsLoading, error: jobsError } = useJobs();
-  const equipmentRows = useMemo(() => buildEquipmentRows(jobs, new Date()), [jobs]);
+  const equipmentRows = useMemo(() => buildEquipmentRows(jobs, new Date(), { completedOnly: true }), [jobs]);
 
   // Phase 68E (R31): stored instruments with no calibration yet count in
   // Instruments. Until the list arrives, or if it fails, the counts are the
@@ -80,7 +93,8 @@ export const CustomersPage: React.FC = () => {
         ...doc.data(),
         createdAt: firestoreToDate(doc.data().createdAt),
         updatedAt: firestoreToDate(doc.data().updatedAt),
-      })) as Customer[];
+      // App fix 11: a customer in the Recycle Bin is not listed.
+      })).filter((c) => !(c as { isDeleted?: boolean }).isDeleted) as Customer[];
       setCustomers(customersData);
       setLoading(false);
     }, (err) => {
@@ -106,12 +120,40 @@ export const CustomersPage: React.FC = () => {
     navigate(`/customers/${encodeURIComponent(customer.customerCode)}`);
   };
 
-  const handleExportCustomers = () => {
+  // Phase 97A: formatted Excel of the customers on screen (current search, list order).
+  const handleExportCustomers = async () => {
+    if (exporting) return;
+    setExporting(true);
     try {
-      exportService.exportCustomersToCSV(filteredCustomers);
-      success('Customers exported to CSV successfully');
+      let companyName = '';
+      try {
+        companyName = (await getCompanyInfo())?.companyName ?? '';
+      } catch {
+        companyName = ''; // no company name in the title; the export still goes ahead
+      }
+      const exportedAt = new Date();
+      // Counts as the list shows them; none while jobs are loading or failed (no misleading zeros).
+      const counts = jobsError || jobsLoading ? undefined : countsByCustomer;
+      const workbook = buildCustomersWorkbook({
+        customers: filteredCustomers,
+        counts,
+        dueSoonDays: DUE_SOON_DAYS,
+        title: buildTitleLines({
+          companyName,
+          listName: 'Customers',
+          exportedAt,
+          exportedBy: currentUser ? staffDisplayName(currentUser) : '',
+          filterText: searchTerm !== '' ? `Search "${searchTerm}"` : '',
+          rowCount: filteredCustomers.length,
+        }),
+      });
+      await downloadWorkbook(workbook, exportFileName('Customers', exportedAt));
+      success('Customers exported to Excel');
     } catch (err) {
+      console.error('Error exporting customers:', err);
       showError('Failed to export customers');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -218,17 +260,22 @@ export const CustomersPage: React.FC = () => {
             </button>
 
             {/* Export Button */}
-            <button
-              onClick={handleExportCustomers}
-              className="btn btn-secondary whitespace-nowrap"
-            >
-              📥 Export
-            </button>
+            {canExportCustomers && (
+              <button
+                onClick={handleExportCustomers}
+                disabled={exporting}
+                className="btn btn-secondary whitespace-nowrap disabled:opacity-50"
+              >
+                📥 Export Excel
+              </button>
+            )}
 
             {/* Create Customer Button */}
-            <button onClick={handleCreateCustomer} className="btn btn-primary whitespace-nowrap">
-              + Create Customer
-            </button>
+            {canCreateCustomer && (
+              <button onClick={handleCreateCustomer} className="btn btn-primary whitespace-nowrap">
+                + Create Customer
+              </button>
+            )}
           </div>
         </div>
 
@@ -285,7 +332,7 @@ export const CustomersPage: React.FC = () => {
               <CustomerListView
                 customers={filteredCustomers}
                 onCustomerClick={handleOpenCustomer}
-                onEdit={handleEditCustomer}
+                onEdit={canEditCustomer ? handleEditCustomer : undefined}
                 {...calibrationProps}
               />
             )}
@@ -293,7 +340,7 @@ export const CustomersPage: React.FC = () => {
               <CustomerCardView
                 customers={filteredCustomers}
                 onCustomerClick={handleOpenCustomer}
-                onEdit={handleEditCustomer}
+                onEdit={canEditCustomer ? handleEditCustomer : undefined}
                 {...calibrationProps}
               />
             )}
@@ -301,7 +348,7 @@ export const CustomersPage: React.FC = () => {
               <CustomerGridView
                 customers={filteredCustomers}
                 onCustomerClick={handleOpenCustomer}
-                onEdit={handleEditCustomer}
+                onEdit={canEditCustomer ? handleEditCustomer : undefined}
                 {...calibrationProps}
               />
             )}

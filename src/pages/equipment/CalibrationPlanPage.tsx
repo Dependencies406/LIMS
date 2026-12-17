@@ -1,8 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useEquipment } from '../../hooks/useEquipment';
 import { equipmentControlService as equipmentService } from '../../services/equipmentControlService';
 import { daysUntilDue } from '../../services/equipmentStatus';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../hooks/useToast';
+import type { EquipmentDocument } from '../../types';
 
 function formatDate(d?: string): string {
   if (!d) return '—';
@@ -15,6 +18,47 @@ function daysUntil(dateStr?: string): number | null {
 
 export const CalibrationPlanPage: React.FC = () => {
   const { equipment, loading } = useEquipment();
+  // App fix 25 (2026-12-16): Upload Plan now stores the file (it only showed an alert before).
+  const { currentUser, isAdmin } = useAuth();
+  const { success, error: showError } = useToast();
+  const [planDocs, setPlanDocs] = useState<EquipmentDocument[]>([]);
+  const [planBusy, setPlanBusy] = useState(false);
+  const loadPlanDocs = useCallback(async () => {
+    try {
+      setPlanDocs(await equipmentService.getPlanDocuments());
+    } catch (err) {
+      console.error('Failed to load plan documents:', err);
+    }
+  }, []);
+  useEffect(() => {
+    void loadPlanDocs();
+  }, [loadPlanDocs]);
+  const handlePlanUpload = async (file: File) => {
+    if (!currentUser) return;
+    setPlanBusy(true);
+    try {
+      await equipmentService.uploadPlanDocument(file, currentUser.email);
+      success(`Plan "${file.name}" uploaded`);
+      await loadPlanDocs();
+    } catch (err) {
+      showError((err as Error).message || 'Plan upload failed');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+  const handlePlanDelete = async (d: EquipmentDocument) => {
+    if (!window.confirm(`Delete plan document "${d.name}"? This cannot be undone.`)) return;
+    setPlanBusy(true);
+    try {
+      await equipmentService.deletePlanDocument(d.id, d.storagePath);
+      success(`"${d.name}" deleted`);
+      await loadPlanDocs();
+    } catch (err) {
+      showError((err as Error).message || 'Delete failed');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
 
   // Only calibration-controlled equipment
   const calEquipment = useMemo(
@@ -58,14 +102,13 @@ export const CalibrationPlanPage: React.FC = () => {
             <span className="text-gray-300">/</span>
             <div>
               <h1 className="text-xl font-bold text-gray-900">Calibration Plan</h1>
-              <p className="text-sm text-gray-500 mt-0.5">LAB-FM-QP-05-007 — reviewed every 4 months</p>
             </div>
           </div>
           <label
             htmlFor="plan-upload-input"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white text-sm font-medium rounded-lg hover:bg-primary-700 transition-colors cursor-pointer"
+            className={`inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white text-sm font-medium rounded-lg hover:bg-primary-700 transition-colors cursor-pointer ${planBusy ? 'opacity-50 pointer-events-none' : ''}`}
           >
-            + Upload Plan
+            {planBusy ? 'Uploading…' : '+ Upload Plan'}
             <input
               id="plan-upload-input"
               type="file"
@@ -73,7 +116,7 @@ export const CalibrationPlanPage: React.FC = () => {
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) alert(`Plan upload for: ${f.name}\n(Backend integration not yet connected.)`);
+                if (f) void handlePlanUpload(f);
                 e.target.value = '';
               }}
             />
@@ -101,19 +144,39 @@ export const CalibrationPlanPage: React.FC = () => {
         {/* Plan Documents Card */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
           <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100">
-            <h3 className="text-sm font-semibold text-gray-700">Plan Documents (LAB-FM-QP-05-007)</h3>
-            <span className="text-xs text-gray-400">0 files</span>
+            <h3 className="text-sm font-semibold text-gray-700">Plan Documents</h3>
+            <span className="text-xs text-gray-400">{planDocs.length} {planDocs.length === 1 ? 'file' : 'files'}</span>
           </div>
-          <div className="px-5 py-6 text-center text-sm text-gray-400">
-            No plan documents uploaded yet. Use the &ldquo;Upload Plan&rdquo; button above.
-          </div>
+          {planDocs.length === 0 ? (
+            <div className="px-5 py-6 text-center text-sm text-gray-400">
+              No plan documents uploaded yet. Use the &ldquo;Upload Plan&rdquo; button above.
+            </div>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {planDocs.map((d) => (
+                <li key={d.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-sm">
+                  <a href={d.url} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline truncate">
+                    {d.name}
+                  </a>
+                  <span className="flex items-center gap-3 shrink-0 text-xs text-gray-400">
+                    {d.uploadedAt ? new Date(d.uploadedAt).toLocaleDateString('en-GB') : ''}
+                    {isAdmin && (
+                      <button type="button" className="text-red-600 hover:underline" disabled={planBusy} onClick={() => void handlePlanDelete(d)}>
+                        Delete
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {/* Calibration Schedule */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-5 py-3.5 border-b border-gray-100">
             <h3 className="text-sm font-semibold text-gray-700">Calibration Schedule</h3>
-            <p className="text-xs text-gray-400 mt-0.5">Click any row to open equipment details</p>
+            <p className="text-xs text-gray-400 mt-0.5">Click an equipment ID to open its details</p>
           </div>
           {calEquipment.length === 0 ? (
             <div className="p-8 text-center text-gray-400 text-sm">

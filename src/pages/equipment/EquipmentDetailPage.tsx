@@ -2,7 +2,7 @@
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useEquipmentDetail } from '../../hooks/useEquipment';
 import { equipmentService, EQUIPMENT_CATEGORIES } from '../../services/equipmentControlService';
-import { canRecordReceipt } from '../../services/equipmentStatus';
+import { calibrationEventIssue, canRecordReceipt, hasNoResult } from '../../services/equipmentStatus';
 import { conversionEquationService } from '../../services/conversionEquationService';
 import { deleteField } from '../../services/firebase';
 import {
@@ -18,10 +18,13 @@ import { useToast } from '../../hooks/useToast';
 import { usePermission } from '../../hooks/usePermission';
 import { FilePreviewModal } from '../../components/FilePreviewModal';
 import { UsageLogEditModal } from '../../components/UsageLogEditModal';
+import { EquipmentStatusActionModal, type EquipmentStatusAction } from '../../components/EquipmentStatusActionModal';
+import { TemplateSelectorModal } from '../../components/TemplateSelectorModal';
+import type { PdfTemplate } from '../../modules/pdf-template-builder/types';
 import { linkedJobLines } from '../../utils/usageLogJob';
 import type {
   EquipmentRecord, EquipmentDocument, CalibrationEvent, EquipmentAttachment, UsageLog,
-  ConversionEquation, EquationCoefficient, EquipmentConstant,
+  ConversionEquation, EquationCoefficient, EquipmentConstant, EquipmentStatusChange,
 } from '../../types';
 import type { User } from '../../types';
 
@@ -558,6 +561,13 @@ function OverviewTab({
           {eq.traceability && <FieldRow label="Traceability" value={eq.traceability} />}
           {eq.usageRange && <FieldRow label="Usage Range" value={eq.usageRange} />}
           {eq.usageCriteria && <FieldRow label="Usage Criteria" value={eq.usageCriteria} />}
+          {/* App fix 25 (2026-12-16): the Usage Period typed in the wizard is now shown. */}
+          {(eq.usagePeriodStart || eq.usagePeriodEnd) && (
+            <FieldRow
+              label="Usage Period"
+              value={`${eq.usagePeriodStart ? formatDate(eq.usagePeriodStart) : '—'} to ${eq.usagePeriodEnd ? formatDate(eq.usagePeriodEnd) : '—'}`}
+            />
+          )}
         </div>
       </SectionCard>
 
@@ -659,11 +669,11 @@ function OverviewTab({
 // ─── Documents Tab ───────────────────────────────────────────────────────────
 
 const DOC_LABELS: Partial<Record<EquipmentDocument['docType'], string>> = {
-  verification: 'LAB-FM-QP-05-001 — Verification',
-  registration: 'LAB-FM-QP-05-002 — Registration Request',
+  verification: 'Verification',
+  registration: 'Registration Request',
   spec_sheet: 'Specification Sheet',
   certificate: 'Calibration Certificate',
-  retirement: 'LAB-FM-QP-05-008 — Retirement Request',
+  retirement: 'Retirement Request',
 };
 
 const DOC_ICONS: Partial<Record<EquipmentDocument['docType'], string>> = {
@@ -1125,8 +1135,15 @@ function CalibrationTab({
   const { currentUser } = useAuth();
   const { success, error: showError } = useToast();
 
+  // App fix 21: a calibration or received date needs a result.
+  const resultIssue = calibrationEventIssue({
+    result: form.result || undefined,
+    calibrationDate: form.calibrationDate || undefined,
+    receivedDate: form.receivedDate || undefined,
+  });
+
   async function handleSave() {
-    if (!form.sentDate || !form.calibrationLab) return;
+    if (!form.sentDate || !form.calibrationLab || resultIssue) return;
     setSaving(true);
     try {
       await onAdd({
@@ -1254,7 +1271,9 @@ function CalibrationTab({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1.5">Result</label>
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                Result {(form.calibrationDate || form.receivedDate) && <span className="text-red-500">*</span>}
+              </label>
               <select
                 value={form.result}
                 onChange={(e) => setForm((f) => ({ ...f, result: e.target.value as any }))}
@@ -1293,6 +1312,9 @@ function CalibrationTab({
               />
             </div>
           </div>
+          {resultIssue && (
+            <p className="px-5 pb-2 text-xs text-red-600" data-testid="calibration-result-required">{resultIssue}</p>
+          )}
           <div className="flex gap-2 justify-end px-5 pb-5">
             <button
               onClick={() => setAdding(false)}
@@ -1302,7 +1324,7 @@ function CalibrationTab({
             </button>
             <button
               onClick={handleSave}
-              disabled={!form.sentDate || !form.calibrationLab || saving}
+              disabled={!form.sentDate || !form.calibrationLab || !!resultIssue || saving}
               className="px-5 py-2 bg-primary-600 text-white text-sm font-semibold rounded-lg hover:bg-primary-700 disabled:opacity-40 transition-colors"
             >
               {saving ? 'Saving…' : 'Save Event'}
@@ -1433,6 +1455,14 @@ function CalibrationTab({
                           {ev.result.toUpperCase()}
                         </span>
                       )}
+                      {hasNoResult(ev) && (
+                        <span
+                          className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800"
+                          title="Saved with a date but no result before app fix 21; not counted as Pass."
+                        >
+                          NO RESULT
+                        </span>
+                      )}
                       <span className="text-xs text-gray-400">{formatTs(ev.createdAt)}</span>
                     </div>
                   </div>
@@ -1466,15 +1496,35 @@ function CalibrationTab({
 
 // ─── History Tab ──────────────────────────────────────────────────────────────
 
-function HistoryTab({ equipment }: { equipment: EquipmentRecord }) {
+function HistoryTab({ equipment, refreshKey }: { equipment: EquipmentRecord; refreshKey: number }) {
+  // App fixes 17 / 26: Return to service and Undo retirement, from statusChanges.
+  const [changes, setChanges] = useState<EquipmentStatusChange[]>([]);
+  useEffect(() => {
+    let alive = true;
+    equipmentService
+      .getStatusChanges(equipment.id)
+      .then((list) => alive && setChanges(list))
+      .catch(console.error);
+    return () => {
+      alive = false;
+    };
+  }, [equipment.id, refreshKey]);
+  const label = (s: string) => equipmentService.getStatusLabel(s as any);
   const events = [
+    ...changes.map((c) => ({
+      ts: c.at,
+      label: c.action === 'return_to_service' ? 'Returned to service' : 'Retirement undone',
+      detail:
+        `${label(c.fromStatus)} → ${label(c.toStatus)} by ${c.byName || c.byUid}. Reason: ${c.reason}` +
+        (c.evidenceName ? ` · Evidence: ${c.evidenceName}` : ''),
+    })),
     { ts: equipment.updatedAt, label: 'Last updated', detail: `Status: ${equipmentService.getStatusLabel(equipment.status as any)}` },
     { ts: equipment.createdAt, label: 'Equipment registered', detail: `by ${equipment.createdBy}` },
   ].filter((e) => e.ts);
 
   return (
     <SectionCard>
-      <SectionHeader title="Audit Trail" />
+      <SectionHeader title="History" />
       <div className="divide-y divide-gray-50">
         {events.map((ev, idx) => (
           <div key={idx} className="px-5 py-3.5 flex gap-4 items-start">
@@ -1774,6 +1824,15 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
     }
     if (!inputUnit.trim()) { setError('Please enter an input unit.'); return; }
     if (!outputUnit.trim()) { setError('Please enter an output unit.'); return; }
+    // App fix 24 (2026-12-16): a coefficient or divisor that is not a number was saved as 0
+    // without a word. Refuse it instead (commas as thousands separators are still fine).
+    const notANumber = (raw: string) => raw.trim() === '' || !Number.isFinite(Number(raw.replace(/,/g, '')));
+    const badCoeff = coefficients.findIndex((c) => notANumber(c.raw ?? String(c.value)));
+    if (badCoeff !== -1) {
+      setError(`Coefficient ${badCoeff} is not a number. Enter a number (0 if it is not used).`);
+      return;
+    }
+    if (notANumber(divisorRaw)) { setError('Divisor must be a number.'); return; }
     const divisorNum = parseCoeffValue(divisorRaw);
     if (divisorNum === 0) { setError('Divisor cannot be zero.'); return; }
 
@@ -1830,6 +1889,12 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
         if (editing.rangeMin !== undefined && rangeMinRaw.trim() === '') clears.rangeMin = deleteField();
         if (editing.rangeMax !== undefined && rangeMaxRaw.trim() === '') clears.rangeMax = deleteField();
         if (editing.resolution !== undefined && resolutionRaw.trim() === '') clears.resolution = deleteField();
+        // App fix 24: the same for u_cal, A, B, C and Notes — blanking them now clears them.
+        if (editing.uCal !== undefined && uCalRaw.trim() === '') clears.uCal = deleteField();
+        if (editing.uA !== undefined && uARaw.trim() === '') clears.uA = deleteField();
+        if (editing.uB !== undefined && uBRaw.trim() === '') clears.uB = deleteField();
+        if (editing.uC !== undefined && uCRaw.trim() === '') clears.uC = deleteField();
+        if (editing.notes !== undefined && editing.notes !== '' && notes.trim() === '') clears.notes = deleteField();
 
         await conversionEquationService.update(equipmentId, editing.id, { ...payload, ...clears } as typeof payload);
         saved = {
@@ -1838,6 +1903,11 @@ function EquationConfigModal({ equipmentId, editing, existingEquations, onSave, 
           rangeMin: 'rangeMin' in clears ? undefined : payload.rangeMin ?? editing.rangeMin,
           rangeMax: 'rangeMax' in clears ? undefined : payload.rangeMax ?? editing.rangeMax,
           resolution: 'resolution' in clears ? undefined : payload.resolution ?? editing.resolution,
+          uCal: 'uCal' in clears ? undefined : payload.uCal ?? editing.uCal,
+          uA: 'uA' in clears ? undefined : payload.uA ?? editing.uA,
+          uB: 'uB' in clears ? undefined : payload.uB ?? editing.uB,
+          uC: 'uC' in clears ? undefined : payload.uC ?? editing.uC,
+          notes: 'notes' in clears ? undefined : payload.notes ?? editing.notes,
           updatedAt: new Date(),
         };
         success('Equation updated');
@@ -2793,12 +2863,39 @@ export const EquipmentDetailPage: React.FC = () => {
     updateUsageLog,
     deleteUsageLog,
     setEquipment,
+    refreshDocuments,
   } = useEquipmentDetail(id);
 
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [previewDoc, setPreviewDoc] = useState<EquipmentDocument | null>(null);
   const [editingLog, setEditingLog] = useState<UsageLog | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
+  // App fixes 17 / 26
+  const [statusAction, setStatusAction] = useState<EquipmentStatusAction | null>(null);
+  const [historyKey, setHistoryKey] = useState(0);
+
+  async function handleStatusAction(reason: string, evidence: File | null) {
+    if (!id || !currentUser || !statusAction) return;
+    const by = {
+      uid: currentUser.uid,
+      name: currentUser.displayName || `${currentUser.firstName || ''} ${currentUser.lastName || ''}`.trim() || currentUser.email,
+      email: currentUser.email,
+    };
+    try {
+      const to =
+        statusAction === 'return_to_service'
+          ? await equipmentService.returnToService(id, reason, evidence as File, by)
+          : await equipmentService.undoRetirement(id, reason, by);
+      success(`${id} is now ${equipmentService.getStatusLabel(to as any)}`);
+      setStatusAction(null);
+      const eq = await equipmentService.getEquipmentById(id);
+      setEquipment(eq);
+      setHistoryKey((k) => k + 1);
+      if (statusAction === 'return_to_service') await refreshDocuments();
+    } catch (err: unknown) {
+      showError((err as Error).message || 'The status could not be changed');
+    }
+  }
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: 'overview', label: 'Overview' },
@@ -2864,12 +2961,14 @@ export const EquipmentDetailPage: React.FC = () => {
     success(`Renamed to "${newName}"`);
   }
 
-  async function handlePreviewRecord() {
+  const [showRecordPicker, setShowRecordPicker] = useState(false);
+
+  async function handlePreviewRecord(template: PdfTemplate) {
+    setShowRecordPicker(false);
     if (!equipment) return;
     try {
-      const { generateEquipmentDatasheetBytes } = await import('../../services/equipmentExportService');
-      const bytes = await generateEquipmentDatasheetBytes(equipment, calibrationEvents);
-      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const { generatePdfBlob } = await import('../../services/equipmentTemplatePrintService');
+      const { blob } = await generatePdfBlob(template, { kind: 'record', equipment, calibrationEvents });
       const url = URL.createObjectURL(blob);
       window.open(url, '_blank');
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
@@ -2955,7 +3054,7 @@ export const EquipmentDetailPage: React.FC = () => {
             {/* Actions */}
             <div className="flex items-center gap-2 flex-shrink-0">
               <button
-                onClick={handlePreviewRecord}
+                onClick={() => setShowRecordPicker(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-gray-300 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -2970,6 +3069,22 @@ export const EquipmentDetailPage: React.FC = () => {
               >
                 + Usage Log
               </Link>
+              {isAdmin && (equipment.status === 'out_of_service' || equipment.status === 'halted') && (
+                <button
+                  onClick={() => setStatusAction('return_to_service')}
+                  className="px-3 py-1.5 border border-green-300 text-green-700 text-sm font-medium rounded-lg hover:bg-green-50 transition-colors"
+                >
+                  Return to service
+                </button>
+              )}
+              {isAdmin && equipment.status === 'retired' && (
+                <button
+                  onClick={() => setStatusAction('undo_retirement')}
+                  className="px-3 py-1.5 border border-gray-300 text-gray-700 text-sm font-medium rounded-lg hover:bg-gray-50 transition-colors"
+                >
+                  Undo retirement
+                </button>
+              )}
               {isAdmin && equipment.status !== 'retired' && (
                 <Link
                   to={`/equipment/${id}/retire`}
@@ -3046,7 +3161,7 @@ export const EquipmentDetailPage: React.FC = () => {
             isAdmin={isAdmin}
           />
         )}
-        {activeTab === 'history' && <HistoryTab equipment={equipment} />}
+        {activeTab === 'history' && <HistoryTab equipment={equipment} refreshKey={historyKey} />}
         {activeTab === 'equations' && (
           <ConversionEquationTab
             equipmentId={id!}
@@ -3063,6 +3178,15 @@ export const EquipmentDetailPage: React.FC = () => {
         )}
       </div>
 
+      {statusAction && (
+        <EquipmentStatusActionModal
+          action={statusAction}
+          equipmentId={equipment.id}
+          onCancel={() => setStatusAction(null)}
+          onConfirm={handleStatusAction}
+        />
+      )}
+
       {/* Usage log edit modal */}
       {editingLog && (
         <UsageLogEditModal
@@ -3077,6 +3201,13 @@ export const EquipmentDetailPage: React.FC = () => {
         isOpen={previewDoc !== null}
         onClose={() => setPreviewDoc(null)}
         file={previewDoc ? toAttachment(previewDoc) : null}
+      />
+
+      <TemplateSelectorModal
+        isOpen={showRecordPicker}
+        onClose={() => setShowRecordPicker(false)}
+        onSelect={handlePreviewRecord}
+        scope="equipmentControlRecord"
       />
     </div>
   );

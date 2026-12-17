@@ -4,6 +4,7 @@ import type {
   UsageLog,
   CalibrationEvent,
   EquipmentDocument,
+  EquipmentStatusChange,
 } from '../types';
 import {
   db,
@@ -26,7 +27,7 @@ import {
   getDownloadURL,
   deleteObject,
 } from './firebase';
-import { deriveEquipmentStatus, statusAfterCalibrationEvent } from './equipmentStatus';
+import { calibrationEventIssue, deriveEquipmentStatus, statusAfterCalibrationEvent } from './equipmentStatus';
 
 // ─── Helper ─────────────────────────────────────────────────────────────────
 
@@ -160,6 +161,8 @@ export interface EquipmentInput {
   requiresCalibration: boolean;
   calibrationInterval?: number;
   calibrationProcedure?: string;
+  /** App fix 22 (2026-12-16): asked by the registration wizard when calibration is required. */
+  nextCalibrationDate?: string;
   externalProvider: boolean;
   /** Selectable as a reference standard in a record's `standard` column (ADR-014 D3). */
   isReferenceStandard?: boolean;
@@ -261,6 +264,7 @@ export const equipmentControlService = {
       requiresCalibration: input.requiresCalibration,
       calibrationInterval: input.calibrationInterval || null,
       calibrationProcedure: input.calibrationProcedure || '',
+      ...(input.nextCalibrationDate ? { nextCalibrationDate: input.nextCalibrationDate } : {}),
       externalProvider: input.externalProvider,
       capacity: input.capacity || '',
       usageRange: input.usageRange || '',
@@ -294,6 +298,106 @@ export const equipmentControlService = {
     await updateDoc(doc(db, 'equipmentControl', id), {
       status,
       updatedAt: serverTimestamp(),
+    });
+  },
+
+  /**
+   * App fix 17 (owner, 2026-12-16): Admin returns an Out of Service / Halted equipment to service,
+   * with a required reason and the check evidence (e.g. an intermediate check), kept as a
+   * Verification document. The new status follows the due date (Active / Due Soon / Overdue).
+   * Logged in statusChanges with who and when.
+   */
+  async returnToService(
+    id: string,
+    reason: string,
+    evidence: File,
+    by: { uid: string; name: string; email: string }
+  ): Promise<EquipmentStatus> {
+    const text = (reason || '').trim();
+    if (!text) throw new Error('Give the reason for returning the equipment to service.');
+    if (!evidence) throw new Error('Attach the check evidence (e.g. the intermediate check record).');
+    const eq = await this.getEquipmentById(id);
+    if (!eq) throw new Error('Equipment not found');
+    const stored = await this.getStoredStatus(id);
+    if (stored !== 'out_of_service' && stored !== 'halted') {
+      throw new Error('Only Out of Service or Halted equipment can be returned to service.');
+    }
+    const document = await this.uploadDocument(id, 'verification', evidence, by.email);
+    const toStatus = deriveEquipmentStatus(null, eq.requiresCalibration, eq.nextCalibrationDate, new Date());
+    // The log first: if it cannot be written, the status is not changed either.
+    await addDoc(collection(db, 'equipmentControl', id, 'statusChanges'), {
+      action: 'return_to_service',
+      fromStatus: stored,
+      toStatus,
+      reason: text,
+      evidenceDocumentId: document.id,
+      evidenceName: document.name,
+      evidencePath: document.storagePath || '',
+      byUid: by.uid,
+      byName: by.name,
+      at: serverTimestamp(),
+    });
+    await this.updateStatus(id, toStatus);
+    return toStatus;
+  },
+
+  /**
+   * App fix 26 (owner, 2026-12-16): Admin undoes a retirement with a required reason. The new status
+   * follows the due date; a dated line is added to the notes; logged in statusChanges.
+   */
+  async undoRetirement(id: string, reason: string, by: { uid: string; name: string }): Promise<EquipmentStatus> {
+    const text = (reason || '').trim();
+    if (!text) throw new Error('Give the reason for undoing the retirement.');
+    const eq = await this.getEquipmentById(id);
+    if (!eq) throw new Error('Equipment not found');
+    const stored = await this.getStoredStatus(id);
+    if (stored !== 'retired') throw new Error('Only retired equipment can have its retirement undone.');
+    const toStatus = deriveEquipmentStatus(null, eq.requiresCalibration, eq.nextCalibrationDate, new Date());
+    const today = new Date();
+    const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const line = `[${date}] Retirement undone by ${by.name}: ${text}`;
+    // The log first: if it cannot be written, the retirement is not undone either.
+    await addDoc(collection(db, 'equipmentControl', id, 'statusChanges'), {
+      action: 'undo_retirement',
+      fromStatus: 'retired',
+      toStatus,
+      reason: text,
+      byUid: by.uid,
+      byName: by.name,
+      at: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'equipmentControl', id), {
+      status: toStatus,
+      notes: eq.notes ? `${eq.notes}\n${line}` : line,
+      updatedAt: serverTimestamp(),
+    });
+    return toStatus;
+  },
+
+  /** The status as stored (not derived from the due date). */
+  async getStoredStatus(id: string): Promise<EquipmentStatus | null> {
+    const snap = await getDoc(doc(db, 'equipmentControl', id));
+    return snap.exists() ? ((snap.data().status as EquipmentStatus) ?? null) : null;
+  },
+
+  /** App fixes 17 / 26: the equipment's status changes by Admin action, newest first. */
+  async getStatusChanges(id: string): Promise<EquipmentStatusChange[]> {
+    const snap = await getDocs(query(collection(db, 'equipmentControl', id, 'statusChanges'), orderBy('at', 'desc')));
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        action: data.action as EquipmentStatusChange['action'],
+        fromStatus: data.fromStatus as EquipmentStatus,
+        toStatus: data.toStatus as EquipmentStatus,
+        reason: (data.reason as string) || '',
+        evidenceDocumentId: (data.evidenceDocumentId as string) || undefined,
+        evidenceName: (data.evidenceName as string) || undefined,
+        evidencePath: (data.evidencePath as string) || undefined,
+        byUid: (data.byUid as string) || '',
+        byName: (data.byName as string) || '',
+        at: toDate(data.at),
+      };
     });
   },
 
@@ -391,12 +495,19 @@ export const equipmentControlService = {
       { ...cleanLog, createdAt: serverTimestamp() }
     );
 
-    if (log.overallResult === 'fail' || log.equipmentCondition === 'abnormal') {
-      await this.updateStatus(equipmentId, 'out_of_service');
-    } else if (log.documentCheck === 'expired') {
+    // App fix 18 (2026-12-16): a usage log never moves equipment that is Pending
+    // Approval or Retired (firestore.rules refuse that too), and writes nothing
+    // when the status would not change.
+    const needsOutOfService = log.overallResult === 'fail' || log.equipmentCondition === 'abnormal';
+    if (needsOutOfService || log.documentCheck === 'expired') {
       const eq = await this.getEquipmentById(equipmentId);
-      if (eq?.status === 'active') {
-        await this.updateStatus(equipmentId, 'overdue');
+      const stored = eq?.status;
+      if (stored && stored !== 'pending' && stored !== 'retired') {
+        if (needsOutOfService) {
+          if (stored !== 'out_of_service') await this.updateStatus(equipmentId, 'out_of_service');
+        } else if (stored === 'active') {
+          await this.updateStatus(equipmentId, 'overdue');
+        }
       }
     }
 
@@ -439,6 +550,9 @@ export const equipmentControlService = {
     equipmentId: string,
     event: Omit<CalibrationEvent, 'id' | 'createdAt'>
   ): Promise<string> {
+    // App fix 21: a dated event needs a result.
+    const issue = calibrationEventIssue(event);
+    if (issue) throw new Error(issue);
     // Firestore rejects undefined field values — strip them before writing
     const payload = Object.fromEntries(
       Object.entries({ ...event, createdAt: serverTimestamp() })
@@ -463,6 +577,13 @@ export const equipmentControlService = {
       Object.entries(updates).filter(([, v]) => v !== undefined)
     );
     const eventRef = doc(db, 'equipmentControl', equipmentId, 'calibrationEvents', eventId);
+    // App fix 21: the event as it will stand must not be dated without a result.
+    const current = await getDoc(eventRef);
+    const issue = calibrationEventIssue({ ...(current.exists() ? current.data() : {}), ...clean } as Pick<
+      CalibrationEvent,
+      'result' | 'calibrationDate' | 'receivedDate'
+    >);
+    if (issue) throw new Error(issue);
     await updateDoc(eventRef, clean);
 
     // Apply the outcome of the event as it now stands (existing fields + updates)
@@ -510,7 +631,11 @@ export const equipmentControlService = {
   ): Promise<EquipmentDocument> {
     const date = new Date().toISOString().split('T')[0];
     const sanitized = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const path = `equipmentControl/${equipmentId}/${docType}/${date}_${sanitized}`;
+    // App fix 23 (2026-12-16): a unique part in the stored name. Thai letters become '_',
+    // so two Thai-named files of one type on one day had the same path and the second
+    // overwrote the first. The shown name (file.name) is unchanged.
+    const unique = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const path = `equipmentControl/${equipmentId}/${docType}/${date}_${unique}_${sanitized}`;
 
     const fileRef = storageRef(storage, path);
     const uploadTask = uploadBytesResumable(fileRef, file);
@@ -615,7 +740,9 @@ export const equipmentControlService = {
   ): Promise<EquipmentDocument> {
     const date = new Date().toISOString().split('T')[0];
     const sanitized = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const path = `equipmentControl/_common/cal_plan/${date}_${sanitized}`;
+    // App fix 23/25: a unique part so two plans with Thai names on one day never share a path.
+    const unique = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const path = `equipmentControl/_common/cal_plan/${date}_${unique}_${sanitized}`;
 
     const fileRef = storageRef(storage, path);
     const uploadTask = uploadBytesResumable(fileRef, file);

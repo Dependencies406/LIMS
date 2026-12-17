@@ -152,7 +152,10 @@ export class StaffPdfService {
   ): OpenPrintResult {
     const url = URL.createObjectURL(blob);
     try {
-      const win = window.open('', '_blank', 'noopener,noreferrer');
+      // App fixes 4 / 32 (2026-12-16): with 'noopener' window.open returns null (the tab
+      // still opens blank), so printing always fell back. Open normally, then cut the link back.
+      const win = window.open('', '_blank');
+      if (win) win.opener = null;
       if (!win) {
         this.downloadBlob(url, fileName);
         return 'downloaded-fallback';

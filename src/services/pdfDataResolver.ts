@@ -650,6 +650,9 @@ export class PdfDataResolver {
     if (element.type === 'documents-table') {
       return 'Documents Index Table';
     }
+    if (element.type === 'lab-equipment-table') {
+      return 'Lab Equipment Table';
+    }
     return element.type.charAt(0).toUpperCase() + element.type.slice(1);
   }
 

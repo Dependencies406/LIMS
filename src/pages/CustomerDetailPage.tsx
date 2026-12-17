@@ -109,7 +109,7 @@ export const CustomerDetailPage: React.FC = () => {
 
   const rows = useMemo(
     () =>
-      buildEquipmentRows(jobs, new Date())
+      buildEquipmentRows(jobs, new Date(), { completedOnly: true })
         .filter((r) => r.customerCode === customerCode)
         // Newest calibration first; undated rows last.
         .sort((a, b) => b.calibrationDate.localeCompare(a.calibrationDate)),
@@ -180,11 +180,13 @@ export const CustomerDetailPage: React.FC = () => {
               {customer.email && <div>Email: {customer.email}</div>}
             </div>
           </div>
-          <div>
-            <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setShowEditModal(true)}>
-              Edit customer
-            </button>
-          </div>
+          {canEditCustomer && (
+            <div>
+              <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setShowEditModal(true)}>
+                Edit customer
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="card p-6 mb-6">

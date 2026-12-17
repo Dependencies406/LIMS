@@ -22,6 +22,7 @@ import type {
   DocumentsTableElement,
   TrebTableElement,
   TrainingTableElement,
+  LabEquipmentTableElement,
   RecordTableElement,
   StandardsTableElement,
   RecordTableOverflowMode,
@@ -30,6 +31,7 @@ import { assertNever } from '../modules/pdf-template-builder/types';
 import { renderEquipmentTable, computeEquipmentTableLayout, measureEquipmentTableRows } from './pdf-renderers/renderEquipmentTable';
 import { renderDocumentsTable, computeDocumentsTableLayout, measureDocumentsTableRows } from './pdf-renderers/renderDocumentsTable';
 import { renderTrainingTable, computeTrainingTableLayout, measureTrainingTableRows } from './pdf-renderers/renderTrainingTable';
+import { renderLabEquipmentTable, computeLabEquipmentTableLayout, measureLabEquipmentTableRows, labEquipmentRows } from './pdf-renderers/renderLabEquipmentTable';
 import { renderStandardsTable } from './pdf-renderers/renderStandardsTable';
 import { renderRecordChart } from './pdf-renderers/renderRecordChart';
 import { renderRecordTable, getRecordTableColumns, computeSectionSpans, formatRecordValueForPdf, computeRecordTableLayout, resolveRecordTableCellLines, clampRecordTableMaxWrapLines, recordTableSource, recordTableResolutionDecimals, applyRecordTableFont, recordTableFonts, hasRecordTableHeaderRows, placeRecordTableHeaderGrid, layoutRecordTableHeader } from './pdf-renderers/renderRecordTable';
@@ -351,6 +353,9 @@ export class PdfTemplateRenderer {
   private getPaginationMode(el: PdfElement): 'static' | 'dynamic' {
     if (el.paginationMode) return el.paginationMode;
     if (el.overflowRole) return el.overflowRole;
+    // Phase 99A: the lab equipment table is dynamic by default, like the
+    // other variable-length tables below.
+    if (el.type === 'lab-equipment-table') return 'dynamic';
     // Tables that render variable-length data (equipment, documents, training,
     // treb, record) default to dynamic so they paginate automatically — Phase
     // 48B added training-table, so an older saved training table with no
@@ -441,6 +446,8 @@ export class PdfTemplateRenderer {
         map.set(el.id, this.planDocumentsTableElement(el as DocumentsTableElement, jobData, pageDimensions, pdf));
       } else if (el.type === 'training-table') {
         map.set(el.id, this.planTrainingTableElement(el as TrainingTableElement, jobData, pageDimensions, pdf));
+      } else if (el.type === 'lab-equipment-table') {
+        map.set(el.id, this.planLabEquipmentTableElement(el as LabEquipmentTableElement, jobData, pageDimensions, pdf));
       } else if (el.type === 'record-table') {
         map.set(el.id, this.planRecordTableElement(el as RecordTableElement, jobData, pageDimensions, pdf));
       }
@@ -603,6 +610,24 @@ export class PdfTemplateRenderer {
       return;
     }
 
+    if (element.type === 'lab-equipment-table') {
+      const plan = plans.get(element.id);
+      if (!plan || plan.splitCount <= 1) {
+        this.renderLabEquipmentTableElement(pdf, element as LabEquipmentTableElement, jobData);
+        return;
+      }
+      if (k < plan.slices.length) {
+        const sl = plan.slices[k];
+        this.renderLabEquipmentTableElement(pdf, element as LabEquipmentTableElement, jobData, {
+          rowStart: sl.start,
+          rowEnd: sl.end,
+        });
+        return;
+      }
+      // Phase 99A: a finished split table draws nothing on later sub-pages.
+      return;
+    }
+
     if (element.type === 'record-table') {
       const plan = plans.get(element.id);
       if (!plan || plan.splitCount <= 1) {
@@ -695,6 +720,9 @@ export class PdfTemplateRenderer {
         break;
       case 'training-table':
         this.renderTrainingTableElement(pdf, element as TrainingTableElement, jobData);
+        break;
+      case 'lab-equipment-table':
+        this.renderLabEquipmentTableElement(pdf, element as LabEquipmentTableElement, jobData);
         break;
       case 'treb-table':
         await this.renderTrebTableElement(pdf, element as TrebTableElement, jobData, options);
@@ -1612,6 +1640,55 @@ export class PdfTemplateRenderer {
     slice?: { rowStart: number; rowEnd: number }
   ): void {
     renderTrainingTable(pdf, element, jobData as any, slice, this.getRendererHelpers());
+  }
+
+  // ── Lab equipment table (Phase 99A) ─────────────────────────────────────────
+
+  /**
+   * Measures header and per-row heights for a lab-equipment-table element with
+   * renderLabEquipmentTable.ts's own layout + measuring helpers, so slice
+   * boundaries align with what is drawn.
+   */
+  private measureLabEquipmentTableHeights(
+    pdf: jsPDF,
+    element: LabEquipmentTableElement,
+    jobData: PdfRenderJobData
+  ): { headerHeight: number; rowHeights: number[] } {
+    const rows = labEquipmentRows(element, jobData);
+    const helpers = this.getRendererHelpers();
+    const layout = computeLabEquipmentTableLayout(element, rows, helpers);
+    if (layout.columns.length === 0) return { headerHeight: 0, rowHeights: [] };
+    const { headerHeight, rowHeights } = measureLabEquipmentTableRows(pdf, layout, 0, rows.length, helpers);
+    return { headerHeight, rowHeights };
+  }
+
+  private planLabEquipmentTableElement(
+    element: LabEquipmentTableElement,
+    jobData: PdfRenderJobData,
+    pageDimensions: { width: number; height: number },
+    pdf: jsPDF
+  ): ElementSlicePlan {
+    const { headerHeight, rowHeights } = this.measureLabEquipmentTableHeights(pdf, element, jobData);
+    const viewport = this.getTableViewportHeight(element, pageDimensions);
+    const slices   = this.computeTableRowSlices(headerHeight, rowHeights, viewport);
+    return {
+      elementId:  element.id,
+      slices,
+      splitCount: Math.max(1, slices.length),
+    };
+  }
+
+  /**
+   * Lab equipment table (Equipment Register / calibration history / usage logs).
+   * Logic lives in: src/services/pdf-renderers/renderLabEquipmentTable.ts
+   */
+  private renderLabEquipmentTableElement(
+    pdf: jsPDF,
+    element: LabEquipmentTableElement,
+    jobData: PdfRenderJobData,
+    slice?: { rowStart: number; rowEnd: number }
+  ): void {
+    renderLabEquipmentTable(pdf, element, jobData as any, slice, this.getRendererHelpers());
   }
 
   /**

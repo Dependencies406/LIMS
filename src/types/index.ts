@@ -1191,6 +1191,13 @@ export interface RecorderTemplate {
   id: string;
   name: string;
   description?: string;
+  /**
+   * Phase 95A (X13/X17). Printed in the Excel Recorder header (95B). Both are
+   * optional (A1): absent and an empty string mean the same thing (not set).
+   * Never normalised, so a template without them is stored unchanged.
+   */
+  formCode?: string;      // Phase 95A (X13/X17). Lab form code, e.g. "FM-CAL-07". Optional (A1).
+  formRevision?: string;  // Phase 95A. Free text, e.g. "Rev.03" (A3). Optional (A1).
   /** Unique among templates with status 'active' (ADR-003). The PRIMARY type: always `equipmentTypeIds[0]`. */
   equipmentTypeId: string;
   /**
@@ -1564,6 +1571,67 @@ export interface CalibrationRecord {
   voidReason?: string;
   /** The record's status immediately before this void — restore returns here. Stored, never inferred (ADR-016 D5). */
   statusBeforeVoid?: RecordStatus;
+  /**
+   * Phase 95B: the latest Excel Recorder export of this Draft. Written only
+   * while Draft, by `recordExcelExport`; the latest export only (each export
+   * replaces it); never copied to a revision.
+   */
+  excelExport?: ExcelExportInfo;
+  /**
+   * Phase 95D1 (X12, D5): every Excel Recorder import into this Draft, oldest
+   * first. Written only while Draft, by `saveExcelImport` (one entry per
+   * import, in the same transaction as the Draft content); never copied to a
+   * revision.
+   */
+  excelImports?: ExcelImportInfo[];   // every import, oldest first (D5); written only while Draft; never copied to a revision
+}
+
+/**
+ * Phase 95B (X3/X12): one Excel Recorder export of a Draft — written into the
+ * file's hidden `_meta` sheet and onto the Draft, so an import (95C/95D) can
+ * check the file belongs to this Draft and that the Draft was not changed
+ * since (`draftFingerprint`).
+ */
+export interface ExcelExportInfo {
+  exportId: string;
+  /** ISO 8601, UTC. */
+  exportedAt: string;
+  /** The exporting user's uid. */
+  exportedBy: string;
+  exportedByName: string;
+  /** The record's pinned template version at export. */
+  templateVersion: number;
+  /** `draftFingerprint(template, savedDraft)`: 64 uppercase hex characters. */
+  draftFingerprint: string;
+  formatVersion: 1;
+}
+
+/** Phase 95D1 (X9/X16, D2): one Job item value an import changed, confirmed by the user. */
+export interface ExcelImportJobItemChange {
+  field: 'calibrationDate' | 'uucResolution' | 'uucUnit';
+  label: string;
+  from: string;   // the Job item value before (trimmed text, '' when absent)
+  to: string;     // the file value written to the Job item
+}
+
+/**
+ * Phase 95D1 (X12, X10/X14, D4, D5): one Excel Recorder import into a Draft.
+ * The original file is kept in Storage at `storagePath` as the lab's original
+ * observations (ISO/IEC 17025:2017 7.5); it is never overwritten or deleted.
+ */
+export interface ExcelImportInfo {
+  exportId: string;            // the imported file's exportId (X12)
+  importedAt: string;          // ISO 8601 UTC
+  importedBy: string;          // uid
+  importedByName: string;
+  fileName: string;            // as picked by the user
+  storagePath: string;         // records/{recordId}/excelImports/{SHA256}
+  sha256: string;              // 64 uppercase hex of the stored bytes
+  bytes: number;
+  templateVersion: number;     // the record's pinned version
+  performedBy: string;         // trimmed, never ''
+  recordRemark: string;        // trimmed, '' when none (template with directions: always '')
+  jobItemChanges: ExcelImportJobItemChange[];   // [] when none
 }
 
 // ─── Company Information Types ────────────────────────────────────────────────
@@ -1709,6 +1777,25 @@ export interface EquipmentDocument {
   storagePath?: string;
   uploadedAt: Date;
   uploadedBy: string;
+}
+
+/**
+ * App fixes 17 and 26 (owner, 2026-12-16): an Admin action on the equipment's status, kept in
+ * equipmentControl/{id}/statusChanges (never changed or deleted).
+ */
+export interface EquipmentStatusChange {
+  id: string;
+  action: 'return_to_service' | 'undo_retirement';
+  fromStatus: EquipmentStatus;
+  toStatus: EquipmentStatus;
+  reason: string;
+  /** The check evidence (equipment document) for a return to service. */
+  evidenceDocumentId?: string;
+  evidenceName?: string;
+  evidencePath?: string;
+  byUid: string;
+  byName: string;
+  at: Date;
 }
 
 // ─── end Equipment Control ────────────────────────────────────────────────────

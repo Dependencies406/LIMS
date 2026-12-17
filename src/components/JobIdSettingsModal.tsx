@@ -152,7 +152,7 @@ export const JobIdSettingsModal: React.FC<JobIdSettingsModalProps> = ({
                   value={settings.organizationPrefix}
                   onChange={e => handleChange('organizationPrefix', e.target.value.toUpperCase())}
                   className="input w-full font-mono text-sm tracking-widest"
-                  placeholder="SCS"
+                  placeholder="LAB"
                   maxLength={10}
                 />
                 <p className="text-[10px] text-gray-400">Shown in{' '}

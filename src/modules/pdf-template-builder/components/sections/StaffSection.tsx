@@ -146,7 +146,7 @@ export const staffSectionComponents: ComponentDefinition[] = [
     name: 'Training Records Table',
     icon: 'ðŸ“‹',
     section: 'staff',
-    description: 'Full training history as a table (LAB-FM-QP-03-005). Columns are configurable.',
+    description: 'Full training history as a table. Columns are configurable.',
     defaultProperties: {
       type: 'training-table',
       dataSource: { type: 'trainingRecords', key: 'training.records' },

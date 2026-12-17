@@ -454,7 +454,7 @@ export const DocumentIndexManagerModal: React.FC<DocumentIndexManagerModalProps>
             <div className="bg-white rounded-lg p-6 max-w-md w-full">
               <h3 className="text-lg font-semibold text-gray-900 mb-2">Delete document?</h3>
               <p className="text-sm text-gray-600 mb-4">
-                This will remove <span className="font-medium">{confirmDelete.documentCode}</span> from the index.
+                This moves <span className="font-medium">{confirmDelete.documentCode}</span> to the Recycle Bin. It can be restored there, or deleted permanently there.
               </p>
               <div className="flex justify-end gap-2">
                 <Button variant="secondary" size="md" onClick={() => setConfirmDelete(null)} disabled={loading}>
@@ -466,9 +466,10 @@ export const DocumentIndexManagerModal: React.FC<DocumentIndexManagerModalProps>
                   onClick={async () => {
                     try {
                       setLoading(true);
-                      await documentIndexService.delete(confirmDelete.id);
+                      // App fix 47: moves to the Recycle Bin.
+                      await documentIndexService.delete(confirmDelete.id, currentUser?.uid ?? '');
                       await refresh();
-                      success('Document deleted.');
+                      success('Document moved to the Recycle Bin.');
                     } catch (e: any) {
                       showError(e?.message || 'Failed to delete document.');
                     } finally {

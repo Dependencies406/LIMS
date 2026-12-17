@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Job, Customer, User } from '../types';
 import { db, collection, onSnapshot, query, orderBy } from '../services/firebase';
@@ -11,12 +11,18 @@ import { useViewPreference } from '../hooks/useViewPreference';
 import { JobListView } from '../components/jobs/JobListView';
 import { JobCardView } from '../components/jobs/JobCardView';
 import { JobGridView } from '../components/jobs/JobGridView';
-import { exportService } from '../services/exportService';
 import { userService } from '../services/userService';
 import { certificateNumberConfigService } from '../services/certificateNumberConfigService';
 import { JobDashboardView } from '../components/jobs/JobDashboardView';
-import { computeJobDashboardStats } from '../utils/jobDashboardStats';
+import { computeJobDashboardStats, staffDisplayName } from '../utils/jobDashboardStats';
 import { computeJobTatStats } from '../utils/jobTatStats';
+import { useAuth } from '../contexts/AuthContext';
+import { getCompanyInfo } from '../services/companyInfoService';
+import { exportFileName } from '../services/listExport/listWorkbook';
+import { buildJobsWorkbook } from '../services/listExport/jobsWorkbook';
+import { downloadWorkbook } from '../services/listExport/downloadWorkbook';
+
+type DashboardType = { id: string; name: string; isActive: boolean };
 
 // Phase 93: "Jobs" (the list, default) | "Overview" (job dashboard), remembered per browser.
 type JobsTab = 'jobs' | 'overview';
@@ -32,7 +38,8 @@ const readStoredJobsTab = (): JobsTab => {
 export const JobsPage: React.FC = () => {
   const navigate = useNavigate();
   const { success, error: showError } = useToast();
-  
+  const { currentUser } = useAuth();
+
   const [jobs, setJobs] = useState<Job[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +47,7 @@ export const JobsPage: React.FC = () => {
   const [showJobModal, setShowJobModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   
   // View preferences with localStorage persistence
@@ -49,8 +56,10 @@ export const JobsPage: React.FC = () => {
   // Phase 93: tab switch + Overview data (users / equipment types loaded once, on first Overview open)
   const [activeTab, setActiveTab] = useState<JobsTab>(readStoredJobsTab);
   const [dashboardUsers, setDashboardUsers] = useState<User[]>([]);
-  const [dashboardTypes, setDashboardTypes] = useState<{ id: string; name: string; isActive: boolean }[]>([]);
+  const [dashboardTypes, setDashboardTypes] = useState<DashboardType[]>([]);
   const dashboardLoadStarted = useRef(false);
+  // Phase 97A: the one users / equipment-types load, shared by the Overview and the Excel export.
+  const dashboardLoad = useRef<{ users: Promise<User[]>; types: Promise<DashboardType[]> } | null>(null);
 
   const selectTab = (tab: JobsTab) => {
     setActiveTab(tab);
@@ -61,24 +70,28 @@ export const JobsPage: React.FC = () => {
     }
   };
 
+  // Starts the users / equipment-types load once (dashboardLoadStarted guard) and returns
+  // its two promises, so the export can wait for a load the Overview already started.
+  const startDashboardLoad = useCallback(() => {
+    if (!dashboardLoadStarted.current || !dashboardLoad.current) {
+      dashboardLoadStarted.current = true;
+      const users = userService.getAllUsers();
+      const types = certificateNumberConfigService
+        .getAllConfigs()
+        .then((configs) => configs.map(({ id, name, isActive }) => ({ id, name, isActive })));
+      users.then(setDashboardUsers, (err) => console.error('Error loading users for the Overview:', err));
+      types.then(setDashboardTypes, (err) => console.error('Error loading equipment types for the Overview:', err));
+      dashboardLoad.current = { users, types };
+    }
+    return dashboardLoad.current;
+  }, []);
+
   useEffect(() => {
     if (activeTab !== 'overview' || dashboardLoadStarted.current) return;
-    dashboardLoadStarted.current = true;
-    userService
-      .getAllUsers()
-      .then(setDashboardUsers)
-      .catch((err) => {
-        console.error('Error loading users for the Overview:', err);
-        showError('Failed to load staff names for the Overview');
-      });
-    certificateNumberConfigService
-      .getAllConfigs()
-      .then((configs) => setDashboardTypes(configs.map(({ id, name, isActive }) => ({ id, name, isActive }))))
-      .catch((err) => {
-        console.error('Error loading equipment types for the Overview:', err);
-        showError('Failed to load equipment types for the Overview');
-      });
-  }, [activeTab, showError]);
+    const { users, types } = startDashboardLoad();
+    users.catch(() => showError('Failed to load staff names for the Overview'));
+    types.catch(() => showError('Failed to load equipment types for the Overview'));
+  }, [activeTab, showError, startDashboardLoad]);
 
   // Load jobs from Firebase
   useEffect(() => {
@@ -113,7 +126,8 @@ export const JobsPage: React.FC = () => {
         ...doc.data(),
         createdAt: firestoreToDate(doc.data().createdAt),
         updatedAt: firestoreToDate(doc.data().updatedAt),
-      })) as Customer[];
+      // App fix 11: a customer in the Recycle Bin is not offered.
+      })).filter((c) => !(c as { isDeleted?: boolean }).isDeleted) as Customer[];
       setCustomers(customersData);
     }, (err) => {
       console.error('Error loading customers:', err);
@@ -131,18 +145,63 @@ export const JobsPage: React.FC = () => {
     navigate(`/jobs/${job.id}`);
   };
 
-  const handleExport = (type: 'csv' | 'summary') => {
+  // Phase 97A: one Excel file — Jobs and Items = the jobs on screen (search / status filter / order);
+  // Summary = the Overview numbers from ALL jobs (same calls and inputs as the Overview below).
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
     try {
-      if (type === 'csv') {
-        exportService.exportJobsToCSV(filteredJobs);
-        success('Jobs exported to CSV successfully');
-      } else if (type === 'summary') {
-        exportService.exportSummaryReport(filteredJobs);
-        success('Summary report generated successfully');
+      // Users and equipment types: wait for the shared load; a failure means no file.
+      let users: User[];
+      let equipmentTypes: DashboardType[];
+      try {
+        const load = startDashboardLoad();
+        [users, equipmentTypes] = await Promise.all([load.users, load.types]);
+      } catch (err) {
+        console.error('Error loading staff names / equipment types for the export:', err);
+        showError('Export failed: could not load staff names or equipment types');
+        return;
       }
-      setShowExportMenu(false);
+
+      let companyName = '';
+      try {
+        companyName = (await getCompanyInfo())?.companyName ?? '';
+      } catch {
+        companyName = ''; // no company name in the title; the export still goes ahead
+      }
+
+      const exportedAt = new Date();
+      const dashboard = computeJobDashboardStats({
+        jobs,
+        customers,
+        users,
+        equipmentTypes,
+        today: new Date(),
+      });
+      const tat = computeJobTatStats({ jobs, users });
+
+      const exportedBy = currentUser ? staffDisplayName(currentUser) : '';
+      const filterParts: string[] = [];
+      if (searchTerm !== '') filterParts.push(`Search "${searchTerm}"`);
+      if (statusFilter !== 'all') filterParts.push(`Status ${statusFilter}`);
+
+      const workbook = buildJobsWorkbook({
+        jobs: filteredJobs,
+        customers,
+        users,
+        equipmentTypes,
+        dashboard,
+        tat,
+        title: { companyName, listName: 'Jobs', exportedAt, exportedBy, filterText: filterParts.join(' · ') },
+        summaryTitle: { companyName, listName: 'Jobs summary', exportedAt, exportedBy },
+      });
+      await downloadWorkbook(workbook, exportFileName('Jobs', exportedAt));
+      success('Jobs exported to Excel');
     } catch (err) {
-      showError('Failed to export data');
+      console.error('Error exporting jobs:', err);
+      showError('Failed to export jobs');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -317,31 +376,14 @@ export const JobsPage: React.FC = () => {
           </div>
 
           <div className="flex gap-2">
-            {/* Export Menu */}
-            <div className="relative">
-              <button
-                onClick={() => setShowExportMenu(!showExportMenu)}
-                className="btn btn-secondary whitespace-nowrap"
-              >
-                📥 Export
-              </button>
-              {showExportMenu && (
-                <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-10">
-                  <button
-                    onClick={() => handleExport('csv')}
-                    className="w-full text-left px-4 py-2 hover:bg-gray-100 rounded-t-lg"
-                  >
-                    Export to CSV
-                  </button>
-                  <button
-                    onClick={() => handleExport('summary')}
-                    className="w-full text-left px-4 py-2 hover:bg-gray-100 rounded-b-lg"
-                  >
-                    Summary Report
-                  </button>
-                </div>
-              )}
-            </div>
+            {/* Export (Phase 97A: one Excel file — Jobs, Items, Summary) */}
+            <button
+              onClick={handleExport}
+              disabled={exporting}
+              className="btn btn-secondary whitespace-nowrap disabled:opacity-50"
+            >
+              📥 Export Excel
+            </button>
 
             {/* Create Job Button */}
             <button onClick={handleCreateJob} className="btn btn-primary whitespace-nowrap">

@@ -17,6 +17,7 @@ import { OTHER, typeChoice } from '../utils/equipmentTypeChoice';
 import { formatPortalCode } from '../utils/portalCode';
 import { useToast } from '../hooks/useToast';
 import { useAuth } from '../contexts/AuthContext';
+import { usePermission } from '../hooks/usePermission';
 
 /** Same as Job modal: allowed types plus current value if not in manager list. */
 function equipmentTypeSelectOptions(allowed: string[], currentName: string): string[] {
@@ -150,6 +151,7 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
   // Auth is optional - will be null for public access
   const { currentUser } = useAuth();
   const { success } = useToast();
+  const { hasPermission: canCreateCustomer } = usePermission('customers.create');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -647,8 +649,9 @@ export const ServiceRequestModal: React.FC<ServiceRequestModalProps> = ({
         ? portalCustomer?.customerCode || undefined
         : existingCustomer?.customerCode || form.customerCode || undefined;
 
-      if (!standalone && !existingCustomer) {
-        // New customer — generate an ID and create the record.
+      if (!standalone && !existingCustomer && canCreateCustomer) {
+        // New customer — generate an ID and create the record (App fix 10:
+        // only with customers.create; otherwise staff link it on conversion).
         // Errors are logged but do NOT abort the service request; the SR will
         // still be saved with the resolved code so conversion can link it later.
         try {
