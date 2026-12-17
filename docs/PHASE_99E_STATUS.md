@@ -290,15 +290,38 @@ closed; this STATUS file stays in docs/ as PHASE_99E_STATUS.md because the serie
 1. D4 / C6: the owner registers the new Usage Log form code in Documents and types form name, no., Rev. and date into
    the "Equipment Usage Log" template (`pdf_templates/heLF91dhuDEfCnNu3iEs`) in the Builder. Until then it prints
    "Intermediate Check Record / LAB-FM-QP-05-006". The planner checks it (Chrome) before the deploy.
-2. Batched deploy of the series (hosting; 99A-99E have no rules or functions change). Live site until then: no 99B-99E
-   code; the three Equipment templates show there as "Not assigned" and must not be opened or saved there.
+2. Batched deploy of the series (hosting; 99A-99E have no rules or functions change). DONE 2026-12-17 14:55 (+07), commit
+   7a4b2e7, clean tree — see the deploy section below.
 3. Then the user manual: chapter 6 (Equipment) for 99D's picker and 99E's texts, chapter 7 (Staff) for 99E; M6 Staff
    waits for this series to close.
 Later, separately (owner's decision, not part of the series): remove jspdf-autotable (no app import left); D3
 `documentPdfService.ts` unused functions; stale comments naming equipmentExportService; the SCS form codes still in
 code comments (E4); `SectionPanel.tsx` is unused (it is the only place a component description is shown).
 
-**Next step:** 99E CLOSED 2026-12-17. Next for the series: item 1 above (the owner types the Usage Log form code), then the
+## Deploy and commit status check — 2026-12-17 14:2x-15:0x (planner, owner chat "เริ่มตรวจสถานะ deploy + commit ก่อน 24 ธ.ค.")
+Read only unless stated. Firebase console seen in Chrome (scs-lims), files on disk.
+- Already live from 2026-12-16 (dirty tree, report `platform-validation-local-2026-12-16T09-54-25-954Z-53b74df8b49a.md`,
+  367 / 6,703): Firestore rules published 16:45 (local `firestore.rules` last edited 16:11); Storage rules hold the
+  "App fix 16 (2026-12-16)" block (local file edited 16:01); 10 functions incl. `disableUserAccount` and
+  `updateEmailSettings` (no `functions/src` edit after); hosting 16:55. `system/emailSettings` exists
+  (senderEmail scs.lims1@gmail.com, systemName "SCS-LIMS", test send 16:50). So the 98A E6 order (seed -> functions ->
+  rules -> hosting) is DONE for 98A and the 2026-12-16 app fixes.
+- `roles/staff` ("Standard user", updated 16 Dec 16:41): has staffTraining.view and staffPerformance.viewOwn, NOT
+  staffPerformance.view — the APP_FIXES "before deploying the rules" item is met.
+- Commit (owner choices: commit + push first, Claude runs the commit, commit everything): `7a4b2e7` on feature/trace-ui,
+  406 files (105 M, 1 D = equipmentExportService.ts per 99D, 300 A incl. docs/manual and docs/Claude outputs). No secret
+  found in the new files (installer test key is a dummy). Pushed by the owner from his PC (1c00307..7a4b2e7; push from the
+  Cowork shell is blocked). master, the phase-75 worktree and the unregistered `.claude/worktrees/modest-robinson-77f91b`
+  folder were not touched.
+- Owner choice: deploy the 99 series BEFORE D4. Hosting deploy by the owner (`firebase deploy --only hosting`):
+  report `platform-validation-local-2026-12-17T07-55-00-939Z-7a4b2e755ca2.md` — 14:55 (+07), commit 7a4b2e7,
+  Working tree CLEAN, 372 files / 6,870 tests, 0 failed (= 99E baseline); "Deploy complete!", release complete.
+  The live site now has 99A-99E. Until D4 is done, a Usage Log printed on the live site shows
+  "Intermediate Check Record / LAB-FM-QP-05-006" (accepted by the owner when choosing deploy first).
+
+**Next step:** 99 series DEPLOYED 2026-12-17 14:55 (+07). Left: item 1 above (D4 — the owner types the Usage Log form code,
+now possible in the Builder on the live site), then the planner Chrome check of that template; then item 3 (manual).
+**Earlier next step:** 99E CLOSED 2026-12-17. Next for the series: item 1 above (the owner types the Usage Log form code), then the
 planner check and the batched deploy — start it in a new chat in this Project.
 **Earlier next step:** 99D CLOSED 2026-12-17. The owner opens a new chat in this Project and types "เริ่ม 99E".
 **Earlier next step:** the owner runs the 99D prompt in Claude Code (Opus 5.5, High), then brings `docs/PHASE_99D_RESULT.md` back
